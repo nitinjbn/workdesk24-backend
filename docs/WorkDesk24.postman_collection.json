@@ -3343,6 +3343,11 @@
                                                                                         "method":  "POST",
                                                                                         "header":  [
                                                                                                        {
+                                                                                                           "key":  "Authorization",
+                                                                                                           "value":  "Bearer {{ADMIN_TOKEN}}",
+                                                                                                           "type":  "text"
+                                                                                                       },
+                                                                                                       {
                                                                                                            "key":  "x-csrf-token",
                                                                                                            "value":  "{{ADMIN_TOKEN}}",
                                                                                                            "type":  "text"
@@ -3370,6 +3375,7 @@
                                                                                                              ]
                                                                                                 }
                                                                                     },
+                                                                        "description":  "Each data.users entry includes deviceHealth alongside device. The health snapshot matches the returned active device, uses host date-time formatting, and is null when no snapshot or active device exists.",
                                                                         "response":  [
                                                                                          {
                                                                                              "name":  "Get Users",

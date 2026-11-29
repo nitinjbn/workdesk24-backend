@@ -43,6 +43,13 @@ function normalizeUserAttendanceSites(userData: any): void {
   delete userData.userAttendanceSites;
 }
 
+function normalizeUserDeviceHealth(userData: any): void {
+  userData.deviceHealth = userData.device?.deviceHealth ?? null;
+  if (userData.device) {
+    delete userData.device.deviceHealth;
+  }
+}
+
 function normalizeAttendanceSiteIds(value: unknown): number[] {
   if (Array.isArray(value)) {
     return value.map(Number).filter(Number.isInteger);
@@ -283,6 +290,36 @@ export class usersRepository {
             isActive: 1,
           },
           required: false,
+          include: [
+            {
+              attributes: { exclude: ['isDeleted', 'deletedAt'] },
+              model: UserDeviceHealth,
+              as: 'deviceHealth',
+              where: {
+                isDeleted: 0,
+              },
+              on: {
+                [Op.and]: [
+                  db.Sequelize.where(
+                    db.Sequelize.col('device->deviceHealth.deviceId'),
+                    Op.eq,
+                    db.Sequelize.col('device.deviceId')
+                  ),
+                  db.Sequelize.where(
+                    db.Sequelize.col('device->deviceHealth.hostId'),
+                    Op.eq,
+                    db.Sequelize.col('device.hostId')
+                  ),
+                  db.Sequelize.where(
+                    db.Sequelize.col('device->deviceHealth.userId'),
+                    Op.eq,
+                    db.Sequelize.col('device.userId')
+                  ),
+                ],
+              },
+              required: false,
+            },
+          ],
         },
         {
           attributes: ['name'],
@@ -346,6 +383,7 @@ export class usersRepository {
         } else {
           jsonRow.device = {};
         }
+        normalizeUserDeviceHealth(jsonRow);
         jsonRow.holidayCalendarName = jsonRow.holidayCalendar?.name || null;
         delete jsonRow.holidayCalendar;
         normalizeUserAttendanceSites(jsonRow);
@@ -375,6 +413,7 @@ export class usersRepository {
         } else {
           jsonRow.device = {};
         }
+        normalizeUserDeviceHealth(jsonRow);
         jsonRow.holidayCalendarName = jsonRow.holidayCalendar?.name || null;
         delete jsonRow.holidayCalendar;
         normalizeUserAttendanceSites(jsonRow);

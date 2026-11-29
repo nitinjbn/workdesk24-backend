@@ -67,6 +67,13 @@ class UserDevice
       foreignKey: 'hostId',
       as: 'host',
     });
+
+    UserDevice.hasOne(models.UserDeviceHealth, {
+      foreignKey: 'deviceId',
+      sourceKey: 'deviceId',
+      as: 'deviceHealth',
+      constraints: false,
+    });
   }
 }
 
