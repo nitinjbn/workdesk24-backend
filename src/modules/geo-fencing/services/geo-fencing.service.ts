@@ -196,6 +196,8 @@ export class GeoFencingService {
       throw new Error('Failed to delete attendance site');
     }
 
+    await userNotificationService.syncUserSettingsForUsers(hostId, deleteResult.affectedUserIds);
+
     return {};
   }
 }

@@ -101,6 +101,43 @@ test('update with no matching site rolls back without changing assignments or no
   assert.equal(notify.mock.callCount(), 0);
 });
 
+test('delete notifies previously assigned users after site and assignments are committed', async (t) => {
+  let committed = false;
+  const transaction = { commit: async () => { committed = true; }, rollback: async () => {} };
+  t.mock.method(sequelize, 'transaction', async () => transaction);
+  t.mock.method(AttendanceSite, 'update', async (values, options) => {
+    assert.equal(values.isDeleted, 1);
+    assert.deepEqual(options.where, { hostId: 7, id: 10 });
+    return [1];
+  });
+  const removed = [];
+  t.mock.method(UserAttendanceSite, 'findAll', async () => [1, 2, 1].map((userId) => ({
+    userId,
+    update: async (values, options) => {
+      assert.equal(values.isDeleted, 1);
+      assert.equal(options.transaction, transaction);
+      removed.push(userId);
+    },
+  })));
+  const notify = t.mock.method(notifications, 'syncUserSettingsForUsers', async (hostId, users) => {
+    assert.equal(committed, true);
+    assert.deepEqual(removed, [1, 2, 1]);
+    assert.equal(hostId, 7);
+    assert.deepEqual(users, [1, 2]);
+  });
+  assert.deepEqual(await geoService.deleteAttendanceSite(site), {});
+  assert.equal(notify.mock.callCount(), 1);
+});
+
+test('failed or missing site deletion does not notify users', async (t) => {
+  const notify = t.mock.method(notifications, 'syncUserSettingsForUsers', async () => {});
+  const update = t.mock.method(geoRepository, 'updateAttendanceSite', async () => null);
+  await assert.rejects(geoService.deleteAttendanceSite(site), /Failed to delete attendance site/);
+  update.mock.mockImplementation(async () => { throw new Error('delete failed'); });
+  await assert.rejects(geoService.deleteAttendanceSite(site), /delete failed/);
+  assert.equal(notify.mock.callCount(), 0);
+});
+
 test('recipient lookup is host scoped and pushes continue after individual failures', async (t) => {
   const query = t.mock.method(UserDevice, 'findAll', async (options) => {
     assert.equal(options.where.hostId, 7);
