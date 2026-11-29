@@ -4,6 +4,7 @@ import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
+import userNotificationService from '../../notifications/master/userNotificationService';
 
 export class GeoFencingService {
   async createAttendanceSite(payload: {
@@ -40,6 +41,10 @@ export class GeoFencingService {
       isEnabled,
       siteUsers,
     });
+
+    if (createdLocation) {
+      await userNotificationService.syncUserSettingsForUsers(hostId, siteUsers ?? []);
+    }
 
     return { attendanceSite: createdLocation };
   }
@@ -164,6 +169,11 @@ export class GeoFencingService {
     if (!updateAttendanceSiteResult) {
       throw new Error('Failed to update attendance site');
     }
+
+    await userNotificationService.syncUserSettingsForUsers(
+      hostId,
+      updateAttendanceSiteResult.affectedUserIds
+    );
 
     return {};
   }

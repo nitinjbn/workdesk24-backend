@@ -202,7 +202,7 @@ export class geoFencingRepository {
     return count > 0;
   }
 
-  async updateAttendanceSite(params: any): Promise<any> {
+  async updateAttendanceSite(params: any): Promise<{ affectedUserIds: number[] } | null> {
     const { updatePayload, where, siteUsers } = params;
     const transaction = await sequelize.transaction();
 
@@ -212,17 +212,22 @@ export class geoFencingRepository {
         transaction,
       });
 
+      if (updateResult[0] === 0) {
+        await transaction.rollback();
+        return null;
+      }
+
       // Assign/delete site users to the attendance location
-      await this.assignSiteUsersToAttendanceSite({
+      const assignmentResult = await this.assignSiteUsersToAttendanceSite({
         attendanceSiteId: where.id,
-        siteUsers,
+        siteUsers: siteUsers ?? [],
         transaction,
       });
 
       // Commit the transaction after successfully updating the attendance location and site users
       await transaction.commit();
 
-      return updateResult;
+      return { affectedUserIds: assignmentResult.affectedUserIds };
     } catch (error) {
       console.error('Error updating attendance location:', error);
       // Rollback the transaction in case of any error
@@ -235,7 +240,7 @@ export class geoFencingRepository {
     attendanceSiteId: number;
     siteUsers: number[];
     transaction?: Transaction;
-  }): Promise<any> {
+  }): Promise<{ attendanceSiteId: number; siteUsers: number[]; affectedUserIds: number[] }> {
     const { attendanceSiteId, siteUsers } = params;
 
     const transaction: Transaction = params.transaction || (await sequelize.transaction());
@@ -244,7 +249,7 @@ export class geoFencingRepository {
       const now = Math.floor(Date.now() / 1000);
 
       // Remove duplicate user IDs
-      const uniqueSiteUsers = [...new Set(siteUsers)];
+      const uniqueSiteUsers = [...new Set(siteUsers.map(Number))];
 
       // Get all existing mappings, including soft-deleted ones
       const existingRecords = await UserAttendanceSite.findAll({
@@ -313,9 +318,12 @@ export class geoFencingRepository {
       return {
         attendanceSiteId,
         siteUsers: uniqueSiteUsers,
+        affectedUserIds: [...new Set([...existingUserIds, ...requestedUserIds])],
       };
     } catch (error) {
-      await transaction.rollback();
+      if (!params.transaction) {
+        await transaction.rollback();
+      }
       throw error;
     }
   }

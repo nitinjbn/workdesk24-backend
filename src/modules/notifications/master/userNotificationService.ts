@@ -5,15 +5,61 @@ import { SyncUserSettingsNotificationPayload, PushNotificationDeliveryResult } f
 import { CommonUtil } from '../../../shared/utils/common.util';
 import { NotificationType, NotificationAction } from '../channels/push/types/push.types';
 import pushNotificationsRepository from '../repositories/push.notifications.repository';
+import userDeviceService from '../../auth/services/user-device.service';
+import { logger } from '../../../config/database';
 
 class UserNotificationService {
+  async syncUserSettingsForUsers(hostId: number, userIds: number[]): Promise<void> {
+    if (userIds.length === 0) return;
+
+    let devices: Awaited<ReturnType<typeof userDeviceService.findActiveDevicesByUsers>>;
+    try {
+      devices = await userDeviceService.findActiveDevicesByUsers(hostId, userIds);
+    } catch (error: unknown) {
+      logger.error('Failed to find recipients for user settings sync', {
+        hostId,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return;
+    }
+
+    const sentTokens = new Set<string>();
+    for (const device of devices) {
+      const fcmToken = device.fcmToken?.trim();
+      const deviceId = device.deviceId?.trim();
+      if (!fcmToken || !deviceId) continue;
+
+      const recipientKey = JSON.stringify([device.userId, fcmToken]);
+      if (sentTokens.has(recipientKey)) continue;
+      sentTokens.add(recipientKey);
+
+      try {
+        const result = await this.syncUserSettings({
+          hostId,
+          userId: device.userId,
+          deviceId,
+          fcmToken,
+        });
+        if (result.status === 'FAILED') {
+          logger.error('User settings sync notification failed', { hostId, userId: device.userId });
+        }
+      } catch (error: unknown) {
+        logger.error('Failed to send user settings sync notification', {
+          hostId,
+          userId: device.userId,
+          errorType: error instanceof Error ? error.name : 'UnknownError',
+        });
+      }
+    }
+  }
+
   async syncUserSettings(payload: SyncUserSettingsNotificationPayload): Promise<PushNotificationDeliveryResult> {
     const { hostId, userId, deviceId } = payload;
     const fcmToken = `${payload.fcmToken || ''}`.trim();
     
     if (!hostId || !userId || !deviceId || !fcmToken) {
       //throw createConfiguredError('VALIDATION_ERROR', 'hostId, userId, deviceId and FCM token are required');
-      console.warn('Missing required parameters for syncUserSettings notification:', { hostId, userId, deviceId, fcmToken });
+      console.warn('Missing required parameters for syncUserSettings notification:', { hostId, userId, deviceId });
         return {
             deliveryChannel: 'PUSH',
             notificationId: null,
@@ -42,8 +88,6 @@ class UserNotificationService {
         priority: "high"   // Ensures delivery even in Doze mode
       }
     };
-    console.log("###################### notificationPayload:", notificationPayload);
-
     const sendResult = await notificationFacade.send({
       channel: 'PUSH',
       payload: notificationPayload,

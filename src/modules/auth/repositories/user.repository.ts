@@ -339,6 +339,26 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     });
   }
 
+  async findActiveDevicesByUsers(hostId: number, userIds: number[]): Promise<UserDevice[]> {
+    return UserDevice.findAll({
+      attributes: ['userId', 'deviceId', 'fcmToken'],
+      where: {
+        hostId,
+        userId: { [Op.in]: userIds },
+        isActive: 1,
+        fcmToken: { [Op.ne]: null },
+      },
+      include: [{
+        model: User,
+        as: 'user',
+        attributes: [],
+        where: { hostId, isDeleted: 0 },
+        required: true,
+      }],
+      logging: false,
+    });
+  }
+
   async getLatestDeviceIdByUser(hostId: number, userId: number): Promise<string | null> {
     const device = await UserDevice.findOne({
       where: {

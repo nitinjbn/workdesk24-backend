@@ -301,9 +301,9 @@ export class usersRepository {
               on: {
                 [Op.and]: [
                   db.Sequelize.where(
-                    db.Sequelize.col('device->deviceHealth.deviceId'),
+                    db.Sequelize.fn('BINARY', db.Sequelize.col('device->deviceHealth.deviceId')),
                     Op.eq,
-                    db.Sequelize.col('device.deviceId')
+                    db.Sequelize.fn('BINARY', db.Sequelize.col('device.deviceId'))
                   ),
                   db.Sequelize.where(
                     db.Sequelize.col('device->deviceHealth.hostId'),

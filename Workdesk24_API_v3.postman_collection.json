@@ -1764,6 +1764,43 @@
           ]
         },
         {
+          "name": "Attendance Sites",
+          "item": [
+            {
+              "name": "Create Attendance Site",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"siteName\": \"Office\",\n  \"latitude\": 19.076,\n  \"longitude\": 72.8777,\n  \"radiusMeters\": 100,\n  \"isEnabled\": true,\n  \"siteUsers\": [2, 3]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/createAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "createAttendanceSite"] },
+                "description": "Creates the site and assigns siteUsers (an optional array of positive user IDs). After a successful commit, sends a settings-refresh push to their active devices. Push failures are logged and do not roll back creation."
+              },
+              "response": []
+            },
+            {
+              "name": "Update Attendance Site",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"attendanceSiteId\": 1,\n  \"siteName\": \"Office\",\n  \"latitude\": 19.076,\n  \"longitude\": 72.8777,\n  \"radiusMeters\": 100,\n  \"isEnabled\": true,\n  \"siteUsers\": [3, 4]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/updateAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "updateAttendanceSite"] },
+                "description": "Replaces the siteUsers assignments (an optional array of positive user IDs; omitted or empty removes assignments). After a successful commit, sends a settings-refresh push to active devices of all previously or currently assigned users, including retained users affected by site changes. Push failures are logged and do not roll back the update."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Users",
           "description": "User management",
           "item": [
