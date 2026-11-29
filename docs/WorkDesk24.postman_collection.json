@@ -3419,6 +3419,11 @@
                                                                                         "method":  "POST",
                                                                                         "header":  [
                                                                                                        {
+                                                                                                           "key":  "Authorization",
+                                                                                                           "value":  "Bearer {{ADMIN_TOKEN}}",
+                                                                                                           "type":  "text"
+                                                                                                       },
+                                                                                                       {
                                                                                                            "key":  "x-csrf-token",
                                                                                                            "value":  "{{ADMIN_TOKEN}}",
                                                                                                            "type":  "text"
@@ -3446,6 +3451,7 @@
                                                                                                              ]
                                                                                                 }
                                                                                     },
+                                                                        "description":  "Returns data.user.deviceHealth alongside data.user.device. The health snapshot is for the returned active device, with timestamps formatted using the host timezone and date-time format; it is null when no snapshot or active device exists.",
                                                                         "response":  [
 
                                                                                      ]

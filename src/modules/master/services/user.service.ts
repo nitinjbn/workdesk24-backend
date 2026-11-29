@@ -146,6 +146,14 @@ export class UserService {
     // Format datetime fields first, then storage fields
     const formattedByDateTime = formatDateTimeFieldsBySettings(userDetails, dateTimeSettings);
     const user = formatStorageFieldsByConfig(formattedByDateTime);
+    if (Object.keys(userDetails).length > 0) {
+      const { deviceHealth } = await this.getDeviceHealth({
+        hostId,
+        userId,
+        deviceId: user.device?.deviceId,
+      });
+      user.deviceHealth = deviceHealth;
+    }
 
     return {
       user,
