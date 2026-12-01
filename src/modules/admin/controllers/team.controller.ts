@@ -22,6 +22,8 @@ export class TeamController {
         isEnabled: body.isEnabled,
         teamId: body.teamId,
         userId: body.userId,
+        members: body.members,
+        filters: body.filters,
         search: body.search,
         page: body.page,
         limit: body.limit,

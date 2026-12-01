@@ -214,6 +214,8 @@ test('repository scopes rule queries and both team joins; enabled filters are ex
     assert.deepEqual(options.where, { hostId: 7, isDeleted: 0, sourceTeamId: 10, isEnabled: 1 });
     assert.deepEqual(options.include.map((include) => include.as), ['sourceTeam', 'targetTeam']);
     assert.ok(options.include.every((include) => include.required && include.where.hostId === 7));
+    assert.ok(options.include.every((include) =>
+      JSON.stringify(include.attributes) === JSON.stringify(['id', 'teamName', 'isEnabled'])));
     return [];
   });
   await repository.list(7, 10, 1);

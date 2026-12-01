@@ -85,6 +85,10 @@ test('private MySQL validates assignment-rule migration and persistence without 
       assert.equal(item.targetTeamName, 'Field Officers');
       assert.equal(item.sourceTeam.teamName, 'Callers');
       assert.equal(item.targetTeam.teamName, 'Field Officers');
+      for (const team of [item.sourceTeam, item.targetTeam]) {
+        assert.equal(Object.hasOwn(team, 'isDeleted'), false);
+        assert.equal(Object.hasOwn(team, 'deletedAt'), false);
+      }
     });
 
     await t.test('cross-host teams/rules and missing foreign keys fail without affecting stored rules', async () => {

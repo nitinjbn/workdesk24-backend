@@ -76,7 +76,7 @@ export class TeamAssignmentRuleRepository {
       },
       include: ['sourceTeam', 'targetTeam'].map((as) => ({
         model: Team, as, required: true, where: { hostId },
-        attributes: ['id', 'teamName', 'isEnabled', 'isDeleted'],
+        attributes: ['id', 'teamName', 'isEnabled'],
       })),
       order: [['sourceTeamId', 'ASC'], ['targetTeamId', 'ASC'], ['id', 'ASC']],
     });
