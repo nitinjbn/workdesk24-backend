@@ -17,7 +17,10 @@ export interface VisitPlanNotificationDetails {
   hostId: number;
   assignedUserId: number;
   customerId: number;
+  customerName: string;
+  assignedByName: string;
   scheduledDate: number;
+  scheduledDateFormatted: string;
   scheduledTime?: string | null;
 }
 
@@ -33,12 +36,18 @@ export class VisitNotificationService {
     this.delivery = new VisiblePushNotificationService(users, notifications, pushLogs);
   }
 
-  async notifyVisitScheduled(visit: VisitPlanNotificationDetails, actorUserId: number): Promise<void> {
+  async notifyVisitScheduled(
+    visit: VisitPlanNotificationDetails,
+    actorUserId: number
+  ): Promise<void> {
     if (visit.assignedUserId === actorUserId) return;
     await this.notifyAssignee(visit, actorUserId, 'VISIT_SCHEDULED');
   }
 
-  async notifyVisitRescheduled(visit: VisitPlanNotificationDetails, actorUserId: number): Promise<void> {
+  async notifyVisitRescheduled(
+    visit: VisitPlanNotificationDetails,
+    actorUserId: number
+  ): Promise<void> {
     if (visit.assignedUserId === actorUserId) return;
     await this.notifyAssignee(visit, actorUserId, 'VISIT_RESCHEDULED');
   }
@@ -65,9 +74,15 @@ export class VisitNotificationService {
 
       const notificationId = CommonUtil.generateUUID();
       const title = event === 'VISIT_SCHEDULED' ? 'New Visit Scheduled' : 'Visit Rescheduled';
-      const body = event === 'VISIT_SCHEDULED'
-        ? 'A new visit has been scheduled for you.'
-        : 'A visit assigned to you has been rescheduled.';
+      const customerName = visit.customerName.trim() || `Customer #${visit.customerId}`;
+      const assignedByName = visit.assignedByName.trim() || 'Unknown user';
+      const scheduledFor = visit.scheduledTime
+        ? `${visit.scheduledDateFormatted} at ${visit.scheduledTime}`
+        : visit.scheduledDateFormatted;
+      const body =
+        event === 'VISIT_SCHEDULED'
+          ? `New visit with ${customerName} is scheduled on ${scheduledFor} by ${assignedByName}.`
+          : `Visit with ${customerName} is rescheduled on ${scheduledFor} by ${assignedByName}.`;
       const data: Record<string, string> = {
         notificationId,
         notificationType: NotificationType.VISIT,
@@ -75,7 +90,10 @@ export class VisitNotificationService {
         event,
         visitId: String(visit.id),
         customerId: String(visit.customerId),
+        customerName,
+        assignedByName,
         scheduledDate: String(visit.scheduledDate),
+        scheduledDateFormatted: visit.scheduledDateFormatted,
         scheduledTime: visit.scheduledTime ?? '',
         title,
         body,
@@ -99,7 +117,6 @@ export class VisitNotificationService {
       });
     }
   }
-
 }
 
 export default new VisitNotificationService();
