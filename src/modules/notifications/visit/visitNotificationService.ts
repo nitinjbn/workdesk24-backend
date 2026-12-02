@@ -92,8 +92,8 @@ export class VisitNotificationService {
       const byAssigner = assignedByName ? ` by ${assignedByName}` : '';
       const body =
         event === 'VISIT_SCHEDULED'
-          ? `A visit for ${customerName} is scheduled for ${scheduledFor}${byAssigner}.`
-          : `A visit for ${customerName} has been rescheduled to ${scheduledFor}${byAssigner}.`;
+          ? `A visit to ${customerName} is scheduled for ${scheduledFor}${byAssigner}.`
+          : `A visit to ${customerName} has been rescheduled to ${scheduledFor}${byAssigner}.`;
       const data: Record<string, string> = {
         notificationId,
         notificationType: NotificationType.VISIT,
