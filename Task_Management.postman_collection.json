@@ -217,7 +217,7 @@
             ],
             "body": { "mode": "raw", "raw": "{\n  \"taskCategoryId\": {{TASK_CATEGORY_ID}},\n  \"title\": \"Prepare customer proposal\",\n  \"description\": \"Draft and review the proposal\",\n  \"assignedToUserId\": 22,\n  \"priority\": \"HIGH\",\n  \"dueAt\": 1791853200\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTask"] },
-            "description": "Creates a PENDING task and CREATED log. taskCategoryId is now required; select an enabled category in this authenticated host (List Task Categories stores TASK_CATEGORY_ID). Missing/invalid category IDs return 400, unavailable/cross-host IDs 404, disabled categories 400. assignedToUserId must be an active field-app user. taskNumber comes only from the locked category's prefix/counter; PRJ yields PRJ-1 and PRJ- also yields PRJ-1. Task, log and counter commit together; failures consume no number. Existing task numbers are never changed. Historical collisions after prefix reuse/change return 409 TASK_NUMBER_CONFLICT and roll back; choose another prefix. Do not send hostId, taskNumber or nextTaskNumber."
+            "description": "Creates a PENDING task and CREATED log. taskCategoryId is now required; select an enabled category in this authenticated host (List Task Categories stores TASK_CATEGORY_ID). Missing/invalid category IDs return 400, unavailable/cross-host IDs 404, disabled categories 400. assignedToUserId must be an active field-app user. taskNumber comes only from the locked category's prefix/counter; PRJ yields PRJ-1 and PRJ- also yields PRJ-1. Task, log and counter commit together; failures consume no number. Existing task numbers are never changed. Historical collisions after prefix reuse/change return 409 TASK_NUMBER_CONFLICT and roll back; choose another prefix. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Do not send hostId, taskNumber or nextTaskNumber."
           },
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const result = pm.response.json();", "if (result.success && result.data && result.data.task && result.data.task.id) pm.environment.set('TASK_ID', result.data.task.id);", "pm.test('Created task includes an automatic task number', function () { pm.expect(result.success).to.eql(true); pm.expect(result.data.task.taskNumber).to.be.a('string').and.match(/.+-[1-9][0-9]*$/); pm.expect(Array.from(result.data.task.taskNumber).length).to.be.at.most(30); });"] } }],
           "response": []
@@ -243,7 +243,7 @@
               ]
             },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTaskWithAttachment"] },
-            "description": "Requires inherited admin bearer token and matching CSRF cookie/header. Send taskCategoryId (required, enabled category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as Create Task; missing category is rejected. description, customerId, visitId, priority, dueAt (Unix seconds), remarks and file are optional. Omit file or send one JPEG/PNG/WEBP/PDF up to 10 MB. Do not set Content-Type manually. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. Notifications run after commit. Do not send taskId/taskCommentId."
+            "description": "Requires inherited admin bearer token and matching CSRF cookie/header. Send taskCategoryId (required, enabled category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as Create Task; missing category is rejected. description, customerId, visitId, priority, dueAt (Unix seconds), remarks and file are optional. Omit file or send one JPEG/PNG/WEBP/PDF up to 10 MB. Do not set Content-Type manually. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Do not send taskId/taskCommentId."
           },
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const result = pm.response.json();", "if (result.success && result.data && result.data.task) pm.environment.set('TASK_ID', result.data.task.id);", "if (result.success && result.data && result.data.attachment) pm.environment.set('ATTACHMENT_ID', result.data.attachment.id);", "pm.test('Task is created and attachment is optional', function () { pm.expect(result.success).to.eql(true); pm.expect(result.data.task).to.be.an('object'); if (result.data.attachment) pm.expect(String(result.data.attachment.taskId)).to.eql(String(result.data.task.id)); });"] } }],
           "response": []
@@ -287,7 +287,8 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"taskId\": {{TASK_ID}},\n  \"assignedToUserId\": 22\n}", "options": { "raw": { "language": "json" } } },
-            "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "assignTask"] }
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "assignTask"] },
+            "description": "When an assignment changes, pushes notify affected previous/new assignees other than the authenticated actor. No push is sent for an unchanged assignment or to the actor."
           },
           "response": []
         },
@@ -421,7 +422,7 @@
     },
     {
       "name": "App APIs",
-      "description": "Employee task routes under /api/v1/app/task. Uses TOKEN from the active Postman environment. Employees can create tasks for eligible users in their host; existing task access, updates and reassignment are restricted to tasks currently assigned to them. A creator loses access if assigned to someone else. Task list/detail include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Disabled/deleted tag history remains readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow the task list; [] means no tag filter.",
+      "description": "Employee task routes under /api/v1/app/task. Uses TOKEN from the active Postman environment. Employees can create tasks for eligible users in their host; existing task access, updates and reassignment are restricted to tasks currently assigned to them. A creator loses access if assigned to someone else. Task assignment pushes notify affected assignees other than the authenticated actor; no self-notification is sent. Task list/detail include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Disabled/deleted tag history remains readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow the task list; [] means no tag filter.",
       "auth": {
         "type": "bearer",
         "bearer": [{ "key": "token", "value": "{{TOKEN}}", "type": "string" }]
@@ -434,7 +435,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\"taskCategoryId\":{{TASK_CATEGORY_ID}},\"title\":\"Prepare customer proposal\",\"assignedToUserId\":22,\"priority\":\"HIGH\"}" },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTask"] },
-            "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. Returns data.task; creator and host come from authentication."
+            "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Returns data.task; creator and host come from authentication."
           },
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const r = pm.response.json(); if (r.success) pm.environment.set('TASK_ID', r.data.task.id);"] } }],
           "response": []
@@ -452,7 +453,7 @@
               { "key": "file", "type": "file", "src": "", "disabled": true }
             ] },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTaskWithAttachment"] },
-            "description": "Multipart task creation with an optional JPEG, PNG, WEBP or PDF file up to 10 MB. Do not set Content-Type manually. Returns data.task and optional data.attachment; task and attachment metadata commit together."
+            "description": "Multipart task creation with an optional JPEG, PNG, WEBP or PDF file up to 10 MB. Do not set Content-Type manually. Returns data.task and optional data.attachment; task and attachment metadata commit together. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent."
           },
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const r = pm.response.json(); if (r.success) pm.environment.set('TASK_ID', r.data.task.id);"] } }],
           "response": []
@@ -474,7 +475,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\"taskId\":{{TASK_ID}},\"assignedToUserId\":22}" },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/task/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "assignTask"] },
-            "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Unassigned and cross-host tasks return 404."
+            "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Pushes notify affected assignees other than the authenticated actor; no self-notification is sent. Unassigned and cross-host tasks return 404."
           }, "response": []
         },
         {

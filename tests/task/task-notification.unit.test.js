@@ -59,7 +59,7 @@ const task = {
 
 test('task creation sends one visible task-details notification to its assignee', async () => {
   const { service, sent, logs } = makeHarness();
-  await service.notifyTaskCreated(task);
+  await service.notifyTaskCreated(task, 9);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].channel, 'PUSH');
   assert.equal(sent[0].payload.token, 'token-1');
@@ -78,13 +78,13 @@ test('task creation sends one visible task-details notification to its assignee'
 
 test('creation with no assignee does not send a push', async () => {
   const { service, sent } = makeHarness();
-  await service.notifyTaskCreated({ ...task, assignedToUserId: null });
+  await service.notifyTaskCreated({ ...task, assignedToUserId: null }, 9);
   assert.equal(sent.length, 0);
 });
 
 test('reassignment sends distinct old and new assignee events', async () => {
   const { service, sent } = makeHarness();
-  await service.notifyTaskReassigned(task, 21, 22);
+  await service.notifyTaskReassigned(task, 21, 22, 9);
   assert.equal(sent.length, 2);
   assert.equal(sent[0].payload.data.title, 'Task Reassigned');
   assert.equal(sent[0].payload.data.body, 'Task #WK-101: Quarterly review has been reassigned to another team member.');
@@ -97,25 +97,41 @@ test('reassignment sends distinct old and new assignee events', async () => {
 
 test('initial assignment does not send a previous-assignee notification', async () => {
   const { service, sent } = makeHarness();
-  await service.notifyTaskReassigned(task, null, 22);
+  await service.notifyTaskReassigned(task, null, 22, 9);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].payload.data.title, 'Task Assigned to You');
 });
 
 test('unchanged or missing assignments do not generate notifications', async () => {
   const { service, sent } = makeHarness();
-  await service.notifyTaskReassigned(task, 22, 22);
-  await service.notifyTaskReassigned(task, 21, null);
+  await service.notifyTaskReassigned(task, 22, 22, 9);
+  await service.notifyTaskReassigned(task, 21, null, 9);
   assert.equal(sent.length, 0);
+});
+
+test('task assignment does not notify the user who created or reassigned it', async () => {
+  const created = makeHarness();
+  await created.service.notifyTaskCreated(task, 22);
+  assert.equal(created.sent.length, 0);
+
+  const reassigned = makeHarness();
+  await reassigned.service.notifyTaskReassigned(task, 21, 22, 22);
+  assert.equal(reassigned.sent.length, 1);
+  assert.equal(reassigned.logs[0].userId, 21);
+
+  const reassignedByOther = makeHarness();
+  await reassignedByOther.service.notifyTaskReassigned(task, 9, 22, 9);
+  assert.equal(reassignedByOther.sent.length, 1);
+  assert.equal(reassignedByOther.logs[0].userId, 22);
 });
 
 test('recipient is scoped to the task host and missing device tokens are skipped', async () => {
   const crossHost = makeHarness({ allowedHostId: 8 });
-  await crossHost.service.notifyTaskCreated(task);
+  await crossHost.service.notifyTaskCreated(task, 9);
   assert.equal(crossHost.sent.length, 0);
 
   const noToken = makeHarness({ devices: [{ id: 1, deviceId: 'device-1', fcmToken: '  ' }] });
-  await noToken.service.notifyTaskCreated(task);
+  await noToken.service.notifyTaskCreated(task, 9);
   assert.equal(noToken.sent.length, 0);
 });
 
@@ -127,14 +143,14 @@ test('duplicate active device tokens receive only one delivery', async () => {
       { id: 3, deviceId: 'device-3', fcmToken: 'other-token' },
     ],
   });
-  await service.notifyTaskCreated(task);
+  await service.notifyTaskCreated(task, 9);
   assert.equal(sent.length, 2);
   assert.equal(logs.length, 2);
 });
 
 test('push and delivery-log failures do not escape notification processing', async () => {
   const { service, sent, logs } = makeHarness({ deliveryFails: true, logFails: true });
-  await assert.doesNotReject(service.notifyTaskCreated(task));
+  await assert.doesNotReject(service.notifyTaskCreated(task, 9));
   assert.equal(sent.length, 1);
   assert.equal(logs[0].status, 'FAILED');
   assert.equal(logs[0].failureReason, 'Push delivery failed');
@@ -142,7 +158,7 @@ test('push and delivery-log failures do not escape notification processing', asy
 
 test('task payload falls back cleanly when title and task number are unavailable', async () => {
   const { service, sent } = makeHarness();
-  await service.notifyTaskCreated({ ...task, title: null, taskNumber: null });
+  await service.notifyTaskCreated({ ...task, title: null, taskNumber: null }, 9);
   assert.equal(sent[0].payload.data.taskNumber, undefined);
   assert.equal(sent[0].payload.data.body, 'You have been assigned a task: Untitled task.');
   assert.ok(Object.values(sent[0].payload.data).every((value) => typeof value === 'string'));

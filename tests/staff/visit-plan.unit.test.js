@@ -7,6 +7,9 @@ process.env.DB_PORT = '3306';
 process.env.DB_NAME_TEST = 'wd_visit_plan_unit_test';
 const visitPlanService = require('../../src/modules/staff/services/visit-plan.service').default;
 const applicationDb = require('../../src/models').sequelize;
+const visitNotificationModule = require('../../src/modules/notifications/visit/visitNotificationService');
+const visitNotifications = visitNotificationModule.default;
+const { VisitNotificationService } = visitNotificationModule;
 test.before(() => test.mock.method(applicationDb, 'query', async () => { throw new Error('Unexpected shared database query'); }));
 test.after(() => applicationDb.close());
 
@@ -22,6 +25,46 @@ test('Visit Plan scheduled time validates 24-hour HH:mm format', () => {
   assert.equal(visitPlanService.validateTime('10:30'), '10:30');
   assert.equal(visitPlanService.validateTime(null), null);
   assert.throws(() => visitPlanService.validateTime('25:30'));
+});
+
+test('Visit notifications use visible visit actions and skip self-assignment', async () => {
+  const sent = [];
+  const logs = [];
+  const service = new VisitNotificationService(
+    { findUser: async (hostId, userId) => hostId === 7 && userId === 22 ? { id: userId } : null },
+    {
+      findActiveDevicesByUser: async () => [
+        { id: 1, deviceId: 'device-1', fcmToken: 'token-1' },
+        { id: 2, deviceId: 'device-2', fcmToken: ' token-1 ' },
+      ],
+    },
+    {
+      send: async (request) => {
+        sent.push(request);
+        return { success: true, provider: 'FIREBASE', messageId: 'message-1' };
+      },
+    },
+    { savePushNotification: async (payload) => logs.push(payload) }
+  );
+  const visit = {
+    id: 501, hostId: 7, assignedUserId: 22, customerId: 125,
+    scheduledDate: 1795669200, scheduledTime: '10:30',
+  };
+
+  await service.notifyVisitScheduled(visit, 9);
+  await service.notifyVisitRescheduled(visit, 9);
+  await service.notifyVisitScheduled(visit, 22);
+
+  assert.equal(sent.length, 2);
+  assert.equal(logs.length, 2);
+  assert.equal(sent[0].payload.data.notificationType, 'VISIT');
+  assert.equal(sent[0].payload.data.action, 'OPEN_VISIT');
+  assert.equal(sent[0].payload.data.event, 'VISIT_SCHEDULED');
+  assert.equal(sent[0].payload.data.visitId, '501');
+  assert.equal(sent[0].payload.data.scheduledDate, '1795669200');
+  assert.equal(sent[1].payload.data.event, 'VISIT_RESCHEDULED');
+  assert.equal(logs[0].userId, 22);
+  assert.equal(logs[0].status, 'SENT');
 });
 
 test('A same-host customerId takes precedence over a mismatched or invalid local ID', async (t) => {
@@ -670,6 +713,10 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const permissions = new Set(['SCHEDULE_VISIT', 'RESCHEDULE_VISIT', 'CUSTOMER_ASSIGNMENT']);
   const eligibility = require('../../src/modules/auth/services/assignment-eligibility.service').default;
+  const notifications = {
+    scheduled: t.mock.method(visitNotifications, 'notifyVisitScheduled', async () => {}),
+    rescheduled: t.mock.method(visitNotifications, 'notifyVisitRescheduled', async () => {}),
+  };
   const permissionChecks = t.mock.method(eligibility, 'isUserEligible', async (payload) => {
     assert.equal(payload.hostId, 1);
     assert.equal(payload.transaction, transaction);
@@ -728,7 +775,7 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
     assert.equal(tx, transaction);
     tx.state.assignments.push(...payload.userIds);
   });
-  return { plans, permissions, permissionChecks, transaction, getState: () => state };
+  return { plans, permissions, permissionChecks, notifications, transaction, getState: () => state };
 }
 
 const assignmentAdmin = { id: 7, hostId: 1, isAdminUser: 1, isFieldAppUser: 0 };
@@ -780,6 +827,61 @@ test('Schedule permission uses authenticated scope and is independent of custome
   assert.equal(fixture.getState().plans[0].assignedUserId, 43);
   assert.deepEqual(fixture.getState().assignments, [42, 7, 8, 43]);
   assert.ok(fixture.permissionChecks.mock.calls.every((call) => call.arguments[0].actorId === 42));
+});
+
+test('Visit schedule and reschedule pushes go to other assignees after commit only', async (t) => {
+  const fixture = assignmentFixture(t);
+  fixture.notifications.scheduled.mock.mockImplementation(async (visit, actorUserId) => {
+    assert.equal(fixture.getState().plans.length, 1);
+    assert.equal(fixture.getState().history.length, 1);
+    assert.equal(visit.id, 501);
+    assert.equal(visit.assignedUserId, 43);
+    assert.equal(actorUserId, assignmentAdmin.id);
+  });
+  fixture.notifications.rescheduled.mock.mockImplementation(async (visit, actorUserId) => {
+    assert.equal(fixture.getState().history.length, 3);
+    assert.equal(visit.assignedUserId, 43);
+    assert.equal(actorUserId, assignmentAdmin.id);
+  });
+
+  await visitPlanService.schedule(assignmentAdmin, scheduleInput);
+  assert.equal(fixture.notifications.scheduled.mock.callCount(), 1);
+
+  await visitPlanService.reschedule(
+    { id: 43, hostId: 1, isAdminUser: 0, isFieldAppUser: 1 },
+    { visitId: 501, scheduledDate: '2026-11-28', remarks: 'Moved by assignee' }
+  );
+  assert.equal(fixture.notifications.rescheduled.mock.callCount(), 0);
+
+  await visitPlanService.reschedule(
+    assignmentAdmin,
+    { visitId: 501, scheduledDate: '2026-11-29', remarks: 'Moved by admin' }
+  );
+  assert.equal(fixture.notifications.rescheduled.mock.callCount(), 1);
+
+  let operation = null;
+  t.mock.method(fixture.plans, 'findRescheduleOperation', async () => operation);
+  t.mock.method(fixture.plans, 'createRescheduleOperation', async (payload) => {
+    operation = { ...payload };
+  });
+  fixture.notifications.rescheduled.mock.mockImplementation(async (visit, actorUserId) => {
+    assert.equal(fixture.getState().history.length, 4);
+    assert.equal(visit.assignedUserId, 43);
+    assert.equal(actorUserId, assignmentAdmin.id);
+  });
+  const rescheduleV2Body = {
+    visitId: 501,
+    assignedUserId: 43,
+    scheduledDate: '2026-11-30',
+    scheduledTime: '12:00',
+    remarks: 'Moved with revision check',
+    idempotencyKey: 'visit-v2-501',
+    expectedRevision: fixture.getState().plans[0].rescheduleRevision,
+  };
+  await visitPlanService.rescheduleV2(assignmentAdmin, rescheduleV2Body);
+  assert.equal(fixture.notifications.rescheduled.mock.callCount(), 2);
+  await visitPlanService.rescheduleV2(assignmentAdmin, rescheduleV2Body);
+  assert.equal(fixture.notifications.rescheduled.mock.callCount(), 2);
 });
 
 for (const assignments of [[], [42, 43]]) {
@@ -950,6 +1052,7 @@ test('Keyed reschedule replays its saved result and rejects a different payload'
     ...body, visitId: '501', assignedUserId: '43', scheduledTime: null,
   });
   assert.deepEqual(retry, JSON.parse(JSON.stringify(first)));
+  assert.equal(fixture.notifications.rescheduled.mock.callCount(), 1);
   assert.equal(fixture.getState().history.filter((event) => event.eventType === 'VISIT_RESCHEDULED').length, 1);
   await assert.rejects(
     visitPlanService.reschedule(user, { ...body, remarks: 'Different' }),
@@ -1189,6 +1292,7 @@ test('Both idempotent schedule retry paths return formatted timestamps', async (
     assert.equal(lookupCount, conflict ? 2 : 1);
   }
   assert.deepEqual(fixture.getState().plans, []);
+  assert.equal(fixture.notifications.scheduled.mock.callCount(), 0);
 });
 
 test('Customer history formats nested events and returns visits with pagination', async (t) => {

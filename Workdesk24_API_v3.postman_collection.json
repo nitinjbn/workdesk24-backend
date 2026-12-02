@@ -306,7 +306,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up\",\n  \"idempotencyKey\": \"schedule-501\"\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "schedule"] },
-                "description": "Actor and host come only from authentication. Requires SCHEDULE_VISIT for the resolved assignee; self needs no rule, and Host Admin retains the team override. Other assignees must be active, non-deleted same-host field-app users. Existing customer access is still required. If a restricted customer gains a new assignee, independently requires CUSTOMER_ASSIGNMENT. Open customers and existing assignments remain unchanged. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN and rolls back all writes. Successful keyed replay preserves original owner/payload checks and customer access without rechecking team permissions. Success retains HTTP 201 and the existing success/message/data envelope."
+                "description": "Actor and host come only from authentication. Requires SCHEDULE_VISIT for the resolved assignee; self needs no rule, and Host Admin retains the team override. Other assignees must be active, non-deleted same-host field-app users. Existing customer access is still required. If a restricted customer gains a new assignee, independently requires CUSTOMER_ASSIGNMENT. Open customers and existing assignments remain unchanged. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN and rolls back all writes. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; successful keyed replays do not duplicate it. Success retains HTTP 201 and the existing success/message/data envelope."
               },
               "response": [
                 { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for SCHEDULE_VISIT\"\n}" }
@@ -319,7 +319,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"idempotencyKey\": \"reschedule-501\"\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "reschedule"] },
-                "description": "Requires RESCHEDULE_VISIT for the selected assignee, including the existing other-user assignee when assignedUserId is omitted. Self needs no rule; Host Admin retains the team override. Existing host and customer access checks still apply; self eligibility does not grant access. Changing the assignee adds them only to restricted customers and independently requires CUSTOMER_ASSIGNMENT if they are not already assigned. No customer permission check occurs if no assignment is added. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN before writes. Existing keyed replay, revision increments, history and HTTP 200 success/message/data response remain unchanged."
+                "description": "Requires RESCHEDULE_VISIT for the selected assignee, including the existing other-user assignee when assignedUserId is omitted. Self needs no rule; Host Admin retains the team override. Existing host and customer access checks still apply; self eligibility does not grant access. Changing the assignee adds them only to restricted customers and independently requires CUSTOMER_ASSIGNMENT if they are not already assigned. No customer permission check occurs if no assignment is added. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN before writes. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; successful keyed replays do not duplicate it. Existing revision increments and history remain unchanged."
               },
               "response": [
                 { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for RESCHEDULE_VISIT\"\n}" }
@@ -343,7 +343,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"idempotencyKey\": \"reschedule-v2-501\",\n  \"expectedRevision\": 0\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/reschedule/execute-v2", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "reschedule", "execute-v2"] },
-                "description": "Existing V2 contract: assignedUserId, expectedRevision, idempotencyKey and remarks are required. After access, replay and revision/status checks, requires RESCHEDULE_VISIT for the selected assignee even when unchanged, plus CUSTOMER_ASSIGNMENT only if a restricted customer gains that assignee. Self needs no rule; Host Admin retains the team override. Denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN without a stored operation or mutation. Revision/status rejections and successful replays retain their recorded outcomes and HTTP 200 success/data contract."
+                "description": "Existing V2 contract: assignedUserId, expectedRevision, idempotencyKey and remarks are required. After access, replay and revision/status checks, requires RESCHEDULE_VISIT for the selected assignee even when unchanged, plus CUSTOMER_ASSIGNMENT only if a restricted customer gains that assignee. Self needs no rule; Host Admin retains the team override. Denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN without a stored operation or mutation. Revision/status rejections and successful replays retain their recorded outcomes and HTTP 200 success/data contract. A push notification is sent to the employee when another user reschedules the visit; self-reschedules and idempotent replays do not send a push."
               },
               "response": [
                 { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for RESCHEDULE_VISIT\"\n}" }
@@ -735,7 +735,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\n  \"taskCategoryId\": 1,\n  \"title\": \"Prepare customer proposal\",\n  \"description\": \"Draft and review proposal\",\n  \"assignedToUserId\": 42,\n  \"customerId\": 12,\n  \"visitId\": 37,\n  \"priority\": \"HIGH\",\n  \"dueAt\": 1791853200\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTask"] },
-                "description": "taskCategoryId is required: choose an enabled, non-deleted category in the authenticated host. Missing/invalid IDs return 400, missing/deleted/cross-host categories 404, disabled categories 400. Category prefix/counter allocation, PENDING task, CREATED log and optional attachment commit atomically under a category row lock. Existing task numbers are preserved. Historical number collisions return 409 TASK_NUMBER_CONFLICT and roll back without consuming a number. hostId and creator come only from the token. See Task_Management.postman_collection.json for detailed category examples."
+                "description": "taskCategoryId is required: choose an enabled, non-deleted category in the authenticated host. Missing/invalid IDs return 400, missing/deleted/cross-host categories 404, disabled categories 400. Category prefix/counter allocation, PENDING task, CREATED log and optional attachment commit atomically under a category row lock. Existing task numbers are preserved. Historical number collisions return 409 TASK_NUMBER_CONFLICT and roll back without consuming a number. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. hostId and creator come only from the token. See Task_Management.postman_collection.json for detailed category examples."
               },
               "response": []
             },
@@ -760,7 +760,7 @@
                   ]
                 },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTaskWithAttachment"] },
-                "description": "Use an admin JWT and matching admin CSRF cookie/header. Send taskCategoryId (required, enabled/non-deleted category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as createTask. Other task fields and file are optional. File supports JPEG/PNG/WEBP/PDF up to 10 MB; let Postman set Content-Type. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. Notifications run after commit. Do not send taskId/taskCommentId."
+                "description": "Use an admin JWT and matching admin CSRF cookie/header. Send taskCategoryId (required, enabled/non-deleted category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as createTask. Other task fields and file are optional. File supports JPEG/PNG/WEBP/PDF up to 10 MB; let Postman set Content-Type. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Do not send taskId/taskCommentId."
               },
               "response": []
             },
@@ -782,7 +782,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\"taskCategoryId\":1,\"title\":\"Prepare customer proposal\",\"assignedToUserId\":42}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTask"] },
-                "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. Returns data.task. Creating for someone else does not grant ongoing access."
+                "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Returns data.task. Creating for someone else does not grant ongoing access."
               }, "response": []
             },
             {
@@ -798,7 +798,7 @@
                   { "key": "file", "type": "file", "src": "", "disabled": true }
                 ] },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTaskWithAttachment"] },
-                "description": "Multipart creation for an eligible user in the authenticated host. Optional JPEG, PNG, WEBP or PDF file up to 10 MB. Let Postman set Content-Type. Returns data.task and optional data.attachment."
+                "description": "Multipart creation for an eligible user in the authenticated host. Optional JPEG, PNG, WEBP or PDF file up to 10 MB. Let Postman set Content-Type. Returns data.task and optional data.attachment. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent."
               }, "response": []
             },
             {
@@ -818,7 +818,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\"taskId\":1001,\"assignedToUserId\":43}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "assignTask"] },
-                "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Unassigned or cross-host tasks return 404."
+                "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Pushes notify affected assignees other than the authenticated actor; no self-notification is sent. Unassigned or cross-host tasks return 404."
               }, "response": []
             },
             {
@@ -872,7 +872,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\n  \"taskId\": 1001,\n  \"assignedToUserId\": 43\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "assignTask"] },
-                "description": "Validates an active field-app employee and records the old/new assignee in the activity log."
+                "description": "Validates an active field-app employee and records the old/new assignee in the activity log. Pushes notify affected assignees other than the authenticated actor; no self-notification is sent."
               },
               "response": []
             },
@@ -1582,7 +1582,8 @@
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"] }
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"] },
+                "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Idempotent retries do not send duplicates."
               },
               "response": []
             },
@@ -1597,7 +1598,8 @@
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"assignedUserId\": 42\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"] }
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"] },
+                "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Successful idempotent replays do not send duplicates."
               },
               "response": []
             },

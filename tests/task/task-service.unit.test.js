@@ -367,16 +367,19 @@ test('task creation writes PENDING task and initial assignment log', async () =>
 
 test('task creation triggers one notification after commit', async () => {
   let committedWhenNotified = false;
+  let actorUserId;
   const notifications = {
-    async notifyTaskCreated(task) {
+    async notifyTaskCreated(task, actorId) {
       assert.equal(task.id, 101);
       committedWhenNotified = transaction.committed;
+      actorUserId = actorId;
     },
     async notifyTaskReassigned() {},
   };
   const { service, transaction } = makeHarness(notifications);
   await service.createTask({ ...taskAdmin, title: 'Proposal', assignedToUserId: 22 });
   assert.equal(committedWhenNotified, true);
+  assert.equal(actorUserId, taskAdmin.userId);
 });
 
 test('task creation rolls back when initial log insertion fails', async () => {
@@ -646,6 +649,7 @@ test('assignment notification is triggered after commit with trusted previous an
   assert.equal(notificationArgs[0].assignedToUserId, 22);
   assert.equal(notificationArgs[1], 21);
   assert.equal(notificationArgs[2], 22);
+  assert.equal(notificationArgs[3], admin.userId);
 });
 
 test('unchanged assignment does not trigger a notification', async () => {

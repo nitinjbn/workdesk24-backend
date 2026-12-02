@@ -5,7 +5,8 @@ import notificationFacade from '../NotificationFacade';
 import taskRepository, { TaskRepository } from '../../task/repositories/task.repository';
 import userRepository, { UserRepository } from '../../auth/repositories/user.repository';
 import pushNotificationsRepository from '../repositories/push.notifications.repository';
-import { NotificationAction, NotificationType, PushMessage } from '../channels/push/types/push.types';
+import { NotificationAction, NotificationType } from '../channels/push/types/push.types';
+import { VisiblePushNotificationService } from '../channels/push/VisiblePushNotificationService';
 
 type TaskNotificationEvent = 'TASK_CREATED' | 'TASK_REASSIGNED';
 
@@ -17,22 +18,20 @@ interface TaskNotificationDetails {
   assignedToUserId?: number | null;
 }
 
-interface TaskNotificationRecipient {
-  id: number;
-  deviceId: string;
-  fcmToken: string;
-}
-
 export class TaskNotificationService {
+  private readonly delivery: VisiblePushNotificationService;
+
   constructor(
     private readonly tasks: Pick<TaskRepository, 'findAssignee'> = taskRepository,
-    private readonly users: Pick<UserRepository, 'findActiveDevicesByUser'> = userRepository,
-    private readonly notifications: typeof notificationFacade = notificationFacade,
-    private readonly pushLogs: typeof pushNotificationsRepository = pushNotificationsRepository
-  ) {}
+    users: Pick<UserRepository, 'findActiveDevicesByUser'> = userRepository,
+    notifications: typeof notificationFacade = notificationFacade,
+    pushLogs: typeof pushNotificationsRepository = pushNotificationsRepository
+  ) {
+    this.delivery = new VisiblePushNotificationService(users, notifications, pushLogs);
+  }
 
-  async notifyTaskCreated(task: TaskNotificationDetails): Promise<void> {
-    if (!task.assignedToUserId) return;
+  async notifyTaskCreated(task: TaskNotificationDetails, actorUserId: number): Promise<void> {
+    if (!task.assignedToUserId || Number(task.assignedToUserId) === actorUserId) return;
 
     const title = 'New Task Assigned';
     const taskTitle = this.taskTitle(task);
@@ -47,7 +46,8 @@ export class TaskNotificationService {
   async notifyTaskReassigned(
     task: TaskNotificationDetails,
     previousAssigneeId: number | null,
-    newAssigneeId: number | null
+    newAssigneeId: number | null,
+    actorUserId: number
   ): Promise<void> {
     if (!newAssigneeId || previousAssigneeId === newAssigneeId) return;
 
@@ -56,7 +56,7 @@ export class TaskNotificationService {
     const reference = taskNumber ? `Task #${taskNumber}: ${taskTitle}` : `Task ${taskTitle}`;
     const deliveries: Promise<void>[] = [];
 
-    if (previousAssigneeId) {
+    if (previousAssigneeId && previousAssigneeId !== actorUserId) {
       deliveries.push(
         this.notifyUser(
           task,
@@ -68,17 +68,19 @@ export class TaskNotificationService {
       );
     }
 
-    deliveries.push(
-      this.notifyUser(
-        task,
-        newAssigneeId,
-        'TASK_REASSIGNED',
-        'Task Assigned to You',
-        taskNumber
-          ? `You have been assigned Task #${taskNumber}: ${taskTitle}.`
-          : `You have been assigned a task: ${taskTitle}.`
-      )
-    );
+    if (newAssigneeId !== actorUserId) {
+      deliveries.push(
+        this.notifyUser(
+          task,
+          newAssigneeId,
+          'TASK_REASSIGNED',
+          'Task Assigned to You',
+          taskNumber
+            ? `You have been assigned Task #${taskNumber}: ${taskTitle}.`
+            : `You have been assigned a task: ${taskTitle}.`
+        )
+      );
+    }
 
     await Promise.all(deliveries);
   }
@@ -99,26 +101,6 @@ export class TaskNotificationService {
         return;
       }
 
-      const deviceRows = await this.users.findActiveDevicesByUser(task.hostId, userId);
-      console.log('##################### Active devices for user:', deviceRows);
-      const uniqueDevices = new Map<string, TaskNotificationRecipient>();
-      for (const device of deviceRows) {
-        const token = device.fcmToken?.trim();
-        if (token && !uniqueDevices.has(token)) {
-          uniqueDevices.set(token, {
-            id: device.id,
-            deviceId: device.deviceId,
-            fcmToken: token,
-          });
-        }
-      }
-      console.log('##################### Unique devices for user:', Array.from(uniqueDevices.values()));
-
-      if (uniqueDevices.size === 0) {
-        logger.warn('Skipping task push notification because no active device token exists', context);
-        return;
-      }
-
       const notificationId = CommonUtil.generateUUID();
       const data: Record<string, string> = {
         notificationId,
@@ -133,74 +115,18 @@ export class TaskNotificationService {
       const taskNumber = this.taskNumber(task);
       if (taskNumber) data.taskNumber = taskNumber;
 
-      await Promise.all(
-        Array.from(uniqueDevices.values(), (device) =>
-          this.sendToDevice(task, userId, device, event, notificationId, data)
-        )
-      );
-    } catch (_error) {
-      logger.error('Failed to prepare task push notification', context);
-    }
-  }
-
-  private async sendToDevice(
-    task: TaskNotificationDetails,
-    userId: number,
-    device: TaskNotificationRecipient,
-    event: TaskNotificationEvent,
-    notificationId: string,
-    data: Record<string, string>
-  ): Promise<void> {
-    let success = false;
-    let messageId: string | undefined;
-    let provider: string | undefined;
-
-    try {
-      const message: PushMessage = { token: device.fcmToken, data };
-      const result = await this.notifications.send({ channel: 'PUSH', payload: message });
-      success = result.success;
-      messageId = result.messageId;
-      provider = result.provider;
-    } catch (_error) {
-      success = false;
-    }
-
-    if (!success) {
-      logger.error('Task push delivery failed', {
-        hostId: task.hostId,
-        taskId: task.id,
-        recipientUserId: userId,
-        deviceId: device.deviceId,
-        event,
-      });
-    }
-
-    try {
-      await this.pushLogs.savePushNotification({
+      await this.delivery.send({
         hostId: task.hostId,
         userId,
-        deviceId: device.deviceId,
-        fcmToken: device.fcmToken,
         notificationId,
         notificationType: NotificationType.TASK,
         action: NotificationAction.OPEN_TASK_DETAILS,
-        status: success ? 'SENT' : 'FAILED',
-        providerMessageId: messageId || null,
-        provider: provider || null,
-        failureReason: success ? null : 'Push delivery failed',
-        sentAt: success ? DateTimeFormatUtil.getCurrentUnixTime() : null,
-        payload: data,
-        deliveryMode: 'VISIBLE',
-        priority: 'HIGH',
+        event,
+        data,
+        context: { taskId: task.id },
       });
     } catch (_error) {
-      logger.error('Failed to save task push delivery log', {
-        hostId: task.hostId,
-        taskId: task.id,
-        recipientUserId: userId,
-        deviceId: device.deviceId,
-        event,
-      });
+      logger.error('Failed to prepare task push notification', context);
     }
   }
 

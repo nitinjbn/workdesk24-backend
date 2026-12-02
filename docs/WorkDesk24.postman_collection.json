@@ -117,7 +117,7 @@
                                       "item":  [
                                                    {
                                                        "name":  "Schedule Visit",
-                                                       "description": "A valid same-host customerId takes precedence; customerLocalId is the fallback. Actor/host come from authentication. Requires SCHEDULE_VISIT for the resolved assignee; self needs no rule and Host Admin retains the team override. Other assignees require active/non-deleted same-host field-app status. Existing customer access is still required. Restricted customers gain a new assignee only with independent CUSTOMER_ASSIGNMENT permission; open customers remain open and existing assignments are retained. A denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN and commits nothing. Assignment, visit and history are atomic. Host-scoped schedule keys remain bound to the original creator/payload; successful replay checks customer access but not current team permissions. Conflicting, unverifiable or soft-deleted keys return 409; cancelled plans retain their keys.",
+                                                       "description": "A valid same-host customerId takes precedence; customerLocalId is the fallback. Actor/host come from authentication. Requires SCHEDULE_VISIT for the resolved assignee; self needs no rule and Host Admin retains the team override. Other assignees require active/non-deleted same-host field-app status. Existing customer access is still required. Restricted customers gain a new assignee only with independent CUSTOMER_ASSIGNMENT permission; open customers remain open and existing assignments are retained. A denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN and commits nothing. Assignment, visit and history are atomic. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; idempotent retries do not duplicate it. Host-scoped schedule keys remain bound to the original creator/payload; successful replay checks customer access but not current team permissions. Conflicting, unverifiable or soft-deleted keys return 409; cancelled plans retain their keys.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [
@@ -131,7 +131,7 @@
                                                    },
                                                    {
                                                        "name":  "Reschedule Visit",
-                                                       "description": "Existing host/customer access is required, plus RESCHEDULE_VISIT for the selected assignee even if another-user assignee is unchanged or assignedUserId is omitted. Self needs no rule and Host Admin retains the team override; neither bypasses customer access. If a changed assignee is added to a restricted customer, independently requires CUSTOMER_ASSIGNMENT. No customer permission check occurs when nothing is added; open customers remain open and prior assignments remain. Denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN before writes. Existing atomic history/revision updates and successful keyed replay remain unchanged.",
+                                                       "description": "Existing host/customer access is required, plus RESCHEDULE_VISIT for the selected assignee even if another-user assignee is unchanged or assignedUserId is omitted. Self needs no rule and Host Admin retains the team override; neither bypasses customer access. If a changed assignee is added to a restricted customer, independently requires CUSTOMER_ASSIGNMENT. No customer permission check occurs when nothing is added; open customers remain open and prior assignments remain. Denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN before writes. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; successful keyed replays do not duplicate it. Existing atomic history/revision updates remain unchanged.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [{"key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text"}, {"key": "Content-Type", "value": "application/json"}],
@@ -153,7 +153,7 @@
                                                    },
                                                    {
                                                        "name": "Execute Reschedule V2",
-                                                       "description": "Requires assignedUserId, expectedRevision, idempotencyKey and remarks. After existing access/replay/revision/status checks, RESCHEDULE_VISIT is required even for unchanged other-user assignees; CUSTOMER_ASSIGNMENT is independently required only for actual additions to restricted customers. Self needs no rule and Host Admin retains the team override. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN with no mutation or saved operation. Recorded revision/status rejections and successful replays preserve the HTTP 200 success/data contract.",
+                                                       "description": "Requires assignedUserId, expectedRevision, idempotencyKey and remarks. After existing access/replay/revision/status checks, RESCHEDULE_VISIT is required even for unchanged other-user assignees; CUSTOMER_ASSIGNMENT is independently required only for actual additions to restricted customers. Self needs no rule and Host Admin retains the team override. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN with no mutation or saved operation. Recorded revision/status rejections and successful replays preserve the HTTP 200 success/data contract. A push notification is sent to the employee when another user reschedules the visit; self-reschedules and idempotent replays do not send a push.",
                                                        "request": {
                                                            "method": "POST",
                                                            "header": [{"key": "Authorization", "value": "Bearer {{TOKEN}}"}, {"key": "Content-Type", "value": "application/json"}],
@@ -1820,7 +1820,8 @@
                                                       {"key": "Content-Type", "value": "application/json"}
                                                   ],
                                                   "body": {"mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42\n}"},
-                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"]}
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"]},
+                                                  "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Idempotent retries do not send duplicates."
                                               },
                                               "response": []
                                           },
@@ -1835,7 +1836,8 @@
                                                       {"key": "Content-Type", "value": "application/json"}
                                                   ],
                                                   "body": {"mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"assignedUserId\": 42\n}"},
-                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"]}
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"]},
+                                                  "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Successful idempotent replays do not send duplicates."
                                               },
                                               "response": []
                                           },

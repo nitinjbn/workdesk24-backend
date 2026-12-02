@@ -334,7 +334,7 @@ export class TaskService {
 
     if (result.task.assignedToUserId) {
       try {
-        await this.taskNotifications.notifyTaskCreated(result.task);
+        await this.taskNotifications.notifyTaskCreated(result.task, payload.userId);
       } catch (_error) {
         logger.error('Failed to trigger task-created notification', {
           hostId: result.task.hostId,
@@ -663,7 +663,8 @@ export class TaskService {
         await this.taskNotifications.notifyTaskReassigned(
           transactionResult.result.task,
           transactionResult.oldAssigneeId,
-          Number(transactionResult.result.task.assignedToUserId)
+          Number(transactionResult.result.task.assignedToUserId),
+          payload.userId
         );
       } catch (_error) {
         logger.error('Failed to trigger task-reassignment notification', {

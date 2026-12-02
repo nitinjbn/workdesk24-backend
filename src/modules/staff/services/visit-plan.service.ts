@@ -2,6 +2,7 @@ import moment from 'moment-timezone';
 import { createHash } from 'crypto';
 import { Op, Transaction, UniqueConstraintError } from 'sequelize';
 import db from '../../../models';
+import { logger } from '../../../config/database';
 import visitPlanRepository from '../repositories/visit-plan.repository';
 import { getHostDateTimeSettings, type HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { FIELD_FORMAT_CONFIG, formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
@@ -11,6 +12,10 @@ import type { VisitPlanStatus } from '../../../models/schemas/VisitPlan';
 import customerService from '../../master/services/customer.service';
 import assignmentEligibilityService, { type AssignmentEligibilityAction } from '../../auth/services/assignment-eligibility.service';
 import { buildTenantCacheKey, cache } from '../../../shared/cache';
+import visitNotificationService, {
+  type VisitPlanNotificationDetails,
+  VisitNotificationService,
+} from '../../notifications/visit/visitNotificationService';
 import type {
   VisitDashboardCounts,
   VisitDashboardEmployee,
@@ -41,6 +46,35 @@ const VISIT_DATE_FORMAT_CONFIG: Record<string, 'date' | 'datetime'> = {
 };
 
 export class VisitPlanService {
+  constructor(
+    private readonly notifications: Pick<
+      VisitNotificationService,
+      'notifyVisitScheduled' | 'notifyVisitRescheduled'
+    > = visitNotificationService
+  ) {}
+
+  private async sendVisitNotification(
+    event: 'VISIT_SCHEDULED' | 'VISIT_RESCHEDULED',
+    visit: VisitPlanNotificationDetails,
+    actorUserId: number
+  ): Promise<void> {
+    try {
+      if (event === 'VISIT_SCHEDULED') {
+        await this.notifications.notifyVisitScheduled(visit, actorUserId);
+      } else {
+        await this.notifications.notifyVisitRescheduled(visit, actorUserId);
+      }
+    } catch (error) {
+      logger.error('Failed to trigger visit push notification', {
+        hostId: visit.hostId,
+        visitId: visit.id,
+        recipientUserId: visit.assignedUserId,
+        event,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  }
+
   async dashboard(user: AuthUser, body: Record<string, unknown>): Promise<VisitDashboardResponse> {
     if (user.apiScope !== 'admin' || !this.isAdmin(user)) {
       throw createConfiguredError('FORBIDDEN', 'Admin access required', 403);
@@ -443,9 +477,10 @@ export class VisitPlanService {
         ? body.idempotencyKey.trim().slice(0, 100)
         : null;
     const requestHash = idempotencyKey ? this.scheduleRequestHash(body) : null;
+    let notification: VisitPlanNotificationDetails | null = null;
 
     try {
-      return await db.sequelize.transaction(async (transaction: Transaction) => {
+      const result = await db.sequelize.transaction(async (transaction: Transaction) => {
         if (idempotencyKey) {
           const existing = await visitPlanRepository.findIdempotent(
             hostId,
@@ -516,13 +551,28 @@ export class VisitPlanService {
           },
           transaction
         );
+        if (Number(assignedUserId) !== user.id) {
+          notification = {
+            id: Number(plan.id),
+            hostId,
+            assignedUserId: Number(assignedUserId),
+            customerId: customer.id,
+            scheduledDate,
+            scheduledTime,
+          };
+        }
         const data = plan.toJSON();
         return this.formatVisitResponse({ ...data, duplicateActiveVisit: !!duplicate }, settings);
       });
+      if (notification) {
+        await this.sendVisitNotification('VISIT_SCHEDULED', notification, user.id);
+      }
+      return result;
     } catch (error) {
       if (idempotencyKey && error instanceof UniqueConstraintError) {
         const existing = await visitPlanRepository.findIdempotent(hostId, idempotencyKey);
         if (existing) {
+          notification = null;
           this.assertMatchingScheduleRequest(existing, user, requestHash!);
           await this.ensureCustomerAccessible(user, existing.customerId);
           return this.formatVisitResponse(existing.toJSON(), await this.visitDateTimeSettings(hostId));
@@ -580,8 +630,9 @@ export class VisitPlanService {
       if (existing) return replay(existing);
     }
 
+    let notification: VisitPlanNotificationDetails | null = null;
     try {
-      return await db.sequelize.transaction(async (transaction: Transaction) => {
+      const result = await db.sequelize.transaction(async (transaction: Transaction) => {
       const plan = await visitPlanRepository.findById(hostId, visitId, transaction, true);
       if (!plan) throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
       if (keyHash) {
@@ -645,10 +696,25 @@ export class VisitPlanService {
           result: JSON.stringify(result), createdAt: now,
         }, transaction);
       }
+      if (Number(assignedUserId) !== user.id) {
+        notification = {
+          id: Number(plan.id),
+          hostId,
+          assignedUserId: Number(assignedUserId),
+          customerId: Number(plan.customerId),
+          scheduledDate,
+          scheduledTime,
+        };
+      }
       return result;
       });
+      if (notification) {
+        await this.sendVisitNotification('VISIT_RESCHEDULED', notification, user.id);
+      }
+      return result;
     } catch (error) {
       if (keyHash && error instanceof UniqueConstraintError) {
+        notification = null;
         const existing = await visitPlanRepository.findRescheduleOperation(hostId, user.id, keyHash);
         if (existing) return replay(existing);
       }
@@ -692,6 +758,7 @@ export class VisitPlanService {
     const requestHash = createHash('sha256').update(JSON.stringify([
       'reschedule-v2', visitId, scheduledDate, scheduledTime, assignedUserId, remarks, expectedRevision,
     ])).digest('hex');
+    let notification: VisitPlanNotificationDetails | null = null;
     const replay = (operation: { visitId: number; requestHash: string; result: string }) => {
       if (Number(operation.visitId) !== visitId || operation.requestHash !== requestHash) {
         throw createConfiguredError('CONFLICT', 'Reschedule key does not match request', 409, 'RESCHEDULE_IDEMPOTENCY_CONFLICT');
@@ -699,7 +766,7 @@ export class VisitPlanService {
       return JSON.parse(operation.result);
     };
 
-    return db.sequelize.transaction(async (transaction: Transaction) => {
+    const result = await db.sequelize.transaction(async (transaction: Transaction) => {
       const plan = await visitPlanRepository.findById(user.hostId, visitId, transaction, true);
       if (!plan) throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
       await customerService.lockCustomerForAssignment(user.hostId, plan.customerId, transaction);
@@ -746,6 +813,16 @@ export class VisitPlanService {
             scheduledDate: moment.tz(Number(plan.scheduledDate) * 1000, settings.timeZone).format('YYYY-MM-DD'),
           },
         };
+        if (Number(assignee) !== user.id) {
+          notification = {
+            id: Number(plan.id),
+            hostId: user.hostId,
+            assignedUserId: Number(assignee),
+            customerId: Number(plan.customerId),
+            scheduledDate: date,
+            scheduledTime,
+          };
+        }
       }
       await visitPlanRepository.createRescheduleOperation({
         hostId: user.hostId, userId: user.id, visitId, keyHash, requestHash,
@@ -753,6 +830,10 @@ export class VisitPlanService {
       }, transaction);
       return result;
     });
+    if (notification) {
+      await this.sendVisitNotification('VISIT_RESCHEDULED', notification, user.id);
+    }
+    return result;
   }
 
   async cancel(user: AuthUser, body: Record<string, unknown>) {
