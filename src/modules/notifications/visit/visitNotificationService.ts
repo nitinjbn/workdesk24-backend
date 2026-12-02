@@ -18,7 +18,6 @@ export interface VisitPlanNotificationDetails {
   assignedUserId: number;
   customerId: number;
   customerName: string;
-  assignedByName: string;
   scheduledDate: number;
   scheduledDateFormatted: string;
   scheduledTime?: string | null;
@@ -72,17 +71,29 @@ export class VisitNotificationService {
         return;
       }
 
+      let assignedByName: string | null = null;
+      try {
+        const actor = await this.visits.findUser(visit.hostId, actorUserId, undefined, false);
+        const name = typeof actor?.name === 'string' ? actor.name.trim() : '';
+        assignedByName = name || null;
+      } catch (error) {
+        logger.warn('Unable to load visit assigner name for push notification', {
+          ...context,
+          errorType: error instanceof Error ? error.name : 'UnknownError',
+        });
+      }
+
       const notificationId = CommonUtil.generateUUID();
       const title = event === 'VISIT_SCHEDULED' ? 'New Visit Scheduled' : 'Visit Rescheduled';
       const customerName = visit.customerName.trim() || `Customer #${visit.customerId}`;
-      const assignedByName = visit.assignedByName.trim() || 'Unknown user';
       const scheduledFor = visit.scheduledTime
         ? `${visit.scheduledDateFormatted} at ${visit.scheduledTime}`
         : visit.scheduledDateFormatted;
+      const byAssigner = assignedByName ? ` by ${assignedByName}` : '';
       const body =
         event === 'VISIT_SCHEDULED'
-          ? `New visit with ${customerName} is scheduled on ${scheduledFor} by ${assignedByName}.`
-          : `Visit with ${customerName} is rescheduled on ${scheduledFor} by ${assignedByName}.`;
+          ? `A visit for ${customerName} is scheduled for ${scheduledFor}${byAssigner}.`
+          : `A visit for ${customerName} has been rescheduled to ${scheduledFor}${byAssigner}.`;
       const data: Record<string, string> = {
         notificationId,
         notificationType: NotificationType.VISIT,
@@ -91,7 +102,6 @@ export class VisitNotificationService {
         visitId: String(visit.id),
         customerId: String(visit.customerId),
         customerName,
-        assignedByName,
         scheduledDate: String(visit.scheduledDate),
         scheduledDateFormatted: visit.scheduledDateFormatted,
         scheduledTime: visit.scheduledTime ?? '',
@@ -99,6 +109,7 @@ export class VisitNotificationService {
         body,
         timestamp: DateTimeFormatUtil.getCurrentUnixTime().toString(),
       };
+      if (assignedByName) data.assignedByName = assignedByName;
 
       await this.delivery.send({
         hostId: visit.hostId,

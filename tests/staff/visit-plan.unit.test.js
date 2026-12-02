@@ -31,7 +31,14 @@ test('Visit notifications use visible visit actions and skip self-assignment', a
   const sent = [];
   const logs = [];
   const service = new VisitNotificationService(
-    { findUser: async (hostId, userId) => hostId === 7 && userId === 22 ? { id: userId } : null },
+    {
+      findUser: async (hostId, userId, _transaction, requireFieldAppUser = true) => {
+        if (hostId !== 7) return null;
+        if (userId === 22 && requireFieldAppUser) return { id: userId };
+        if (userId === 9 && !requireFieldAppUser) return { id: userId, name: 'Alex Admin' };
+        return null;
+      },
+    },
     {
       findActiveDevicesByUser: async () => [
         { id: 1, deviceId: 'device-1', fcmToken: 'token-1' },
@@ -49,7 +56,6 @@ test('Visit notifications use visible visit actions and skip self-assignment', a
   const visit = {
     id: 501, hostId: 7, assignedUserId: 22, customerId: 125,
     customerName: 'Acme Retail',
-    assignedByName: 'Alex Admin',
     scheduledDate: 1795669200,
     scheduledDateFormatted: '27 Nov 2026',
     scheduledTime: '10:30',
@@ -57,10 +63,11 @@ test('Visit notifications use visible visit actions and skip self-assignment', a
 
   await service.notifyVisitScheduled(visit, 9);
   await service.notifyVisitRescheduled({ ...visit, scheduledTime: null }, 9);
+  await service.notifyVisitScheduled(visit, 10);
   await service.notifyVisitScheduled(visit, 22);
 
-  assert.equal(sent.length, 2);
-  assert.equal(logs.length, 2);
+  assert.equal(sent.length, 3);
+  assert.equal(logs.length, 3);
   assert.equal(sent[0].payload.data.notificationType, 'VISIT');
   assert.equal(sent[0].payload.data.action, 'OPEN_VISIT');
   assert.equal(sent[0].payload.data.event, 'VISIT_SCHEDULED');
@@ -69,9 +76,11 @@ test('Visit notifications use visible visit actions and skip self-assignment', a
   assert.equal(sent[0].payload.data.assignedByName, 'Alex Admin');
   assert.equal(sent[0].payload.data.scheduledDate, '1795669200');
   assert.equal(sent[0].payload.data.scheduledDateFormatted, '27 Nov 2026');
-  assert.equal(sent[0].payload.data.body, 'Visit for Acme Retail scheduled on 27 Nov 2026 at 10:30 by Alex Admin.');
+  assert.equal(sent[0].payload.data.body, 'A visit for Acme Retail is scheduled for 27 Nov 2026 at 10:30 by Alex Admin.');
   assert.equal(sent[1].payload.data.event, 'VISIT_RESCHEDULED');
-  assert.equal(sent[1].payload.data.body, 'Visit for Acme Retail rescheduled to 27 Nov 2026 by Alex Admin.');
+  assert.equal(sent[1].payload.data.body, 'A visit for Acme Retail has been rescheduled to 27 Nov 2026 by Alex Admin.');
+  assert.equal(sent[2].payload.data.body, 'A visit for Acme Retail is scheduled for 27 Nov 2026 at 10:30.');
+  assert.equal('assignedByName' in sent[2].payload.data, false);
   assert.equal(logs[0].userId, 22);
   assert.equal(logs[0].status, 'SENT');
 });
@@ -792,7 +801,7 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   return { plans, permissions, permissionChecks, notifications, transaction, getState: () => state };
 }
 
-const assignmentAdmin = { id: 7, hostId: 1, name: 'Alex Admin', isAdminUser: 1, isFieldAppUser: 0 };
+const assignmentAdmin = { id: 7, hostId: 1, isAdminUser: 1, isFieldAppUser: 0 };
 const scheduleInput = {
   customerId: 125,
   customerLocalId: 'customer-125',
@@ -851,7 +860,6 @@ test('Visit schedule and reschedule pushes go to other assignees after commit on
     assert.equal(visit.id, 501);
     assert.equal(visit.assignedUserId, 43);
     assert.equal(visit.customerName, 'Acme Retail');
-    assert.equal(visit.assignedByName, 'Alex Admin');
     assert.equal(typeof visit.scheduledDateFormatted, 'string');
     assert.equal(actorUserId, assignmentAdmin.id);
   });
@@ -859,7 +867,6 @@ test('Visit schedule and reschedule pushes go to other assignees after commit on
     assert.equal(fixture.getState().history.length, 3);
     assert.equal(visit.assignedUserId, 43);
     assert.equal(visit.customerName, 'Acme Retail');
-    assert.equal(visit.assignedByName, 'Alex Admin');
     assert.equal(actorUserId, assignmentAdmin.id);
   });
 
@@ -887,7 +894,6 @@ test('Visit schedule and reschedule pushes go to other assignees after commit on
     assert.equal(fixture.getState().history.length, 4);
     assert.equal(visit.assignedUserId, 43);
     assert.equal(visit.customerName, 'Acme Retail');
-    assert.equal(visit.assignedByName, 'Alex Admin');
     assert.equal(typeof visit.scheduledDateFormatted, 'string');
     assert.equal(visit.scheduledTime, '12:00');
     assert.equal(actorUserId, assignmentAdmin.id);

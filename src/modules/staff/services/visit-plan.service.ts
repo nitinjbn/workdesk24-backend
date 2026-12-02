@@ -27,7 +27,6 @@ import type {
 interface AuthUser {
   id: number;
   hostId: number;
-  name?: string;
   isAdminUser?: number;
   isFieldAppUser?: number;
   isSuperAdmin?: number;
@@ -559,7 +558,6 @@ export class VisitPlanService {
             assignedUserId: Number(assignedUserId),
             customerId: customer.id,
             customerName: customer.customerName,
-            assignedByName: user.name?.trim() || 'Unknown user',
             scheduledDate,
             scheduledDateFormatted: moment.tz(scheduledDate * 1000, timeZone).format(settings.dateFormat),
             scheduledTime,
@@ -709,7 +707,6 @@ export class VisitPlanService {
           assignedUserId: Number(assignedUserId),
           customerId: Number(plan.customerId),
           customerName: customer.customerName,
-          assignedByName: user.name?.trim() || 'Unknown user',
           scheduledDate,
           scheduledDateFormatted: moment.tz(scheduledDate * 1000, timeZone).format(settings.dateFormat),
           scheduledTime,
@@ -831,7 +828,6 @@ export class VisitPlanService {
             assignedUserId: Number(assignee),
             customerId: Number(plan.customerId),
             customerName: customer.customerName,
-            assignedByName: user.name?.trim() || 'Unknown user',
             scheduledDate: date,
             scheduledDateFormatted: moment.tz(date * 1000, settings.timeZone).format(settings.dateFormat),
             scheduledTime,
