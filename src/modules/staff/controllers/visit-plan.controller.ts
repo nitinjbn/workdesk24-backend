@@ -4,6 +4,8 @@ import visitPlanService from '../services/visit-plan.service';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 
 export class VisitPlanController {
+  constructor(private readonly apiScope: 'app' | 'admin' = 'app') {}
+
   private authUser(req: AuthRequest) {
     const hostId = Number(req.user?.hostId);
     const id = Number(req.user?.id);
@@ -16,7 +18,17 @@ export class VisitPlanController {
       isAdminUser: req.user?.isAdminUser,
       isFieldAppUser: req.user?.isFieldAppUser,
       isSuperAdmin: req.user?.isSuperAdmin,
+      apiScope: this.apiScope,
     };
+  }
+
+  async dashboard(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await visitPlanService.dashboard(this.authUser(req), req.body ?? {});
+      res.json({ success: true, message: 'Visit dashboard data fetched successfully', data });
+    } catch (error) {
+      next(error);
+    }
   }
 
   async schedule(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {

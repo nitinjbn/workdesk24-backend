@@ -707,7 +707,10 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   });
   t.mock.method(plans, 'findById', async (hostId, visitId, tx) => {
     const plan = (tx ? tx.state : state).plans.find((row) => row.hostId === hostId && row.id === visitId);
-    return plan && Object.assign(plan, { toJSON: () => ({ ...plan, toJSON: undefined }) });
+    return plan && Object.defineProperty(plan, 'toJSON', {
+      value: () => ({ ...plan, toJSON: undefined }),
+      configurable: true,
+    });
   });
   t.mock.method(plans, 'updateVisit', async (plan, payload) => Object.assign(plan, payload));
   t.mock.method(customers, 'lockCustomerForAssignment', async (hostId, customerId, tx) => {
@@ -1381,12 +1384,444 @@ test('Restricted customers deny unassigned users, including admins, across visit
   for (const user of [other, unassignedAdmin]) {
     await assert.rejects(visitPlanService.schedule(user, scheduleInput), { statusCode: 403 });
     await assert.rejects(visitPlanService.customerHistory(user, { customerId: 125 }), { statusCode: 403 });
+    await assert.rejects(visitPlanService.details(user, { visitId: 501 }), { statusCode: 403 });
+    await assert.rejects(
+      visitPlanService.cancel(user, { visitId: 501, remarks: 'Cancelled' }),
+      { statusCode: 403 }
+    );
     await assert.rejects(
       visitPlanService.reschedule(user, { visitId: 501, scheduledDate: '2026-11-28', remarks: 'Moved' }),
       { statusCode: 403 }
     );
   }
   assert.deepEqual(fixture.getState().assignments, [42, 7, 8]);
+  assert.equal(fixture.getState().history.length, 1);
+});
+
+test('Admin visit lists use optional nested filters and keep pagination top-level', async (t) => {
+  const { Op } = require('sequelize');
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+
+  for (const path of ['/today', '/upcoming', '/overdue']) {
+    const handler = router.stack.find((layer) => layer.route?.path === path).route.stack[0].handle;
+    for (const filters of [undefined, {}, { assignedUserId: 43, search: ' Store ', status: ['SCHEDULED'] }]) {
+      let response;
+      await handler({
+        user: assignmentAdmin,
+        body: { page: 2, limit: 5, assignedUserId: 99, search: 'Ignored', status: 'INVALID', filters },
+      }, { json(payload) { response = payload; } }, (error) => { throw error; });
+      const [hostId, where, page, limit] = query.mock.calls.at(-1).arguments;
+      assert.equal(hostId, 1);
+      assert.equal(page, 2);
+      assert.equal(limit, 5);
+      assert.equal(where.assignedUserId, filters?.assignedUserId);
+      assert.deepEqual(where['$customer.customerName$'], filters?.search ? { [Op.like]: '%Store%' } : undefined);
+      if (path === '/overdue') {
+        assert.deepEqual(where.status, { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] });
+        assert.deepEqual(where[Op.and], filters?.status ? [{ status: { [Op.in]: ['SCHEDULED'] } }] : undefined);
+      } else {
+        assert.deepEqual(where.status, filters?.status ? { [Op.in]: ['SCHEDULED'] } : undefined);
+      }
+      assert.deepEqual(response.data.pagination, { total: 0, page: 2, limit: 5, totalPages: 0 });
+    }
+  }
+});
+
+test('Admin visit lists reject malformed filters before querying', async (t) => {
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const path of ['/today', '/upcoming', '/overdue']) {
+    const handler = router.stack.find((layer) => layer.route?.path === path).route.stack[0].handle;
+    for (const filters of [
+      null, [], 'invalid', { assignedUserId: -1 }, { search: 42 },
+      { status: 42 }, { status: 'INVALID' }, { status: ['SCHEDULED', 'INVALID'] },
+    ]) {
+      let error;
+      await handler({ user: assignmentAdmin, body: { filters } }, {
+        json() { assert.fail('Invalid filters must not succeed'); },
+      }, (caught) => { error = caught; });
+      assert.equal(error?.statusCode, 400);
+    }
+  }
+  assert.equal(query.mock.callCount(), 0);
+});
+
+test('App visit lists retain top-level filtering and ignore nested filters', async (t) => {
+  const { Op } = require('sequelize');
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/app/visits.routes').default;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const path of ['/today', '/upcoming', '/overdue']) {
+    const handler = router.stack.find((layer) => layer.route?.path === path).route.stack[0].handle;
+    for (const filters of [null, { assignedUserId: 99, search: 'Ignored', status: 'INVALID' }]) {
+      await handler({
+        user: assignmentAdmin,
+        body: { assignedUserId: 43, search: ' Store ', status: 'SCHEDULED', filters },
+      }, { json() {} }, (error) => { throw error; });
+      const where = query.mock.calls.at(-1).arguments[1];
+      assert.equal(where.assignedUserId, 43);
+      assert.deepEqual(where['$customer.customerName$'], { [Op.like]: '%Store%' });
+      assert.deepEqual(where.status, path === '/overdue'
+        ? { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] }
+        : 'SCHEDULED');
+      if (path === '/overdue') assert.equal(where[Op.and], undefined);
+    }
+  }
+});
+
+test('Admin overdue status narrows active visits without including completed or cancelled visits', async (t) => {
+  const { Op } = require('sequelize');
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/overdue').route.stack[0].handle;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const status of ['IN_PROGRESS', ['SCHEDULED', 'IN_PROGRESS'], 'COMPLETED', ['CANCELLED'], []]) {
+    await handler({
+      user: assignmentAdmin, body: { filters: { status } },
+    }, { json() {} }, (error) => { throw error; });
+    const where = query.mock.calls.at(-1).arguments[1];
+    assert.deepEqual(where.status, { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] });
+    const expected = Array.isArray(status)
+      ? status.length ? [{ status: { [Op.in]: status } }] : undefined
+      : [{ status }];
+    assert.deepEqual(where[Op.and], expected);
+  }
+});
+
+function visitDashboardFixture(t, timeZone = 'Asia/Kolkata', now = '2026-12-02T10:00:00+05:30') {
+  const moment = require('moment-timezone');
+  const { cache } = require('../../src/shared/cache');
+  const db = require('../../src/models');
+  const memory = new DatabaseSync(':memory:');
+  t.after(() => memory.close());
+  memory.exec(`
+    CREATE TABLE wd_customer_visit_plans (
+      hostId INTEGER, assignedUserId INTEGER, customerId INTEGER,
+      scheduledDate INTEGER, scheduledTime TEXT, status TEXT, isDeleted INTEGER
+    );
+    CREATE TABLE wd_users (id INTEGER, hostId INTEGER, name TEXT, profileImageUrl TEXT, isDeleted INTEGER);
+    CREATE TABLE wd_teams (id INTEGER, hostId INTEGER, isDeleted INTEGER, isEnabled INTEGER);
+    CREATE TABLE wd_team_members (hostId INTEGER, teamId INTEGER, userId INTEGER, isEnabled INTEGER);
+    INSERT INTO wd_users VALUES
+      (501, 1, 'Rahul', NULL, 0), (502, 1, 'Amit', 'amit.jpg', 0),
+      (501, 2, 'Other tenant', 'private.jpg', 0);
+    INSERT INTO wd_teams VALUES (10, 1, 0, 1), (20, 1, 0, 0), (30, 1, 1, 1), (40, 2, 0, 1);
+    INSERT INTO wd_team_members VALUES
+      (1, 10, 501, 1), (1, 10, 501, 1), (1, 10, 502, 0),
+      (2, 10, 502, 1), (1, 20, 502, 1), (1, 30, 502, 1), (2, 40, 501, 1);
+  `);
+  t.mock.method(moment, 'now', () => Date.parse(now));
+  t.mock.method(db.HostSettings, 'findAll', async () => [
+    { settingName: 'timezone', settingValue: timeZone },
+    { settingName: 'dateFormat', settingValue: 'DD/MM/YYYY' },
+  ]);
+  const cacheCalls = t.mock.method(cache, 'getOrSetWithLock', async (_key, factory) => factory());
+  const query = t.mock.method(db.sequelize, 'query', async (sql, options) => {
+    const names = new Set([...sql.matchAll(/:(\w+)/g)].map((match) => match[1]));
+    const parameters = Object.fromEntries([...names].map((name) => [name, options.replacements[name]]));
+    return memory.prepare(sql).all(parameters);
+  });
+  const insert = memory.prepare('INSERT INTO wd_customer_visit_plans VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const add = (userId, date, status, time = null, customerId = 125, hostId = 1, isDeleted = 0) =>
+    insert.run(hostId, userId, customerId, moment.tz(date, 'YYYY-MM-DD', timeZone).unix(), time, status, isDeleted);
+  const user = { ...assignmentAdmin, apiScope: 'admin' };
+  const body = { hostId: 1, filters: { startDate: '2026-12-01', endDate: '2026-12-31' } };
+  return { memory, add, user, body, query, cacheCalls };
+}
+
+test('Visit dashboard aggregates real SQL metrics, inclusive dates and the admin response contract', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const fixture = visitDashboardFixture(t);
+  const { add } = fixture;
+  add(501, '2026-12-01', 'SCHEDULED');
+  add(501, '2026-12-02', 'COMPLETED');
+  add(501, '2026-12-02', 'IN_PROGRESS', '09:00');
+  add(501, '2026-12-02', 'SCHEDULED', '11:00');
+  add(501, '2026-12-03', 'SCHEDULED');
+  add(501, '2026-12-31', 'SCHEDULED');
+  add(502, '2026-12-01', 'COMPLETED');
+  add(502, '2026-12-02', 'SCHEDULED');
+  add(502, '2026-12-02', 'SCHEDULED', '09:00');
+  add(502, '2026-12-03', 'IN_PROGRESS');
+  for (const date of ['2026-11-30', '2027-01-01']) add(501, date, 'SCHEDULED');
+  add(501, '2026-12-02', 'CANCELLED');
+  add(501, '2026-12-02', 'SCHEDULED', null, 125, 1, 1);
+  add(501, '2026-12-02', 'SCHEDULED', null, 125, 2);
+
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/dashboard').route.stack[0].handle;
+  let response;
+  await handler({ user: fixture.user, body: fixture.body }, {
+    json(payload) { response = payload; },
+  }, (error) => { throw error; });
+  assert.deepEqual(response, {
+    success: true,
+    message: 'Visit dashboard data fetched successfully',
+    data: {
+      overallStats: {
+        dateRange: { startDate: '2026-12-01', endDate: '2026-12-31' },
+        planned: 10, completed: 2, inProgress: 2, pending: 6, overdue: 3, upcoming: 2,
+        completionPercentage: 20,
+      },
+      todayPerformance: {
+        date: '2026-12-02', planned: 5, completed: 1, inProgress: 1, pending: 3, completionPercentage: 20,
+      },
+      employeeSummary: {
+        total: 2,
+        items: [
+          { userId: 502, employeeName: 'Amit', profileImage: 'amit.jpg',
+            planned: 4, completed: 1, inProgress: 1, pending: 2, overdue: 1, upcoming: 0, completionPercentage: 25 },
+          { userId: 501, employeeName: 'Rahul', profileImage: null,
+            planned: 6, completed: 1, inProgress: 1, pending: 4, overdue: 2, upcoming: 2, completionPercentage: 16.67 },
+        ],
+      },
+    },
+  });
+  assert.equal(fixture.query.mock.callCount(), 1);
+  assert.equal(fixture.cacheCalls.mock.calls[0].arguments[2], 30);
+  const appRouter = require('../../src/routes/v1/app/visits.routes').default;
+  assert.equal(appRouter.stack.some((layer) => layer.route?.path === '/dashboard'), false);
+});
+
+test('Visit dashboard intersects team/user/customer filters without duplicate or cross-host memberships', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const { add, user, body, cacheCalls } = visitDashboardFixture(t);
+  add(501, '2026-12-02', 'SCHEDULED');
+  add(501, '2026-12-03', 'COMPLETED', null, 126);
+  add(502, '2026-12-02', 'SCHEDULED');
+  const read = (filters) => visitPlanService.dashboard(user, { ...body, filters: { ...body.filters, ...filters } });
+  const all = await read({});
+  assert.equal(all.overallStats.planned, 3);
+  const team = await read({ teamId: 10 });
+  assert.equal(team.overallStats.planned, 2);
+  assert.equal(team.todayPerformance.planned, 1);
+  assert.equal(team.employeeSummary.total, 1);
+  const customer = await read({ teamId: 10, userId: 501, customerId: 126 });
+  assert.equal(customer.overallStats.planned, 1);
+  assert.equal(customer.overallStats.completed, 1);
+  assert.equal(customer.todayPerformance.planned, 0);
+  for (const filters of [
+    { teamId: 10, userId: 502 }, { teamId: 20 }, { teamId: 30 }, { teamId: 40 },
+    { userId: 999 }, { customerId: 999 }, { teamId: 999 },
+  ]) {
+    const empty = await read(filters);
+    assert.equal(empty.overallStats.planned, 0);
+    assert.equal(empty.overallStats.completionPercentage, 0);
+    assert.equal(empty.todayPerformance.planned, 0);
+    assert.deepEqual(empty.employeeSummary, { total: 0, items: [] });
+  }
+  const keys = cacheCalls.mock.calls.map((call) => call.arguments[0]);
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test('Visit dashboard today uses host timezone outside the requested range and handles date-only deadlines', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const { add, user, body, query } = visitDashboardFixture(t, 'America/New_York', '2026-12-02T02:00:00Z');
+  add(501, '2026-12-01', 'SCHEDULED');
+  add(501, '2026-12-01', 'SCHEDULED', '20:59');
+  add(501, '2026-12-01', 'IN_PROGRESS', '21:00');
+  const result = await visitPlanService.dashboard(user, {
+    ...body, filters: { startDate: '2026-11-01', endDate: '2026-11-30', teamId: null, userId: null, customerId: null },
+  });
+  assert.equal(result.overallStats.planned, 0);
+  assert.deepEqual(result.employeeSummary, { total: 0, items: [] });
+  assert.deepEqual(result.todayPerformance, {
+    date: '2026-12-01', planned: 3, completed: 0, inProgress: 1, pending: 2, completionPercentage: 0,
+  });
+  const range = query.mock.calls[0].arguments[1].replacements;
+  assert.equal(range.endUnix - range.startUnix, (30 * 24 + 1) * 3600);
+  const december = await visitPlanService.dashboard(user, body);
+  assert.equal(december.overallStats.overdue, 1);
+  assert.equal(december.overallStats.upcoming, 0);
+});
+
+test('Visit dashboard validates authenticated host, admin scope, dates and optional IDs before aggregates', async (t) => {
+  const fixture = assignmentFixture(t);
+  const aggregate = t.mock.method(fixture.plans, 'dashboard', async () => []);
+  const user = { ...assignmentAdmin, apiScope: 'admin' };
+  const body = { hostId: 1, filters: { startDate: '2026-12-01', endDate: '2026-12-31' } };
+  for (const payload of [
+    {}, { ...body, hostId: '1' }, { ...body, hostId: true },
+    ...[undefined, null, [], {}, { startDate: '2026-02-30', endDate: '2026-12-31' },
+      { startDate: '2026-12-31', endDate: '2026-12-01' },
+      { startDate: '01/12/2026', endDate: '2026-12-31' }].map((filters) => ({ ...body, filters })),
+    ...['teamId', 'userId', 'customerId'].flatMap((key) =>
+      [-1, 1.5, '1', true, Number.MAX_SAFE_INTEGER + 1].map((value) =>
+        ({ ...body, filters: { ...body.filters, [key]: value } }))),
+  ]) {
+    await assert.rejects(visitPlanService.dashboard(user, payload), { statusCode: 400 });
+  }
+  await assert.rejects(visitPlanService.dashboard(user, { ...body, hostId: 2 }), { statusCode: 403 });
+  for (const actor of [
+    { ...user, apiScope: 'app' }, { ...user, apiScope: undefined }, { ...user, isAdminUser: 0 },
+  ]) {
+    await assert.rejects(visitPlanService.dashboard(actor, body), { statusCode: 403 });
+  }
+  assert.equal(aggregate.mock.callCount(), 0);
+});
+
+test('Visit dashboard caches identical requests without sharing tenants, filters or time boundaries', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const { add, user, body, cacheCalls, query } = visitDashboardFixture(t);
+  const moment = require('moment-timezone');
+  const entries = new Map();
+  cacheCalls.mock.mockImplementation(async (key, factory) => {
+    if (!entries.has(key)) entries.set(key, await factory());
+    return entries.get(key);
+  });
+  add(501, '2026-12-02', 'SCHEDULED', '10:00');
+  add(501, '2026-12-02', 'COMPLETED', null, 125, 2);
+  add(501, '2026-12-02', 'COMPLETED', null, 125, 2);
+  const first = await visitPlanService.dashboard(user, body);
+  assert.deepEqual(await visitPlanService.dashboard(user, body), first);
+  assert.equal(first.overallStats.overdue, 0);
+  assert.equal(query.mock.callCount(), 1);
+  const filtered = await visitPlanService.dashboard(user, {
+    ...body, filters: { ...body.filters, customerId: 999 },
+  });
+  assert.equal(filtered.overallStats.planned, 0);
+  const otherTenant = await visitPlanService.dashboard(
+    { ...user, hostId: 2 }, { ...body, hostId: 2 }
+  );
+  assert.equal(otherTenant.overallStats.planned, 2);
+  assert.equal(otherTenant.overallStats.completed, 2);
+  moment.now.mock.mockImplementation(() => Date.parse('2026-12-02T10:01:00+05:30'));
+  const later = await visitPlanService.dashboard(user, body);
+  assert.equal(later.overallStats.overdue, 1);
+  assert.equal(query.mock.callCount(), 4);
+});
+
+test('Empty visit dashboard returns zeros and historical visits retain missing employee profiles', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const { add, user, body } = visitDashboardFixture(t);
+  const empty = await visitPlanService.dashboard(user, body);
+  assert.deepEqual(empty, {
+    overallStats: {
+      dateRange: { startDate: '2026-12-01', endDate: '2026-12-31' },
+      planned: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0, completionPercentage: 0,
+    },
+    todayPerformance: {
+      date: '2026-12-02', planned: 0, completed: 0, inProgress: 0, pending: 0, completionPercentage: 0,
+    },
+    employeeSummary: { total: 0, items: [] },
+  });
+  add(503, '2026-12-02', 'COMPLETED');
+  const historical = await visitPlanService.dashboard(user, body);
+  assert.equal(historical.overallStats.completed, 1);
+  assert.equal(historical.employeeSummary.total, 1);
+  assert.equal(historical.employeeSummary.items[0].employeeName, null);
+  assert.equal(historical.employeeSummary.items[0].profileImage, null);
+});
+
+test('Visit dashboard forwards database failures instead of returning empty success', async (t) => {
+  const fixture = assignmentFixture(t);
+  const { cache } = require('../../src/shared/cache');
+  t.mock.method(cache, 'getOrSetWithLock', async (_key, factory) => factory());
+  const failure = new Error('Dashboard query failed');
+  t.mock.method(fixture.plans, 'dashboard', async () => { throw failure; });
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/dashboard').route.stack[0].handle;
+  let error;
+  await handler({
+    user: assignmentAdmin,
+    body: { hostId: 1, filters: { startDate: '2026-12-01', endDate: '2026-12-31' } },
+  }, { json() { assert.fail('Failed dashboard query must not succeed'); } }, (caught) => { error = caught; });
+  assert.equal(error, failure);
+});
+
+test('Admin visit routes manage restricted customers without assigning the admin', async (t) => {
+  const fixture = assignmentFixture(t, [42]);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const admin = { ...assignmentAdmin, id: 99 };
+  t.mock.method(fixture.plans, 'findAndCount', async (hostId) => {
+    assert.equal(hostId, 1);
+    return { rows: [], count: 0 };
+  });
+  t.mock.method(fixture.plans, 'getHistory', async () => []);
+  t.mock.method(fixture.plans, 'getHistoryForVisitIds', async () => []);
+
+  for (const [path, body, status] of [
+    ['/schedule', scheduleInput, 201],
+    ['/today', {}, 200],
+    ['/upcoming', {}, 200],
+    ['/overdue', {}, 200],
+    ['/customerHistory', { customerId: 125 }, 200],
+    ['/details', { visitId: 501 }, 200],
+    ['/reschedule', { ...moveInput, idempotencyKey: undefined }, 200],
+    ['/cancel', { visitId: 501, remarks: 'Cancelled by admin' }, 200],
+  ]) {
+    const handler = router.stack.find((layer) => layer.route?.path === path).route.stack[0].handle;
+    let response;
+    let responseStatus = 200;
+    const res = {
+      status(code) { responseStatus = code; return this; },
+      json(data) { response = data; return this; },
+    };
+    await handler({ user: admin, body }, res, (error) => { throw error; });
+    assert.equal(responseStatus, status, path);
+    assert.equal(response.success, true, path);
+    assert.equal(typeof response.message, 'string', path);
+    assert.ok(response.data, path);
+  }
+  const state = fixture.getState();
+  assert.deepEqual(state.assignments, [42, 43]);
+  assert.equal(state.plans[0].createdBy, 99);
+  assert.equal(state.plans[0].status, 'CANCELLED');
+  assert.deepEqual(state.history.map((event) => event.performedBy), [99, 99, 99]);
+});
+
+test('App schedule retains customer restrictions for admins and ignores body admin scope', async (t) => {
+  const fixture = assignmentFixture(t, [42]);
+  const router = require('../../src/routes/v1/app/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/schedule').route.stack[0].handle;
+  const req = {
+    user: { ...assignmentAdmin, id: 99 },
+    body: { ...scheduleInput, apiScope: 'admin' },
+  };
+  let error;
+  await handler(req, {
+    status() { assert.fail('Restricted app request must not succeed'); },
+    json() { assert.fail('Restricted app request must not succeed'); },
+  }, (caught) => { error = caught; });
+  assert.equal(error?.statusCode, 403);
+  assert.equal(error.message, 'Customer is not accessible to this app user');
+  assert.deepEqual(fixture.getState().assignments, [42]);
+  assert.equal(fixture.getState().plans.length, 0);
+});
+
+test('Admin scope preserves tenant and assignee validation and requires an admin role', async (t) => {
+  const fixture = assignmentFixture(t, [42]);
+  const admin = { ...assignmentAdmin, id: 99, apiScope: 'admin' };
+  await visitPlanService.schedule(admin, scheduleInput);
+
+  const otherHost = { ...admin, hostId: 2 };
+  await assert.rejects(visitPlanService.schedule(otherHost, { customerId: 125 }), { statusCode: 404 });
+  await assert.rejects(visitPlanService.customerHistory(otherHost, { customerId: 125 }), { statusCode: 404 });
+  await assert.rejects(visitPlanService.details(otherHost, { visitId: 501 }), { statusCode: 404 });
+  await assert.rejects(
+    visitPlanService.reschedule(otherHost, { ...moveInput, idempotencyKey: undefined }),
+    { statusCode: 404 }
+  );
+  await assert.rejects(visitPlanService.cancel(otherHost, { visitId: 501, remarks: 'Cancel' }), { statusCode: 404 });
+  await assert.rejects(
+    visitPlanService.schedule({ ...admin, isAdminUser: 0 }, scheduleInput),
+    { statusCode: 403 }
+  );
+  t.mock.method(fixture.plans, 'findUser', async () => ({
+    id: 43, hostId: 2, isDeleted: 0, accountStatus: 'ACTIVE', isFieldAppUser: 1,
+  }));
+  await assert.rejects(visitPlanService.schedule(admin, scheduleInput), {
+    statusCode: 400, code: 'ASSIGNED_USER_INELIGIBLE',
+  });
+  assert.equal(fixture.getState().plans.length, 1);
   assert.equal(fixture.getState().history.length, 1);
 });
 

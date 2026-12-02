@@ -1783,6 +1783,156 @@
                      "name":  "Admin Routes",
                      "item":  [
                                   {
+                                      "name": "Visit Plans",
+                                      "item": [
+                                          {
+                                              "name": "Visit Dashboard",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"hostId\": 1001,\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-31\",\n    \"teamId\": null,\n    \"userId\": null,\n    \"customerId\": null\n  }\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/dashboard", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "dashboard"]},
+                                                  "description": "Admin-only. Required positive integer hostId must match the authenticated host (403 otherwise); filters.startDate/endDate are required valid YYYY-MM-DD dates, inclusive, start <= end. teamId/userId/customerId are optional positive integers or null and combine with AND. Team filtering uses enabled memberships of an enabled, non-deleted same-host team without duplicate visits. Counts use scheduledDate, exclude cancelled/deleted plans and retain historical visits even if the employee is deleted (null profile/name). planned = completed + inProgress + pending; pending = SCHEDULED. overdue counts SCHEDULED/IN_PROGRESS on earlier host-local dates or today before the current HH:mm; date-only plans become overdue the following day. upcoming counts future-date SCHEDULED plans. completionPercentage = completed/planned * 100 rounded to 2 decimals, or 0 when empty. todayPerformance applies team/user/customer filters to the full host-local today, independent of the selected date range. employeeSummary includes employees with planned > 0 in the selected range, sorted by name then ID; total is the item count. Empty results return zeros and an empty items array. Response dates remain YYYY-MM-DD. Tenant/filter/time-scoped cache lasts up to 30 seconds. Read-only support is allowed. No app dashboard route is exposed."
+                                              },
+                                              "response": [
+                                                  {
+                                                      "name": "Visit dashboard data fetched successfully",
+                                                      "status": "OK",
+                                                      "code": 200,
+                                                      "header": [{"key": "Content-Type", "value": "application/json"}],
+                                                      "body": "{\n  \"success\": true,\n  \"message\": \"Visit dashboard data fetched successfully\",\n  \"data\": {\n    \"overallStats\": {\n      \"dateRange\": {\"startDate\": \"2026-12-01\", \"endDate\": \"2026-12-31\"},\n      \"planned\": 3,\n      \"completed\": 2,\n      \"inProgress\": 0,\n      \"pending\": 1,\n      \"overdue\": 1,\n      \"upcoming\": 0,\n      \"completionPercentage\": 66.67\n    },\n    \"todayPerformance\": {\n      \"date\": \"2026-12-01\",\n      \"planned\": 3,\n      \"completed\": 2,\n      \"inProgress\": 0,\n      \"pending\": 1,\n      \"completionPercentage\": 66.67\n    },\n    \"employeeSummary\": {\n      \"total\": 1,\n      \"items\": [\n        {\n          \"userId\": 501,\n          \"employeeName\": \"Rahul Sharma\",\n          \"profileImage\": null,\n          \"planned\": 3,\n          \"completed\": 2,\n          \"inProgress\": 0,\n          \"pending\": 1,\n          \"overdue\": 1,\n          \"upcoming\": 0,\n          \"completionPercentage\": 66.67\n        }\n      ]\n    }\n  }\n}"
+                                                  }
+                                              ]
+                                          },
+                                          {
+                                              "name": "Schedule Visit",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Reschedule Visit",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"assignedUserId\": 42\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Today Visits",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/today", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "today"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Upcoming Visits",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/upcoming", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "upcoming"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Overdue Visits",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/overdue", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "overdue"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Customer Visit History",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"page\": 1,\n  \"limit\": 20\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/customerHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "customerHistory"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Visit Details",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"visitId\": 501\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/details", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "details"]}
+                                              },
+                                              "response": []
+                                          },
+                                          {
+                                              "name": "Cancel Visit",
+                                              "request": {
+                                                  "method": "POST",
+                                                  "header": [
+                                                      {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                      {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                      {"key": "Content-Type", "value": "application/json"}
+                                                  ],
+                                                  "body": {"mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"remarks\": \"Customer cancelled the meeting\"\n}"},
+                                                  "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/cancel", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "cancel"]}
+                                              },
+                                              "response": []
+                                          }
+                                      ],
+                                      "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions."
+                                  },
+                                  {
                                       "name":  "Authentication",
                                       "item":  [
                                                    {

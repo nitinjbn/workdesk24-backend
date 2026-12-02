@@ -10,6 +10,14 @@ import type { AuthRequest } from '../../../shared/types/auth.types';
 import type { VisitPlanStatus } from '../../../models/schemas/VisitPlan';
 import customerService from '../../master/services/customer.service';
 import assignmentEligibilityService, { type AssignmentEligibilityAction } from '../../auth/services/assignment-eligibility.service';
+import { buildTenantCacheKey, cache } from '../../../shared/cache';
+import type {
+  VisitDashboardCounts,
+  VisitDashboardEmployee,
+  VisitDashboardFilters,
+  VisitDashboardResponse,
+  VisitDashboardScope,
+} from '../types/visit-dashboard.types';
 
 interface AuthUser {
   id: number;
@@ -17,6 +25,7 @@ interface AuthUser {
   isAdminUser?: number;
   isFieldAppUser?: number;
   isSuperAdmin?: number;
+  apiScope?: 'app' | 'admin';
 }
 
 interface CustomerIdentifiers {
@@ -32,6 +41,128 @@ const VISIT_DATE_FORMAT_CONFIG: Record<string, 'date' | 'datetime'> = {
 };
 
 export class VisitPlanService {
+  async dashboard(user: AuthUser, body: Record<string, unknown>): Promise<VisitDashboardResponse> {
+    if (user.apiScope !== 'admin' || !this.isAdmin(user)) {
+      throw createConfiguredError('FORBIDDEN', 'Admin access required', 403);
+    }
+    if (typeof body.hostId !== 'number' || !Number.isSafeInteger(body.hostId) || body.hostId <= 0) {
+      throw createConfiguredError('VALIDATION_ERROR', 'hostId must be a positive integer', 400);
+    }
+    if (body.hostId !== user.hostId) {
+      throw createConfiguredError('FORBIDDEN', 'hostId must match the authenticated host', 403);
+    }
+    const filters = this.dashboardFilters(body.filters);
+    const { timeZone } = await this.visitDateTimeSettings(user.hostId);
+    const start = moment.tz(filters.startDate, 'YYYY-MM-DD', true, timeZone);
+    const end = moment.tz(filters.endDate, 'YYYY-MM-DD', true, timeZone);
+    if (!start.isValid() || !end.isValid() || start.isAfter(end)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'Invalid dashboard date range', 400);
+    }
+    const now = moment.tz(timeZone);
+    const scope: VisitDashboardScope = {
+      hostId: user.hostId,
+      startUnix: start.startOf('day').unix(),
+      endUnix: end.add(1, 'day').startOf('day').unix(),
+      today: now.clone().startOf('day').unix(),
+      nowTime: now.format('HH:mm'),
+      teamId: filters.teamId,
+      userId: filters.userId,
+      customerId: filters.customerId,
+    };
+    const key = buildTenantCacheKey({
+      module: 'visits',
+      resource: 'dashboard',
+      hostId: user.hostId,
+      version: 1,
+      identifier: createHash('sha256').update(JSON.stringify({ ...scope, timeZone })).digest('hex'),
+    });
+    return cache.getOrSetWithLock(key, () =>
+      this.buildDashboard(scope, filters, now.format('YYYY-MM-DD')), 30
+    );
+  }
+
+  private dashboardFilters(value: unknown): VisitDashboardFilters {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters must be an object', 400);
+    }
+    const filters = value as Record<string, unknown>;
+    const date = (key: 'startDate' | 'endDate'): string => {
+      const dateValue = filters[key];
+      if (typeof dateValue !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
+        throw createConfiguredError('VALIDATION_ERROR', `filters.${key} must be YYYY-MM-DD`, 400);
+      }
+      return dateValue;
+    };
+    const optionalId = (key: 'teamId' | 'userId' | 'customerId'): number | null => {
+      const id = filters[key];
+      if (id === undefined || id === null) return null;
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+        throw createConfiguredError('VALIDATION_ERROR', `filters.${key} must be a positive integer or null`, 400);
+      }
+      return id;
+    };
+    return {
+      startDate: date('startDate'),
+      endDate: date('endDate'),
+      teamId: optionalId('teamId'),
+      userId: optionalId('userId'),
+      customerId: optionalId('customerId'),
+    };
+  }
+
+  private async buildDashboard(
+    scope: VisitDashboardScope,
+    filters: VisitDashboardFilters,
+    todayDate: string
+  ): Promise<VisitDashboardResponse> {
+    const rows = await visitPlanRepository.dashboard(scope);
+    const totals: VisitDashboardCounts = {
+      planned: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0,
+    };
+    const today = { planned: 0, completed: 0, inProgress: 0, pending: 0 };
+    const percentage = (completed: number, planned: number) =>
+      planned === 0 ? 0 : Number(((completed / planned) * 100).toFixed(2));
+    const items: VisitDashboardEmployee[] = [];
+    for (const row of rows) {
+      today.planned += Number(row.todayPlanned);
+      today.completed += Number(row.todayCompleted);
+      today.inProgress += Number(row.todayInProgress);
+      today.pending += Number(row.todayPending);
+      if (Number(row.planned) === 0) continue;
+      const counts: VisitDashboardCounts = {
+        planned: Number(row.planned),
+        completed: Number(row.completed),
+        inProgress: Number(row.inProgress),
+        pending: Number(row.pending),
+        overdue: Number(row.overdue),
+        upcoming: Number(row.upcoming),
+      };
+      for (const key of ['planned', 'completed', 'inProgress', 'pending', 'overdue', 'upcoming'] as const) {
+        totals[key] += counts[key];
+      }
+      items.push({
+        userId: Number(row.userId),
+        employeeName: row.employeeName,
+        profileImage: row.profileImage,
+        ...counts,
+        completionPercentage: percentage(counts.completed, counts.planned),
+      });
+    }
+    return {
+      overallStats: {
+        dateRange: { startDate: filters.startDate, endDate: filters.endDate },
+        ...totals,
+        completionPercentage: percentage(totals.completed, totals.planned),
+      },
+      todayPerformance: {
+        date: todayDate,
+        ...today,
+        completionPercentage: percentage(today.completed, today.planned),
+      },
+      employeeSummary: { total: items.length, items },
+    };
+  }
+
   private requireAppAccess(user: AuthUser): void {
     void user;
     return;
@@ -141,6 +272,8 @@ export class VisitPlanService {
     transaction?: Transaction,
     lockAssignments = false
   ): Promise<void> {
+    if (user.apiScope === 'admin' && this.isAdmin(user)) return;
+
     const assignments = await visitPlanRepository.findCustomerAssignments(
       user.hostId,
       customerId,
@@ -675,8 +808,48 @@ export class VisitPlanService {
       : [visibility];
   }
 
+  private listFilters(user: AuthUser, body: Record<string, unknown>): Record<string, unknown> {
+    if (user.apiScope !== 'admin') return body;
+    if (body.filters === undefined) return {};
+    if (!body.filters || typeof body.filters !== 'object' || Array.isArray(body.filters)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters must be an object', 400);
+    }
+    const filters = body.filters as Record<string, unknown>;
+    if (filters.assignedUserId !== undefined && !this.toPositiveInteger(filters.assignedUserId)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.assignedUserId must be a positive integer', 400);
+    }
+    if (filters.search !== undefined && typeof filters.search !== 'string') {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.search must be a string', 400);
+    }
+    if (filters.status !== undefined && typeof filters.status !== 'string' && !Array.isArray(filters.status)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.status must be a string or an array', 400);
+    }
+    return filters;
+  }
+
+  private visitStatusFilter(status: unknown) {
+    if (Array.isArray(status)) {
+      const statuses = status.filter(
+        (value: unknown): value is VisitPlanStatus =>
+          typeof value === 'string' &&
+          ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(value)
+      );
+      if (statuses.length !== status.length) {
+        throw createConfiguredError('VALIDATION_ERROR', 'status contains an invalid visit status', 400);
+      }
+      if (statuses.length) return { [Op.in]: statuses };
+    } else if (typeof status === 'string') {
+      if (!['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(status)) {
+        throw createConfiguredError('VALIDATION_ERROR', 'Invalid visit status', 400);
+      }
+      return status;
+    }
+    return undefined;
+  }
+
   async list(user: AuthUser, body: Record<string, unknown>, mode: 'today' | 'upcoming') {
     this.requireAppAccess(user);
+    const filters = this.listFilters(user, body);
     const hostId = user.hostId;
     const { timeZone, today, dateTimeSettings } = await this.hostToday(hostId);
     const now = moment.tz(timeZone);
@@ -697,28 +870,13 @@ export class VisitPlanService {
     } else {
       where.scheduledDate = { [Op.gt]: today };
     }
-    if (Array.isArray(body.status)) {
-      const statuses = body.status.filter(
-        (status: unknown): status is VisitPlanStatus =>
-          typeof status === 'string' &&
-          ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(status)
-      );
-      if (statuses.length !== body.status.length) {
-        throw createConfiguredError('VALIDATION_ERROR', 'status contains an invalid visit status', 400);
-      }
-      if (statuses.length) where.status = { [Op.in]: statuses };
-    } else if (typeof body.status === 'string') {
-      if (['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(body.status)) {
-        where.status = body.status;
-      } else {
-        throw createConfiguredError('VALIDATION_ERROR', 'Invalid visit status', 400);
-      }
+    const statusFilter = this.visitStatusFilter(filters.status);
+    if (statusFilter !== undefined) where.status = statusFilter;
+    if (this.toPositiveInteger(filters.assignedUserId)) {
+      where.assignedUserId = this.toPositiveInteger(filters.assignedUserId);
     }
-    if (this.toPositiveInteger(body.assignedUserId)) {
-      where.assignedUserId = this.toPositiveInteger(body.assignedUserId);
-    }
-    if (typeof body.search === 'string' && body.search.trim()) {
-      (where as any)['$customer.customerName$'] = { [Op.like]: `%${body.search.trim()}%` };
+    if (typeof filters.search === 'string' && filters.search.trim()) {
+      where['$customer.customerName$'] = { [Op.like]: `%${filters.search.trim()}%` };
     }
     this.applyUserVisibility(user, where);
     this.applyCustomerVisibility(user, hostId, where);
@@ -759,6 +917,8 @@ export class VisitPlanService {
 
   async overdue(user: AuthUser, body: Record<string, unknown>) {
     this.requireAppAccess(user);
+    const filters = this.listFilters(user, body);
+    const statusFilter = user.apiScope === 'admin' ? this.visitStatusFilter(filters.status) : undefined;
     const hostId = user.hostId;
     const { timeZone, dateTimeSettings } = await this.hostToday(hostId);
     const page = this.toPositiveInteger(body.page) ?? 1;
@@ -768,6 +928,7 @@ export class VisitPlanService {
     const nowTime = nowMoment.format('HH:mm');
 
     const where: Record<string, unknown> = {
+      ...(statusFilter !== undefined ? { [Op.and]: [{ status: statusFilter }] } : {}),
       [Op.or]: [
         {
           scheduledTime: null,
@@ -786,11 +947,11 @@ export class VisitPlanService {
       ],
     };
 
-    if (this.toPositiveInteger(body.assignedUserId)) {
-      (where as any).assignedUserId = this.toPositiveInteger(body.assignedUserId);
+    if (this.toPositiveInteger(filters.assignedUserId)) {
+      where.assignedUserId = this.toPositiveInteger(filters.assignedUserId);
     }
-    if (typeof body.search === 'string' && body.search.trim()) {
-      (where as any)['$customer.customerName$'] = { [Op.like]: `%${body.search.trim()}%` };
+    if (typeof filters.search === 'string' && filters.search.trim()) {
+      where['$customer.customerName$'] = { [Op.like]: `%${filters.search.trim()}%` };
     }
 
     const order: unknown[][] = [

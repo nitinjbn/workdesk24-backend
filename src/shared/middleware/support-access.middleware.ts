@@ -7,6 +7,7 @@ const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/teams/members/list',
   '/teams/assignment-rules/list',
   '/dashboard/overview',
+  '/visits/dashboard',
   '/users/getDesignations',
   '/users/getRoles',
   '/users/getUsers',

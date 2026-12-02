@@ -1,4 +1,4 @@
-import { FindAndCountOptions, Op, Transaction, WhereOptions } from 'sequelize';
+import { FindAndCountOptions, Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
 import {
   Customer,
   CustomerUserAssignment,
@@ -7,11 +7,67 @@ import {
   VisitPlan,
   VisitPlanHistory,
   VisitPlanRescheduleOperation,
+  sequelize,
 } from '../../../models';
 import type { VisitPlanStatus } from '../../../models/schemas/VisitPlan';
 import type { VisitPlanRescheduleOperationCreationAttributes } from '../../../models/schemas/VisitPlanRescheduleOperation';
+import type { VisitDashboardAggregate, VisitDashboardScope } from '../types/visit-dashboard.types';
 
 export class VisitPlanRepository {
+  async dashboard(scope: VisitDashboardScope): Promise<VisitDashboardAggregate[]> {
+    const range = 'p.scheduledDate >= :startUnix AND p.scheduledDate < :endUnix';
+    const today = 'p.scheduledDate = :today';
+    const counts = {
+      planned: '1 = 1',
+      completed: "p.status = 'COMPLETED'",
+      inProgress: "p.status = 'IN_PROGRESS'",
+      pending: "p.status = 'SCHEDULED'",
+      overdue: `p.status IN ('SCHEDULED', 'IN_PROGRESS') AND
+        (p.scheduledDate < :today OR
+        (p.scheduledDate = :today AND p.scheduledTime IS NOT NULL AND p.scheduledTime < :nowTime))`,
+      upcoming: "p.status = 'SCHEDULED' AND p.scheduledDate > :today",
+    };
+    const todayCounts = {
+      todayPlanned: counts.planned,
+      todayCompleted: counts.completed,
+      todayInProgress: counts.inProgress,
+      todayPending: counts.pending,
+    };
+    const aggregate = (conditions: Record<string, string>, dateCondition: string) =>
+      Object.entries(conditions).map(([name, condition]) =>
+        `SUM(CASE WHEN (${dateCondition}) AND (${condition}) THEN 1 ELSE 0 END) AS ${name}`
+      ).join(',\n');
+    const conditions = [
+      'p.hostId = :hostId',
+      'p.isDeleted = 0',
+      "p.status IN ('SCHEDULED', 'IN_PROGRESS', 'COMPLETED')",
+      `((${range}) OR (${today}))`,
+    ];
+    if (scope.userId !== null) conditions.push('p.assignedUserId = :userId');
+    if (scope.customerId !== null) conditions.push('p.customerId = :customerId');
+    if (scope.teamId !== null) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM wd_team_members tm
+        INNER JOIN wd_teams t ON t.id = tm.teamId AND t.hostId = :hostId
+          AND t.isDeleted = 0 AND t.isEnabled = 1
+        WHERE tm.hostId = :hostId AND tm.teamId = :teamId
+          AND tm.userId = p.assignedUserId AND tm.isEnabled = 1
+      )`);
+    }
+
+    return sequelize.query<VisitDashboardAggregate>(`
+      SELECT p.assignedUserId AS userId, u.name AS employeeName,
+        u.profileImageUrl AS profileImage,
+        ${aggregate(counts, range)},
+        ${aggregate(todayCounts, today)}
+      FROM wd_customer_visit_plans p
+      LEFT JOIN wd_users u ON u.id = p.assignedUserId AND u.hostId = :hostId AND u.isDeleted = 0
+      WHERE ${conditions.join('\nAND ')}
+      GROUP BY p.assignedUserId, u.name, u.profileImageUrl
+      ORDER BY u.name ASC, p.assignedUserId ASC
+    `, { replacements: { ...scope }, type: QueryTypes.SELECT });
+  }
+
   async findRescheduleOperation(hostId: number, userId: number, keyHash: string, transaction?: Transaction) {
     return VisitPlanRescheduleOperation.findOne({
       where: { hostId, userId, keyHash },
