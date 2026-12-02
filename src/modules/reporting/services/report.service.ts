@@ -662,6 +662,8 @@ export class ReportService {
         workingDays: 0,
         attendancePercentage: 0,
       };
+      let elapsedWeekOffDays = 0;
+      let elapsedHolidayDays = 0;
 
       dates.forEach((date) => {
         const dateKey = date.format('YYYY-MM-DD');
@@ -696,12 +698,14 @@ export class ReportService {
                     : 'absent'
           ] += 1;
         }
+        if (!isFuture && status === 'WO') elapsedWeekOffDays += 1;
+        if (!isFuture && status === 'H') elapsedHolidayDays += 1;
       });
 
       summary.workingDays =
         dates.filter((date) => !date.isAfter(today, 'day')).length -
-        summary.weekOff -
-        summary.holiday;
+        elapsedWeekOffDays -
+        elapsedHolidayDays;
       summary.attendancePercentage =
         summary.workingDays > 0
           ? Number(((summary.present / summary.workingDays) * 100).toFixed(2))
