@@ -191,6 +191,15 @@ export class VisitPlanService {
     return formatDateTimeFieldsBySettings(data, settings, VISIT_DATE_FORMAT_CONFIG);
   }
 
+  private preserveUnixScheduledDate(
+    formatted: Record<string, unknown>,
+    original: Record<string, unknown>
+  ): void {
+    if (original.scheduledDate === undefined || original.scheduledDate === null) return;
+    formatted.scheduledDateFormatted = formatted.scheduledDate;
+    formatted.scheduledDate = Number(original.scheduledDate);
+  }
+
   private async hostToday(hostId: number): Promise<{ timeZone: string; today: number; dateTimeSettings: HostDateTimeSettings }> {
     const dateTimeSettings = await this.visitDateTimeSettings(hostId);
     const { timeZone } = dateTimeSettings;
@@ -904,7 +913,11 @@ export class VisitPlanService {
       return data;
     });
     return {
-      visits: this.formatVisitResponse(rows, dateTimeSettings),
+      visits: rows.map((row: Record<string, unknown>) => {
+        const formatted = this.formatVisitResponse(row, dateTimeSettings);
+        this.preserveUnixScheduledDate(formatted, row);
+        return formatted;
+      }),
       pagination: {
         total: result.count,
         page,
@@ -979,7 +992,11 @@ export class VisitPlanService {
       hostTimeZone: timeZone,
     }));
     return {
-      visits: this.formatVisitResponse(rows, dateTimeSettings),
+      visits: rows.map((row: Record<string, unknown>) => {
+        const formatted = this.formatVisitResponse(row, dateTimeSettings);
+        this.preserveUnixScheduledDate(formatted, row);
+        return formatted;
+      }),
       pagination: {
         total: result.count,
         page,
@@ -1059,7 +1076,7 @@ export class VisitPlanService {
         ))?.toJSON() ?? null;
     }
     const settings = await this.visitDateTimeSettings(user.hostId);
-    return this.formatVisitResponse(
+    const response = this.formatVisitResponse(
       {
         visit,
         customer: visit.customer ?? null,
@@ -1069,6 +1086,8 @@ export class VisitPlanService {
       },
       settings
     );
+    this.preserveUnixScheduledDate(response.visit as Record<string, unknown>, visit);
+    return response;
   }
 
   async onExistingVisitCheckIn(

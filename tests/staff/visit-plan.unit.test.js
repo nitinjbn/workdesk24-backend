@@ -549,7 +549,8 @@ test('Today formats visit dates and timestamps using host settings without chang
     (error) => { throw error; }
   );
   const visit = response.data.visits[0];
-  assert.equal(visit.scheduledDate, '2026/11/26');
+  assert.equal(visit.scheduledDate, 1795669200);
+  assert.equal(visit.scheduledDateFormatted, '2026/11/26');
   assert.equal(visit.createdAt, '2026/11/26 01:15');
   assert.equal(visit.checkInAt, '2026/11/26 01:15');
   assert.equal(visit.updatedAt, null);
@@ -579,7 +580,8 @@ test('Upcoming and overdue responses use visits and host-formatted dates', async
       { json: (payload) => { response = payload; } },
       (error) => { throw error; }
     );
-    assert.equal(response.data.visits[0].scheduledDate, '2026/11/26');
+    assert.equal(response.data.visits[0].scheduledDate, 1795669200);
+    assert.equal(response.data.visits[0].scheduledDateFormatted, '2026/11/26');
     assert.equal(response.data.visits[0].createdAt, '2026/11/26 01:15');
     assert.equal(response.data.visits[0].overdue, endpoint === 'overdue');
     assert.equal('data' in response.data, false);
@@ -1246,7 +1248,8 @@ test('Details formats the visit, linked check-in and event history', async (t) =
     toJSON: () => ({ id: 800, checkInTime: '1795673700', checkOutTime: null, checkInLatitude: '28.61000000' }),
   }));
   const result = await visitPlanService.details(assignmentAdmin, { visitId: 501 });
-  assert.equal(result.visit.scheduledDate, '2026/11/26');
+  assert.equal(result.visit.scheduledDate, 1795669200);
+  assert.equal(result.visit.scheduledDateFormatted, '2026/11/26');
   assert.equal(result.history[0].eventAt, '2026/11/26 01:15');
   assert.equal(result.history[0].oldScheduledDate, '2026/11/26');
   assert.equal(result.history[0].newScheduledDate, null);

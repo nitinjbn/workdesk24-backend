@@ -164,7 +164,7 @@
                                                    },
                                                    {
                                                        "name":  "Today Visits",
-                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data. Before pagination, today's visits are ordered by scheduledTime presence (timed first), scheduledDate ascending, scheduledTime ascending, createdAt ascending, then unique id ascending. Today filters to the host-local current date, and includes date-only visits and timed visits at or after the current host-local time. Offset pages are not a snapshot: changes or the passage of time between requests can shift results. scheduledDate uses the host date format; timestamp fields use the host date-time format and timezone.",
+                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data. Before pagination, today's visits are ordered by scheduledTime presence (timed first), scheduledDate ascending, scheduledTime ascending, createdAt ascending, then unique id ascending. Today filters to the host-local current date, and includes date-only visits and timed visits at or after the current host-local time. Offset pages are not a snapshot: changes or the passage of time between requests can shift results. In today, upcoming, overdue and details responses, scheduledDate is a Unix timestamp in seconds and scheduledDateFormatted preserves the host-formatted date.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [{"key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text"}, {"key": "Content-Type", "value": "application/json"}],
@@ -175,7 +175,7 @@
                                                    },
                                                    {
                                                        "name":  "Upcoming Visits",
-                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data.",
+                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data. scheduledDate is a Unix timestamp in seconds; scheduledDateFormatted preserves the host-formatted date.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [{"key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text"}, {"key": "Content-Type", "value": "application/json"}],
@@ -186,7 +186,7 @@
                                                    },
                                                    {
                                                        "name":  "Overdue Visits",
-                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data.",
+                                                       "description": "Returns the visit array in data.visits, with pagination and hostTimeZone in data. scheduledDate is a Unix timestamp in seconds; scheduledDateFormatted preserves the host-formatted date.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [{"key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text"}, {"key": "Content-Type", "value": "application/json"}],
@@ -208,7 +208,7 @@
                                                    },
                                                    {
                                                        "name":  "Visit Details",
-                                                       "description": "Field officers can access their assigned visits when they also have access to the customer. Visit and customer access are scoped to the authenticated host.",
+                                                       "description": "Field officers can access their assigned visits when they also have access to the customer. Visit and customer access are scoped to the authenticated host. scheduledDate is a Unix timestamp in seconds; scheduledDateFormatted preserves the host-formatted date.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [{"key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text"}, {"key": "Content-Type", "value": "application/json"}],
@@ -1930,7 +1930,7 @@
                                               "response": []
                                           }
                                       ],
-                                      "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions."
+                                      "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions. In today, upcoming, overdue and details responses, scheduledDate is a Unix timestamp in seconds and scheduledDateFormatted preserves the host-formatted date."
                                   },
                                   {
                                       "name":  "Authentication",
