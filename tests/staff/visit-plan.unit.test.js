@@ -1700,19 +1700,22 @@ test('Visit dashboard aggregates real SQL metrics, inclusive dates and the admin
     data: {
       overallStats: {
         dateRange: { startDate: '2026-12-01', endDate: '2026-12-31' },
-        planned: 10, completed: 2, inProgress: 2, pending: 6, overdue: 3, upcoming: 2,
+        planned: 10, cancelled: 1, completed: 2, inProgress: 2, pending: 6, overdue: 3, upcoming: 2,
         completionPercentage: 20,
       },
       todayPerformance: {
-        date: '2026-12-02', planned: 5, completed: 1, inProgress: 1, pending: 3, completionPercentage: 20,
+        date: '2026-12-02', planned: 5, cancelled: 1, completed: 1, inProgress: 1, pending: 3,
+        completionPercentage: 20,
       },
       employeeSummary: {
         total: 2,
         items: [
           { userId: 502, employeeName: 'Amit', profileImage: 'amit.jpg',
-            planned: 4, completed: 1, inProgress: 1, pending: 2, overdue: 1, upcoming: 0, completionPercentage: 25 },
+            planned: 4, cancelled: 0, completed: 1, inProgress: 1, pending: 2, overdue: 1, upcoming: 0,
+            completionPercentage: 25 },
           { userId: 501, employeeName: 'Rahul', profileImage: null,
-            planned: 6, completed: 1, inProgress: 1, pending: 4, overdue: 2, upcoming: 2, completionPercentage: 16.67 },
+            planned: 6, cancelled: 1, completed: 1, inProgress: 1, pending: 4, overdue: 2, upcoming: 2,
+            completionPercentage: 16.67 },
         ],
       },
     },
@@ -1755,6 +1758,42 @@ test('Visit dashboard intersects team/user/customer filters without duplicate or
   assert.equal(new Set(keys).size, keys.length);
 });
 
+test('Visit dashboard supports unbounded overall date filters while keeping today stats and cancelled counts', {
+  skip: !DatabaseSync,
+}, async (t) => {
+  const { add, user, body } = visitDashboardFixture(t);
+  add(501, '2026-11-30', 'SCHEDULED');
+  add(501, '2026-12-02', 'CANCELLED');
+  add(501, '2026-12-03', 'COMPLETED');
+  add(501, '2027-01-01', 'SCHEDULED');
+
+  const allTime = await visitPlanService.dashboard(user, { ...body, filters: {} });
+  assert.deepEqual(allTime.overallStats, {
+    dateRange: { startDate: null, endDate: null },
+    planned: 3, cancelled: 1, completed: 1, inProgress: 0, pending: 2, overdue: 1, upcoming: 1,
+    completionPercentage: 33.33,
+  });
+  assert.deepEqual(allTime.todayPerformance, {
+    date: '2026-12-02', planned: 0, cancelled: 1, completed: 0, inProgress: 0, pending: 0,
+    completionPercentage: 0,
+  });
+  assert.equal(allTime.employeeSummary.items[0].cancelled, 1);
+
+  const fromStart = await visitPlanService.dashboard(user, {
+    ...body, filters: { startDate: '2026-12-03' },
+  });
+  assert.deepEqual(fromStart.overallStats.dateRange, { startDate: '2026-12-03', endDate: null });
+  assert.equal(fromStart.overallStats.planned, 2);
+  assert.equal(fromStart.overallStats.cancelled, 0);
+
+  const throughEnd = await visitPlanService.dashboard(user, {
+    ...body, filters: { endDate: '2026-12-02' },
+  });
+  assert.deepEqual(throughEnd.overallStats.dateRange, { startDate: null, endDate: '2026-12-02' });
+  assert.equal(throughEnd.overallStats.planned, 1);
+  assert.equal(throughEnd.overallStats.cancelled, 1);
+});
+
 test('Visit dashboard today uses host timezone outside the requested range and handles date-only deadlines', {
   skip: !DatabaseSync,
 }, async (t) => {
@@ -1768,7 +1807,8 @@ test('Visit dashboard today uses host timezone outside the requested range and h
   assert.equal(result.overallStats.planned, 0);
   assert.deepEqual(result.employeeSummary, { total: 0, items: [] });
   assert.deepEqual(result.todayPerformance, {
-    date: '2026-12-01', planned: 3, completed: 0, inProgress: 1, pending: 2, completionPercentage: 0,
+    date: '2026-12-01', planned: 3, cancelled: 0, completed: 0, inProgress: 1, pending: 2,
+    completionPercentage: 0,
   });
   const range = query.mock.calls[0].arguments[1].replacements;
   assert.equal(range.endUnix - range.startUnix, (30 * 24 + 1) * 3600);
@@ -1784,7 +1824,7 @@ test('Visit dashboard validates authenticated host, admin scope, dates and optio
   const body = { hostId: 1, filters: { startDate: '2026-12-01', endDate: '2026-12-31' } };
   for (const payload of [
     {}, { ...body, hostId: '1' }, { ...body, hostId: true },
-    ...[undefined, null, [], {}, { startDate: '2026-02-30', endDate: '2026-12-31' },
+    ...[undefined, null, [], { startDate: '2026-02-30', endDate: '2026-12-31' },
       { startDate: '2026-12-31', endDate: '2026-12-01' },
       { startDate: '01/12/2026', endDate: '2026-12-31' }].map((filters) => ({ ...body, filters })),
     ...['teamId', 'userId', 'customerId'].flatMap((key) =>
@@ -1842,10 +1882,12 @@ test('Empty visit dashboard returns zeros and historical visits retain missing e
   assert.deepEqual(empty, {
     overallStats: {
       dateRange: { startDate: '2026-12-01', endDate: '2026-12-31' },
-      planned: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0, completionPercentage: 0,
+      planned: 0, cancelled: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0,
+      completionPercentage: 0,
     },
     todayPerformance: {
-      date: '2026-12-02', planned: 0, completed: 0, inProgress: 0, pending: 0, completionPercentage: 0,
+      date: '2026-12-02', planned: 0, cancelled: 0, completed: 0, inProgress: 0, pending: 0,
+      completionPercentage: 0,
     },
     employeeSummary: { total: 0, items: [] },
   });

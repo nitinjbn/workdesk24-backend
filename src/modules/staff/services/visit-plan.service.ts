@@ -87,16 +87,20 @@ export class VisitPlanService {
     }
     const filters = this.dashboardFilters(body.filters);
     const { timeZone } = await this.visitDateTimeSettings(user.hostId);
-    const start = moment.tz(filters.startDate, 'YYYY-MM-DD', true, timeZone);
-    const end = moment.tz(filters.endDate, 'YYYY-MM-DD', true, timeZone);
-    if (!start.isValid() || !end.isValid() || start.isAfter(end)) {
+    const start = filters.startDate
+      ? moment.tz(filters.startDate, 'YYYY-MM-DD', true, timeZone)
+      : null;
+    const end = filters.endDate
+      ? moment.tz(filters.endDate, 'YYYY-MM-DD', true, timeZone)
+      : null;
+    if ((start && !start.isValid()) || (end && !end.isValid()) || (start && end && start.isAfter(end))) {
       throw createConfiguredError('VALIDATION_ERROR', 'Invalid dashboard date range', 400);
     }
     const now = moment.tz(timeZone);
     const scope: VisitDashboardScope = {
       hostId: user.hostId,
-      startUnix: start.startOf('day').unix(),
-      endUnix: end.add(1, 'day').startOf('day').unix(),
+      startUnix: start ? start.startOf('day').unix() : null,
+      endUnix: end ? end.add(1, 'day').startOf('day').unix() : null,
       today: now.clone().startOf('day').unix(),
       nowTime: now.format('HH:mm'),
       teamId: filters.teamId,
@@ -120,8 +124,9 @@ export class VisitPlanService {
       throw createConfiguredError('VALIDATION_ERROR', 'filters must be an object', 400);
     }
     const filters = value as Record<string, unknown>;
-    const date = (key: 'startDate' | 'endDate'): string => {
+    const date = (key: 'startDate' | 'endDate'): string | null => {
       const dateValue = filters[key];
+      if (dateValue === undefined || dateValue === null) return null;
       if (typeof dateValue !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
         throw createConfiguredError('VALIDATION_ERROR', `filters.${key} must be YYYY-MM-DD`, 400);
       }
@@ -151,29 +156,31 @@ export class VisitPlanService {
   ): Promise<VisitDashboardResponse> {
     const rows = await visitPlanRepository.dashboard(scope);
     const totals: VisitDashboardCounts = {
-      planned: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0,
+      planned: 0, cancelled: 0, completed: 0, inProgress: 0, pending: 0, overdue: 0, upcoming: 0,
     };
-    const today = { planned: 0, completed: 0, inProgress: 0, pending: 0 };
+    const today = { planned: 0, cancelled: 0, completed: 0, inProgress: 0, pending: 0 };
     const percentage = (completed: number, planned: number) =>
       planned === 0 ? 0 : Number(((completed / planned) * 100).toFixed(2));
     const items: VisitDashboardEmployee[] = [];
     for (const row of rows) {
       today.planned += Number(row.todayPlanned);
+      today.cancelled += Number(row.todayCancelled);
       today.completed += Number(row.todayCompleted);
       today.inProgress += Number(row.todayInProgress);
       today.pending += Number(row.todayPending);
-      if (Number(row.planned) === 0) continue;
       const counts: VisitDashboardCounts = {
         planned: Number(row.planned),
+        cancelled: Number(row.cancelled),
         completed: Number(row.completed),
         inProgress: Number(row.inProgress),
         pending: Number(row.pending),
         overdue: Number(row.overdue),
         upcoming: Number(row.upcoming),
       };
-      for (const key of ['planned', 'completed', 'inProgress', 'pending', 'overdue', 'upcoming'] as const) {
+      for (const key of ['planned', 'cancelled', 'completed', 'inProgress', 'pending', 'overdue', 'upcoming'] as const) {
         totals[key] += counts[key];
       }
+      if (counts.planned === 0 && counts.cancelled === 0) continue;
       items.push({
         userId: Number(row.userId),
         employeeName: row.employeeName,

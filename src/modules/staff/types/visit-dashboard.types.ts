@@ -1,6 +1,6 @@
 export interface VisitDashboardFilters {
-  startDate: string;
-  endDate: string;
+  startDate: string | null;
+  endDate: string | null;
   teamId: number | null;
   userId: number | null;
   customerId: number | null;
@@ -8,8 +8,8 @@ export interface VisitDashboardFilters {
 
 export interface VisitDashboardScope {
   hostId: number;
-  startUnix: number;
-  endUnix: number;
+  startUnix: number | null;
+  endUnix: number | null;
   today: number;
   nowTime: string;
   teamId: number | null;
@@ -19,6 +19,7 @@ export interface VisitDashboardScope {
 
 export interface VisitDashboardCounts {
   planned: number;
+  cancelled: number;
   completed: number;
   inProgress: number;
   pending: number;
@@ -54,12 +55,14 @@ export interface VisitDashboardAggregate {
   employeeName: string | null;
   profileImage: string | null;
   planned: number | string;
+  cancelled: number | string;
   completed: number | string;
   inProgress: number | string;
   pending: number | string;
   overdue: number | string;
   upcoming: number | string;
   todayPlanned: number | string;
+  todayCancelled: number | string;
   todayCompleted: number | string;
   todayInProgress: number | string;
   todayPending: number | string;

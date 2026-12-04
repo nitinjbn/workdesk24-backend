@@ -15,10 +15,14 @@ import type { VisitDashboardAggregate, VisitDashboardScope } from '../types/visi
 
 export class VisitPlanRepository {
   async dashboard(scope: VisitDashboardScope): Promise<VisitDashboardAggregate[]> {
-    const range = 'p.scheduledDate >= :startUnix AND p.scheduledDate < :endUnix';
+    const range = [
+      scope.startUnix === null ? null : 'p.scheduledDate >= :startUnix',
+      scope.endUnix === null ? null : 'p.scheduledDate < :endUnix',
+    ].filter(Boolean).join(' AND ') || '1 = 1';
     const today = 'p.scheduledDate = :today';
     const counts = {
-      planned: '1 = 1',
+      planned: "p.status != 'CANCELLED'",
+      cancelled: "p.status = 'CANCELLED'",
       completed: "p.status = 'COMPLETED'",
       inProgress: "p.status = 'IN_PROGRESS'",
       pending: "p.status = 'SCHEDULED'",
@@ -29,6 +33,7 @@ export class VisitPlanRepository {
     };
     const todayCounts = {
       todayPlanned: counts.planned,
+      todayCancelled: counts.cancelled,
       todayCompleted: counts.completed,
       todayInProgress: counts.inProgress,
       todayPending: counts.pending,
@@ -40,7 +45,7 @@ export class VisitPlanRepository {
     const conditions = [
       'p.hostId = :hostId',
       'p.isDeleted = 0',
-      "p.status IN ('SCHEDULED', 'IN_PROGRESS', 'COMPLETED')",
+      "p.status IN ('SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')",
       `((${range}) OR (${today}))`,
     ];
     if (scope.userId !== null) conditions.push('p.assignedUserId = :userId');
