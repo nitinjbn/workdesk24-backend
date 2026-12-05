@@ -146,6 +146,43 @@ test('report filter applies limit and offset only when pagination is requested',
   assert.match(select.mock.calls[0].arguments[0], /LIMIT 2, 2/);
 });
 
+test('getAllCustomers filters by a single approval status or a list of statuses', async (t) => {
+  const { Op } = require('sequelize');
+  const queries = [];
+  t.mock.method(Customer, 'findAll', async (query) => {
+    queries.push(query);
+    return [];
+  });
+
+  assert.deepEqual(await requestCustomerNames({ filters: { approvalStatus: 'APPROVED' } }), {
+    customers: [],
+  });
+  assert.deepEqual(await requestCustomerNames({
+    filters: { approvalStatus: ['PENDING', 'APPROVED'] },
+  }), { customers: [] });
+  assert.equal(queries[0].where.approvalStatus, 'APPROVED');
+  assert.deepEqual(queries[1].where.approvalStatus, {
+    [Op.in]: ['PENDING', 'APPROVED'],
+  });
+  assert.deepEqual(queries.map((query) => query.where.hostId), [7, 7]);
+});
+
+test('getAllCustomers rejects unsupported approval statuses before querying', async (t) => {
+  const select = t.mock.method(Customer, 'findAll', async () => []);
+  for (const filters of [
+    { approvalStatus: 'UNKNOWN' },
+    { approvalStatus: ['PENDING', 'UNKNOWN'] },
+    { approvalStatus: 42 },
+    null,
+  ]) {
+    await assert.rejects(requestCustomerNames({ filters }), {
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+    });
+  }
+  assert.equal(select.mock.callCount(), 0);
+});
+
 test('report filter accepts matching numeric or string host IDs and rejects a different host', async (t) => {
   const select = t.mock.method(Customer.sequelize, 'query', async () => []);
   assert.deepEqual(await requestCustomerNames({ hostId: 7 }, '7'), { customers: [] });

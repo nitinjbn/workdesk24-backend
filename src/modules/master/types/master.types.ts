@@ -5,6 +5,13 @@ export interface ReportPaginationParams {
 
 export interface GetAllCustomersPayload extends ReportPaginationParams {
   hostId: number;
+  filters?: {
+    approvalStatus?:
+      | 'PENDING'
+      | 'APPROVED'
+      | 'REJECTED'
+      | Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+  };
 }
 
 export interface CustomerNameListItem {

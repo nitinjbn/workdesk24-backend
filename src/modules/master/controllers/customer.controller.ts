@@ -14,6 +14,12 @@ const customerNamesRequestSchema = z
     hostId: z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]).optional(),
     page: z.number().int().positive().optional(),
     limit: z.number().int().min(1).max(100).optional(),
+    filters: z.object({
+      approvalStatus: z.union([
+        z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+        z.array(z.enum(['PENDING', 'APPROVED', 'REJECTED'])),
+      ]).optional(),
+    }).optional(),
   })
   .refine(({ page, limit }) => (page === undefined) === (limit === undefined), {
     message: 'Provide both page and limit, or omit both.',
@@ -75,8 +81,8 @@ export class CustomerController {
         throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
       }
 
-      const { page, limit } = parsed.data;
-      const result = await customerService.getAllCustomers({ hostId, page, limit });
+      const { page, limit, filters } = parsed.data;
+      const result = await customerService.getAllCustomers({ hostId, page, limit, filters });
       res.json({
         success: true,
         message: 'Customer names retrieved successfully',

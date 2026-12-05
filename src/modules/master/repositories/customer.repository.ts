@@ -102,7 +102,8 @@ export class customerRepository {
   async getAllCustomers(
     params: GetAllCustomersPayload
   ): Promise<ReportResponse<CustomerNameListItem, 'customers'>> {
-    const { hostId, page, limit } = params;
+    const { hostId, page, limit, filters } = params;
+    const approvalStatus = filters?.approvalStatus;
     const query: FindAndCountOptions<InstanceType<typeof Customer>['_attributes']> = {
       attributes: [
         'id',
@@ -110,7 +111,15 @@ export class customerRepository {
         'customerCode',
         [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerType'],
       ],
-      where: { hostId, isDeleted: 0 },
+      where: {
+        hostId,
+        isDeleted: 0,
+        ...(Array.isArray(approvalStatus)
+          ? { approvalStatus: { [Op.in]: approvalStatus } }
+          : approvalStatus
+            ? { approvalStatus }
+            : {}),
+      },
       include: [
         {
           model: CustomerType,
