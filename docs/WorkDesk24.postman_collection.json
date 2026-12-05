@@ -560,7 +560,7 @@
                                                    },
                                                    {
                                                        "name":  "Sync Visits - Check In",
-                                                       "description": "Use the assigned employee's TOKEN. Set HOST_ID to that employee's authenticated host, CUSTOMER_ID and CUSTOMER_NAME to an existing customer, VISIT_ID to the plan ID, VISIT_LOCAL_ID to a new device visit ID, and CHECK_IN_AT to Unix seconds. Check data.failed and verify the plan in Visit Details.",
+                                                       "description": "Use the assigned employee's TOKEN. Set HOST_ID to that employee's authenticated host, CUSTOMER_ID and CUSTOMER_NAME to an existing customer, VISIT_ID to the plan ID, VISIT_LOCAL_ID to a new device visit ID, and CHECK_IN_AT to Unix seconds. A matching visitPlanId sets the plan to IN_PROGRESS. Check data.failed and verify the plan in Visit Details.",
                                                        "request":  {
                                                                        "method":  "POST",
                                                                        "header":  [
@@ -576,7 +576,7 @@
                                                                                   ],
                                                                        "body":  {
                                                                                     "mode":  "raw",
-                                                                                    "raw":  "{\n  \"records\": [\n    {\n      \"hostId\": {{HOST_ID}},\n      \"localId\": \"{{VISIT_LOCAL_ID}}\",\n      \"customerId\": {{CUSTOMER_ID}},\n      \"customerName\": \"{{CUSTOMER_NAME}}\",\n      \"plannedVisitId\": {{VISIT_ID}},\n      \"checkInTime\": {{CHECK_IN_AT}}\n    }\n  ]\n}"
+                                                                                    "raw":  "{\n  \"records\": [\n    {\n      \"hostId\": {{HOST_ID}},\n      \"localId\": \"{{VISIT_LOCAL_ID}}\",\n      \"customerId\": {{CUSTOMER_ID}},\n      \"customerName\": \"{{CUSTOMER_NAME}}\",\n      \"visitPlanId\": {{VISIT_ID}},\n      \"checkInTime\": {{CHECK_IN_AT}}\n    }\n  ]\n}"
                                                                                 },
                                                                        "url":  {
                                                                                    "raw":  "{{BASE_URL}}/api/v1/app/sync/visits",
@@ -598,7 +598,7 @@
                                                    },
                                                    {
                                                        "name": "Sync Visits - Check Out",
-                                                       "description": "Use the same employee TOKEN, HOST_ID, VISIT_LOCAL_ID, CUSTOMER_ID, CUSTOMER_NAME and CHECK_IN_AT as check-in. Set CHECK_OUT_AT to Unix seconds after check-in. Check data.updated and data.failed, then verify the plan in Visit Details.",
+                                                       "description": "Use the same employee TOKEN, HOST_ID, VISIT_LOCAL_ID, CUSTOMER_ID, CUSTOMER_NAME and CHECK_IN_AT as check-in. visitPlanId identifies the plan. Set CHECK_OUT_AT to Unix seconds after check-in; syncing checkout sets that matching plan to COMPLETED. Check data.updated and data.failed, then verify the plan in Visit Details.",
                                                        "request": {
                                                            "method": "POST",
                                                            "header": [
@@ -607,7 +607,7 @@
                                                            ],
                                                            "body": {
                                                                "mode": "raw",
-                                                               "raw": "{\n  \"records\": [\n    {\n      \"hostId\": {{HOST_ID}},\n      \"localId\": \"{{VISIT_LOCAL_ID}}\",\n      \"customerId\": {{CUSTOMER_ID}},\n      \"customerName\": \"{{CUSTOMER_NAME}}\",\n      \"plannedVisitId\": {{VISIT_ID}},\n      \"checkInTime\": {{CHECK_IN_AT}},\n      \"checkOutTime\": {{CHECK_OUT_AT}}\n    }\n  ]\n}"
+                                                               "raw": "{\n  \"records\": [\n    {\n      \"hostId\": {{HOST_ID}},\n      \"localId\": \"{{VISIT_LOCAL_ID}}\",\n      \"customerId\": {{CUSTOMER_ID}},\n      \"customerName\": \"{{CUSTOMER_NAME}}\",\n      \"visitPlanId\": {{VISIT_ID}},\n      \"checkInTime\": {{CHECK_IN_AT}},\n      \"checkOutTime\": {{CHECK_OUT_AT}}\n    }\n  ]\n}"
                                                            },
                                                            "url": {
                                                                "raw": "{{BASE_URL}}/api/v1/app/sync/visits",

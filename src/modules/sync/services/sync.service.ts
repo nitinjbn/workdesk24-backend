@@ -801,18 +801,22 @@ export class SyncService {
       records,
       async (visit, transaction, previousVisit, sourceVisit) => {
         const scopedVisit = { ...visit, hostId, userId };
+        const visitPlanLink = {
+          ...scopedVisit,
+          visitPlanId: sourceVisit?.visitPlanId,
+        };
         await this.syncVisitSummaryForVisit(visit, transaction);
         await this.syncDailySummaryForActivity(visit, 'checkInTime', transaction, previousVisit);
         await visitPlanService.onExistingVisitCheckIn(
           hostId,
-          { ...scopedVisit, plannedVisitId: sourceVisit?.plannedVisitId, visitPlanId: sourceVisit?.visitPlanId },
+          visitPlanLink,
           userId,
           transaction
         );
         if (visit.checkOutTime) {
           await visitPlanService.onExistingVisitCompletion(
             hostId,
-            scopedVisit,
+            visitPlanLink,
             userId,
             transaction
           );

@@ -188,7 +188,7 @@ test('Explicit check-in rejects a plan linked to another customer or officer', a
   try {
     await visitPlanService.onExistingVisitCheckIn(
       1,
-      { id: 700, customerId: 125, userId: 42, checkInTime: 1795795200, plannedVisitId: 501 },
+      { id: 700, customerId: 125, userId: 42, checkInTime: 1795795200, visitPlanId: 501 },
       42,
       {}
     );
@@ -196,6 +196,44 @@ test('Explicit check-in rejects a plan linked to another customer or officer', a
   } finally {
     repository.findById = originalFind;
     repository.updateVisit = originalUpdate;
+  }
+});
+
+test('Explicit sync check-in marks the matching plan in progress', async () => {
+  const repository = require('../../src/modules/staff/repositories/visit-plan.repository').default;
+  const db = require('../../src/models').default;
+  const originals = {
+    findById: repository.findById,
+    updateVisit: repository.updateVisit,
+    historyCreate: repository.historyCreate,
+    historyFindOne: db.VisitPlanHistory.findOne,
+  };
+  let update;
+  repository.findById = async () => ({
+    id: 501,
+    customerId: '125',
+    assignedUserId: '42',
+    status: 'SCHEDULED',
+    checkInVisitId: null,
+  });
+  repository.updateVisit = async (_plan, payload) => { update = payload; };
+  repository.historyCreate = async () => {};
+  db.VisitPlanHistory.findOne = async () => null;
+  try {
+    await visitPlanService.onExistingVisitCheckIn(
+      1,
+      { id: 700, customerId: 125, userId: 42, checkInTime: 1795795200, visitPlanId: 501 },
+      42,
+      {}
+    );
+    assert.equal(update.status, 'IN_PROGRESS');
+    assert.equal(update.checkInVisitId, 700);
+    assert.equal(update.checkInAt, 1795795200);
+  } finally {
+    repository.findById = originals.findById;
+    repository.updateVisit = originals.updateVisit;
+    repository.historyCreate = originals.historyCreate;
+    db.VisitPlanHistory.findOne = originals.historyFindOne;
   }
 });
 
@@ -230,6 +268,68 @@ test('Completion retry with an already completed plan does not add duplicate his
     repository.updateVisit = originalUpdate;
     repository.historyCreate = originalHistoryCreate;
     db.VisitPlanHistory.findOne = originalHistory;
+  }
+});
+
+test('Explicit sync checkout completes a matching scheduled plan without a prior linked check-in', async () => {
+  const repository = require('../../src/modules/staff/repositories/visit-plan.repository').default;
+  const db = require('../../src/models').default;
+  const originals = {
+    findById: repository.findById,
+    findCheckInLinkedPlan: repository.findCheckInLinkedPlan,
+    updateVisit: repository.updateVisit,
+    historyCreate: repository.historyCreate,
+    historyFindOne: db.VisitPlanHistory.findOne,
+  };
+  const updates = [];
+  const histories = [];
+  repository.findById = async () => ({
+    id: 501,
+    customerId: '125',
+    assignedUserId: '42',
+    status: 'SCHEDULED',
+    checkInVisitId: '700',
+  });
+  repository.findCheckInLinkedPlan = async () => {
+    assert.fail('Explicit plan ID should be used instead of check-in linkage');
+  };
+  repository.updateVisit = async (_plan, payload) => { updates.push(payload); };
+  repository.historyCreate = async (payload) => { histories.push(payload); };
+  db.VisitPlanHistory.findOne = async () => null;
+  try {
+    await visitPlanService.onExistingVisitCompletion(
+      1,
+      { id: 700, customerId: 125, userId: 42, checkOutTime: 1795802400, visitPlanId: 501 },
+      42,
+      {}
+    );
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].status, 'COMPLETED');
+    assert.equal(updates[0].completedAt, 1795802400);
+    assert.equal(histories.length, 1);
+    assert.equal(histories[0].visitId, 501);
+
+    repository.findById = async () => ({
+      id: 501,
+      customerId: 126,
+      assignedUserId: 42,
+      status: 'SCHEDULED',
+      checkInVisitId: null,
+    });
+    await visitPlanService.onExistingVisitCompletion(
+      1,
+      { id: 701, customerId: 125, userId: 42, checkOutTime: 1795802400, visitPlanId: 501 },
+      42,
+      {}
+    );
+    assert.equal(updates.length, 1);
+    assert.equal(histories.length, 1);
+  } finally {
+    repository.findById = originals.findById;
+    repository.findCheckInLinkedPlan = originals.findCheckInLinkedPlan;
+    repository.updateVisit = originals.updateVisit;
+    repository.historyCreate = originals.historyCreate;
+    db.VisitPlanHistory.findOne = originals.historyFindOne;
   }
 });
 

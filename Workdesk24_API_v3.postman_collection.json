@@ -1303,7 +1303,7 @@
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "visits"]
                     },
-                    "description": "Sync customer visit records. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId."
+                    "description": "Sync customer visit records. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId. Optionally include visitPlanId on each record to link a visit plan: checkInTime without checkOutTime sets it to IN_PROGRESS, and checkOutTime sets it to COMPLETED."
                   },
                   "response": []
                 }

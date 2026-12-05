@@ -2,9 +2,10 @@ require('ts-node/register/transpile-only');
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { sequelize, Customer, Order } = require('../../src/models');
+const { sequelize, Customer, Order, User } = require('../../src/models');
 const { OrderProductRepository } = require('../../src/modules/sync/repositories/order-product.repository');
 const { SyncService } = require('../../src/modules/sync/services/sync.service');
+const visitPlanService = require('../../src/modules/staff/services/visit-plan.service').default;
 
 test('shared sync data resolves customer local IDs and rejects unknown local IDs', async (t) => {
   const transaction = {};
@@ -46,6 +47,42 @@ test('shared sync data resolves customer local IDs and rejects unknown local IDs
   assert.equal(result.success.length, 2);
   assert.equal(result.failed.length, 1);
   assert.match(result.failed[0].error, /Customer localId "unknown-customer" was not found/);
+});
+
+test('visit sync forwards only visitPlanId to both plan status updates', async (t) => {
+  const transaction = {};
+  t.mock.method(User, 'findOne', async () => ({ hostId: 1 }));
+  const checkIns = [];
+  const completions = [];
+  t.mock.method(visitPlanService, 'onExistingVisitCheckIn', async (_hostId, visit) => {
+    checkIns.push(visit);
+  });
+  t.mock.method(visitPlanService, 'onExistingVisitCompletion', async (_hostId, visit) => {
+    completions.push(visit);
+  });
+
+  const service = new SyncService();
+  service.syncData = async (_repository, _userId, records, afterPersist) => {
+    const sourceRecord = { ...records[0] };
+    const persistedRecord = { ...sourceRecord, id: 700, hostId: 1, userId: 7 };
+    await afterPersist(persistedRecord, transaction, undefined, sourceRecord);
+    return { success: [], failed: [], updated: [] };
+  };
+  service.syncVisitSummaryForVisit = async () => {};
+  service.syncDailySummaryForActivity = async () => {};
+  service.logActivity = async () => {};
+  service.upsertUserLastLocationFromRecord = async () => {};
+
+  await service.syncVisits(7, [{
+    localId: 'visit-local-1',
+    customerId: 53,
+    visitPlanId: 501,
+    checkInTime: 1795795200,
+    checkOutTime: 1795802400,
+  }]);
+
+  assert.equal(checkIns[0].visitPlanId, 501);
+  assert.equal(completions[0].visitPlanId, 501);
 });
 
 test('order sync reuses the order customer ID for product rows', async (t) => {

@@ -1203,16 +1203,13 @@ export class VisitPlanService {
     if (!checkInAt) return;
 
     let plan = null;
-    const explicitPlanId = this.toPositiveInteger(
-      (visit as Record<string, unknown>).plannedVisitId ??
-        (visit as Record<string, unknown>).visitPlanId
-    );
+    const explicitPlanId = this.toPositiveInteger(visit.visitPlanId);
     if (explicitPlanId) {
       plan = await visitPlanRepository.findById(hostId, explicitPlanId, transaction, true);
       if (
         !plan ||
-        plan.customerId !== customerId ||
-        plan.assignedUserId !== assignedUserId ||
+        this.toPositiveInteger(plan.customerId) !== customerId ||
+        this.toPositiveInteger(plan.assignedUserId) !== assignedUserId ||
         plan.status !== 'SCHEDULED'
       ) {
         return;
@@ -1231,7 +1228,10 @@ export class VisitPlanService {
       if (candidates.length !== 1) return;
       plan = candidates[0];
     }
-    if (plan.checkInVisitId && plan.checkInVisitId !== visitId) return;
+    if (plan.checkInVisitId !== null && plan.checkInVisitId !== undefined) {
+      const linkedVisitId = this.toPositiveInteger(plan.checkInVisitId);
+      if (!linkedVisitId || linkedVisitId !== visitId) return;
+    }
     const now = Math.floor(Date.now() / 1000);
     await visitPlanRepository.updateVisit(
       plan,
@@ -1270,9 +1270,29 @@ export class VisitPlanService {
     if (!visitId) return;
     const checkOutTime = this.toPositiveInteger(visit.checkOutTime);
     if (!checkOutTime) return;
-    const plan = await visitPlanRepository.findCheckInLinkedPlan(hostId, visitId, transaction);
+    const customerId = this.toPositiveInteger(visit.customerId);
+    const assignedUserId = this.toPositiveInteger(visit.userId);
+    const explicitPlanId = this.toPositiveInteger(visit.visitPlanId);
+    let plan: Awaited<ReturnType<typeof visitPlanRepository.findById>>;
+    if (explicitPlanId) {
+      if (!customerId || !assignedUserId) return;
+      plan = await visitPlanRepository.findById(hostId, explicitPlanId, transaction, true);
+      if (
+        !plan ||
+        this.toPositiveInteger(plan.customerId) !== customerId ||
+        this.toPositiveInteger(plan.assignedUserId) !== assignedUserId
+      ) {
+        return;
+      }
+    } else {
+      plan = await visitPlanRepository.findCheckInLinkedPlan(hostId, visitId, transaction);
+    }
     if (!plan || plan.status === 'COMPLETED') return;
-    if (plan.status !== 'IN_PROGRESS') return;
+    if (plan.status !== 'SCHEDULED' && plan.status !== 'IN_PROGRESS') return;
+    if (plan.checkInVisitId !== null && plan.checkInVisitId !== undefined) {
+      const linkedVisitId = this.toPositiveInteger(plan.checkInVisitId);
+      if (!linkedVisitId || linkedVisitId !== visitId) return;
+    }
     const now = Math.floor(Date.now() / 1000);
     await visitPlanRepository.updateVisit(
       plan,
