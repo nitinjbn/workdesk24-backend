@@ -32,7 +32,7 @@ export class VisitPlanRepository {
       upcoming: "p.status = 'SCHEDULED' AND p.scheduledDate > :today",
     };
     const todayCounts = {
-      todayPlanned: counts.planned,
+      todayPlanned: '1 = 1',
       todayCancelled: counts.cancelled,
       todayCompleted: counts.completed,
       todayInProgress: counts.inProgress,

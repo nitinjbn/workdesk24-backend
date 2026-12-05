@@ -193,6 +193,7 @@ export class VisitPlanService {
       overallStats: {
         dateRange: { startDate: filters.startDate, endDate: filters.endDate },
         ...totals,
+        planned: totals.inProgress + totals.pending,
         completionPercentage: percentage(totals.completed, totals.planned),
       },
       todayPerformance: {
@@ -954,6 +955,61 @@ export class VisitPlanService {
     return undefined;
   }
 
+  private plansStatusFilter(status: unknown) {
+    const statusMap = new Map<string, VisitPlanStatus>([
+      ['PENDING', 'SCHEDULED'],
+      ['IN_PROGRESS', 'IN_PROGRESS'],
+      ['CANCELLED', 'CANCELLED'],
+      ['COMPLETED', 'COMPLETED'],
+    ]);
+    if (Array.isArray(status)) {
+      const statuses = status.map((value: unknown) =>
+        typeof value === 'string' ? statusMap.get(value) : undefined
+      );
+      if (statuses.some((value) => value === undefined)) {
+        throw createConfiguredError('VALIDATION_ERROR', 'status contains an invalid visit status', 400);
+      }
+      if (statuses.length) return { [Op.in]: statuses };
+    } else if (typeof status === 'string') {
+      const mappedStatus = statusMap.get(status);
+      if (!mappedStatus) {
+        throw createConfiguredError('VALIDATION_ERROR', 'Invalid visit status', 400);
+      }
+      return mappedStatus;
+    }
+    return undefined;
+  }
+
+  private plansLabel(
+    visit: { scheduledDate: number | string; scheduledTime?: string | null; status: VisitPlanStatus },
+    today: number,
+    nowTime: string
+  ): 'TODAY' | 'UPCOMING' | 'OVERDUE' | null {
+    const scheduledDate = Number(visit.scheduledDate);
+    if (scheduledDate === today && (!visit.scheduledTime || visit.scheduledTime >= nowTime)) {
+      return 'TODAY';
+    }
+    if (scheduledDate > today) return 'UPCOMING';
+    if (
+      (visit.status === 'SCHEDULED' || visit.status === 'IN_PROGRESS') &&
+      (scheduledDate < today || (scheduledDate === today && !!visit.scheduledTime && visit.scheduledTime < nowTime))
+    ) {
+      return 'OVERDUE';
+    }
+    return null;
+  }
+
+  private parsePlansDateFilter(value: unknown, field: 'fromDate' | 'tillDate', timeZone: string): number {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw createConfiguredError('VALIDATION_ERROR', `filters.${field} must be YYYY-MM-DD`, 400);
+    }
+    const parsed = moment.tz(value, 'YYYY-MM-DD', true, timeZone);
+    if (!parsed.isValid()) {
+      throw createConfiguredError('VALIDATION_ERROR', `filters.${field} must be a valid date`, 400);
+    }
+    return parsed.startOf('day').unix();
+  }
+
   async list(user: AuthUser, body: Record<string, unknown>, mode: 'today' | 'upcoming') {
     this.requireAppAccess(user);
     const filters = this.listFilters(user, body);
@@ -1007,6 +1063,133 @@ export class VisitPlanService {
     const rows = result.rows.map((row: any) => {
       const data = row.toJSON();
       data.overdue = false;
+      data.hostTimeZone = timeZone;
+      return data;
+    });
+    return {
+      visits: rows.map((row: Record<string, unknown>) => {
+        const formatted = this.formatVisitResponse(row, dateTimeSettings);
+        this.preserveUnixScheduledDate(formatted, row);
+        return formatted;
+      }),
+      pagination: {
+        total: result.count,
+        page,
+        limit,
+        totalPages: Math.ceil(result.count / limit),
+      },
+      hostTimeZone: timeZone,
+    };
+  }
+
+  async plans(user: AuthUser, body: Record<string, unknown>) {
+    this.requireAppAccess(user);
+    const filters = this.listFilters(user, body);
+    const label = filters.label;
+    if (
+      label !== undefined &&
+      (typeof label !== 'string' || !['TODAY', 'UPCOMING', 'OVERDUE'].includes(label))
+    ) {
+      throw createConfiguredError('VALIDATION_ERROR', 'label must be TODAY, UPCOMING or OVERDUE', 400);
+    }
+    const statusFilter = this.plansStatusFilter(filters.status);
+    const userId = filters.userId === undefined ? null : this.toPositiveInteger(filters.userId);
+    if (filters.userId !== undefined && !userId) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.userId must be a positive integer', 400);
+    }
+    const customerId = filters.customerId === undefined ? null : this.toPositiveInteger(filters.customerId);
+    if (filters.customerId !== undefined && !customerId) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.customerId must be a positive integer', 400);
+    }
+    const hostId = user.hostId;
+    const { timeZone, today, dateTimeSettings } = await this.hostToday(hostId);
+    const nowTime = moment.tz(timeZone).format('HH:mm');
+    const fromDate = filters.fromDate === undefined
+      ? null
+      : this.parsePlansDateFilter(filters.fromDate, 'fromDate', timeZone);
+    const tillDate = filters.tillDate === undefined
+      ? null
+      : this.parsePlansDateFilter(filters.tillDate, 'tillDate', timeZone);
+    if (fromDate !== null && tillDate !== null && fromDate > tillDate) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.fromDate must not be after filters.tillDate', 400);
+    }
+    const page = this.toPositiveInteger(body.page) ?? 1;
+    const limit = Math.min(this.toPositiveInteger(body.limit) ?? 20, 100);
+    const where: Record<string, unknown> = {};
+    const andConditions: Record<string | symbol, unknown>[] = [];
+    if (label === 'TODAY') {
+      andConditions.push({ scheduledDate: today });
+      andConditions.push({
+        [Op.or]: [
+          { scheduledTime: null },
+          { scheduledTime: { [Op.gte]: nowTime } },
+        ],
+      });
+    } else if (label === 'UPCOMING') {
+      andConditions.push({ scheduledDate: { [Op.gt]: today } });
+    } else if (label === 'OVERDUE') {
+      (where as any)[Op.or] = [
+        {
+          scheduledTime: null,
+          scheduledDate: { [Op.lt]: today },
+        },
+        {
+          scheduledTime: { [Op.ne]: null },
+          [Op.or]: [
+            { scheduledDate: { [Op.lt]: today } },
+            { scheduledDate: today, scheduledTime: { [Op.lt]: nowTime } },
+          ],
+        },
+      ];
+      if (statusFilter !== undefined) {
+        where.status = statusFilter;
+        andConditions.push({ status: { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] } });
+      } else {
+        where.status = { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] };
+      }
+    }
+
+    if (fromDate !== null || tillDate !== null) {
+      const scheduledDate: Record<symbol, number> = {};
+      if (fromDate !== null) scheduledDate[Op.gte] = fromDate;
+      if (tillDate !== null) {
+        scheduledDate[Op.lt] = moment.tz(tillDate * 1000, timeZone).add(1, 'day').startOf('day').unix();
+      }
+      andConditions.push({ scheduledDate });
+    }
+    if (andConditions.length) (where as any)[Op.and] = andConditions;
+    if (label !== 'OVERDUE' && statusFilter !== undefined) {
+      where.status = statusFilter;
+    }
+    const assignedUserId = filters.assignedUserId === undefined
+      ? null
+      : this.toPositiveInteger(filters.assignedUserId);
+    if (userId && assignedUserId && userId !== assignedUserId) {
+      throw createConfiguredError('VALIDATION_ERROR', 'filters.userId and filters.assignedUserId must match', 400);
+    }
+    if (userId || assignedUserId) {
+      where.assignedUserId = userId ?? assignedUserId;
+    }
+    if (customerId) where.customerId = customerId;
+    if (typeof filters.search === 'string' && filters.search.trim()) {
+      where['$customer.customerName$'] = { [Op.like]: `%${filters.search.trim()}%` };
+    }
+    this.applyUserVisibility(user, where);
+    this.applyCustomerVisibility(user, hostId, where);
+
+    const order: unknown[][] = [
+      [db.Sequelize.literal('CASE WHEN scheduledTime IS NULL THEN 1 ELSE 0 END'), 'ASC'],
+      ['scheduledDate', 'ASC'],
+      ['scheduledTime', 'ASC'],
+      ['createdAt', 'ASC'],
+      ['id', 'ASC'],
+    ];
+    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order);
+    const rows = result.rows.map((row: any) => {
+      const data = row.toJSON();
+      const visitLabel = this.plansLabel(data, today, nowTime);
+      data.label = visitLabel;
+      data.overdue = visitLabel === 'OVERDUE';
       data.hostTimeZone = timeZone;
       return data;
     });

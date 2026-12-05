@@ -94,6 +94,15 @@ export class VisitPlanController {
     }
   }
 
+  async plans(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await visitPlanService.plans(this.authUser(req), req.body ?? {});
+      res.json({ success: true, message: 'Visit plans retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async customerHistory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await visitPlanService.customerHistory(this.authUser(req), req.body ?? {});

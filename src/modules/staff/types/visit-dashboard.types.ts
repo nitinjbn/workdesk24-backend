@@ -42,6 +42,7 @@ export interface VisitDashboardResponse {
   todayPerformance: {
     date: string;
     planned: number;
+    cancelled: number;
     completed: number;
     inProgress: number;
     pending: number;

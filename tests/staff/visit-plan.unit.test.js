@@ -1727,6 +1727,123 @@ test('Admin overdue status narrows active visits without including completed or 
   }
 });
 
+test('Admin plans filters statuses and labels while retaining the list response shape', async (t) => {
+  const { Op } = require('sequelize');
+  const moment = require('moment-timezone');
+  const fixture = assignmentFixture(t, [42], [{ settingName: 'timezone', settingValue: 'UTC' }]);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  t.mock.method(moment, 'now', () => now);
+  const today = moment.tz(now, 'UTC').startOf('day').unix();
+  const planRows = [
+    { scheduledDate: today, scheduledTime: '10:30', status: 'SCHEDULED' },
+    { scheduledDate: today + 86400, scheduledTime: null, status: 'COMPLETED' },
+    { scheduledDate: today - 86400, scheduledTime: null, status: 'IN_PROGRESS' },
+    { scheduledDate: today - 86400, scheduledTime: null, status: 'CANCELLED' },
+    { scheduledDate: today, scheduledTime: '09:00', status: 'SCHEDULED' },
+  ].map((plan, index) => ({
+    id: index + 1,
+    ...plan,
+    toJSON() { return { ...this }; },
+  }));
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: planRows, count: planRows.length }));
+  let response;
+  await handler({
+    user: assignmentAdmin,
+    body: { page: 1, limit: 10 },
+  }, { json(payload) { response = payload; } }, (error) => { throw error; });
+
+  assert.deepEqual(response.data.visits.map((visit) => visit.label), [
+    'TODAY', 'UPCOMING', 'OVERDUE', null, 'OVERDUE',
+  ]);
+  assert.equal(response.data.visits[0].status, 'SCHEDULED');
+  assert.equal(response.data.visits[3].overdue, false);
+  assert.deepEqual(response.data.pagination, { total: 5, page: 1, limit: 10, totalPages: 1 });
+  assert.equal(response.data.hostTimeZone, 'UTC');
+  assert.equal(query.mock.calls[0].arguments[1].status, undefined);
+
+  for (const [status, expected] of [
+    ['PENDING', 'SCHEDULED'],
+    [['PENDING', 'COMPLETED'], { [Op.in]: ['SCHEDULED', 'COMPLETED'] }],
+  ]) {
+    await handler({
+      user: assignmentAdmin,
+      body: { filters: { status, label: 'OVERDUE' } },
+    }, { json() {} }, (error) => { throw error; });
+    const where = query.mock.calls.at(-1).arguments[1];
+    assert.deepEqual(where.status, expected);
+    assert.deepEqual(where[Op.and], [{ status: { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] } }]);
+    assert.ok(where[Op.or]);
+  }
+});
+
+test('Admin plans reject invalid status and label filters before querying', async (t) => {
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const filters of [
+    { status: 'SCHEDULED' },
+    { status: ['PENDING', 'INVALID'] },
+    { label: 'TOMORROW' },
+    { label: ['TODAY'] },
+  ]) {
+    let error;
+    await handler({ user: assignmentAdmin, body: { filters } }, {
+      json() { assert.fail('Invalid filters must not succeed'); },
+    }, (caught) => { error = caught; });
+    assert.equal(error?.statusCode, 400);
+  }
+  assert.equal(query.mock.callCount(), 0);
+});
+
+test('Admin plans filter by user, customer and inclusive host-local date bounds', async (t) => {
+  const { Op } = require('sequelize');
+  const moment = require('moment-timezone');
+  const fixture = assignmentFixture(t, [42], [{ settingName: 'timezone', settingValue: 'Asia/Kolkata' }]);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  t.mock.method(moment, 'now', () => Date.parse('2026-12-02T10:00:00+05:30'));
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  await handler({
+    user: assignmentAdmin,
+    body: {
+      filters: {
+        userId: 42,
+        customerId: 125,
+        fromDate: '2026-12-01',
+        tillDate: '2026-12-31',
+      },
+    },
+  }, { json() {} }, (error) => { throw error; });
+
+  const where = query.mock.calls[0].arguments[1];
+  const fromDate = moment.tz('2026-12-01', 'YYYY-MM-DD', true, 'Asia/Kolkata').startOf('day').unix();
+  const tillDateExclusive = moment.tz('2027-01-01', 'YYYY-MM-DD', true, 'Asia/Kolkata').startOf('day').unix();
+  assert.equal(where.assignedUserId, 42);
+  assert.equal(where.customerId, 125);
+  assert.deepEqual(where[Op.and], [{
+    scheduledDate: { [Op.gte]: fromDate, [Op.lt]: tillDateExclusive },
+  }]);
+
+  for (const filters of [
+    { userId: 0 },
+    { customerId: 'invalid' },
+    { fromDate: '2026-02-30' },
+    { tillDate: '2026/12/31' },
+    { fromDate: '2026-12-31', tillDate: '2026-12-01' },
+    { userId: 42, assignedUserId: 43 },
+  ]) {
+    let error;
+    await handler({ user: assignmentAdmin, body: { filters } }, {
+      json() { assert.fail('Invalid filters must not succeed'); },
+    }, (caught) => { error = caught; });
+    assert.equal(error?.statusCode, 400);
+  }
+  assert.equal(query.mock.callCount(), 1);
+});
+
 function visitDashboardFixture(t, timeZone = 'Asia/Kolkata', now = '2026-12-02T10:00:00+05:30') {
   const moment = require('moment-timezone');
   const { cache } = require('../../src/shared/cache');
@@ -1800,12 +1917,12 @@ test('Visit dashboard aggregates real SQL metrics, inclusive dates and the admin
     data: {
       overallStats: {
         dateRange: { startDate: '2026-12-01', endDate: '2026-12-31' },
-        planned: 10, cancelled: 1, completed: 2, inProgress: 2, pending: 6, overdue: 3, upcoming: 2,
+        planned: 8, cancelled: 1, completed: 2, inProgress: 2, pending: 6, overdue: 3, upcoming: 2,
         completionPercentage: 20,
       },
       todayPerformance: {
-        date: '2026-12-02', planned: 5, cancelled: 1, completed: 1, inProgress: 1, pending: 3,
-        completionPercentage: 20,
+        date: '2026-12-02', planned: 6, cancelled: 1, completed: 1, inProgress: 1, pending: 3,
+        completionPercentage: 16.67,
       },
       employeeSummary: {
         total: 2,
@@ -1835,13 +1952,13 @@ test('Visit dashboard intersects team/user/customer filters without duplicate or
   add(502, '2026-12-02', 'SCHEDULED');
   const read = (filters) => visitPlanService.dashboard(user, { ...body, filters: { ...body.filters, ...filters } });
   const all = await read({});
-  assert.equal(all.overallStats.planned, 3);
+  assert.equal(all.overallStats.planned, 2);
   const team = await read({ teamId: 10 });
-  assert.equal(team.overallStats.planned, 2);
+  assert.equal(team.overallStats.planned, 1);
   assert.equal(team.todayPerformance.planned, 1);
   assert.equal(team.employeeSummary.total, 1);
   const customer = await read({ teamId: 10, userId: 501, customerId: 126 });
-  assert.equal(customer.overallStats.planned, 1);
+  assert.equal(customer.overallStats.planned, 0);
   assert.equal(customer.overallStats.completed, 1);
   assert.equal(customer.todayPerformance.planned, 0);
   for (const filters of [
@@ -1870,11 +1987,11 @@ test('Visit dashboard supports unbounded overall date filters while keeping toda
   const allTime = await visitPlanService.dashboard(user, { ...body, filters: {} });
   assert.deepEqual(allTime.overallStats, {
     dateRange: { startDate: null, endDate: null },
-    planned: 3, cancelled: 1, completed: 1, inProgress: 0, pending: 2, overdue: 1, upcoming: 1,
+    planned: 2, cancelled: 1, completed: 1, inProgress: 0, pending: 2, overdue: 1, upcoming: 1,
     completionPercentage: 33.33,
   });
   assert.deepEqual(allTime.todayPerformance, {
-    date: '2026-12-02', planned: 0, cancelled: 1, completed: 0, inProgress: 0, pending: 0,
+    date: '2026-12-02', planned: 1, cancelled: 1, completed: 0, inProgress: 0, pending: 0,
     completionPercentage: 0,
   });
   assert.equal(allTime.employeeSummary.items[0].cancelled, 1);
@@ -1883,7 +2000,7 @@ test('Visit dashboard supports unbounded overall date filters while keeping toda
     ...body, filters: { startDate: '2026-12-03' },
   });
   assert.deepEqual(fromStart.overallStats.dateRange, { startDate: '2026-12-03', endDate: null });
-  assert.equal(fromStart.overallStats.planned, 2);
+  assert.equal(fromStart.overallStats.planned, 1);
   assert.equal(fromStart.overallStats.cancelled, 0);
 
   const throughEnd = await visitPlanService.dashboard(user, {
@@ -1966,7 +2083,7 @@ test('Visit dashboard caches identical requests without sharing tenants, filters
   const otherTenant = await visitPlanService.dashboard(
     { ...user, hostId: 2 }, { ...body, hostId: 2 }
   );
-  assert.equal(otherTenant.overallStats.planned, 2);
+  assert.equal(otherTenant.overallStats.planned, 0);
   assert.equal(otherTenant.overallStats.completed, 2);
   moment.now.mock.mockImplementation(() => Date.parse('2026-12-02T10:01:00+05:30'));
   const later = await visitPlanService.dashboard(user, body);
