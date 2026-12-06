@@ -8,6 +8,7 @@ const hashMigration = require('../../src/migrations/20261126220000-add-visit-pla
 const revisionMigration = require('../../src/migrations/20261127090000-add-visit-plan-reschedule-revision');
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
+const remarksMigration = require('../../src/migrations/20261206120000-add-beat-schedule-remarks');
 
 test('generation is atomic, retryable and idempotent on an isolated database', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -38,6 +39,7 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
     await revisionMigration.up(qi, Sequelize);
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
+    await remarksMigration.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7)');
     await fixture.query("INSERT INTO wd_customers (id, hostId, customerName) VALUES (10, 7, 'A'), (11, 7, 'B'), (12, 7, 'C'), (13, 7, 'D')");
@@ -50,8 +52,8 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
       (id, hostId, name, assignedUserId, createdBy, timeZone, createdAt)
       VALUES (100, 7, 'Route', 2, 1, 'America/New_York', ?)`, { replacements: [now] });
     await fixture.query(`INSERT INTO wd_beat_plan_schedules
-      (id, hostId, beatPlanId, recurrenceType, intervalDays, startDate, scheduledTime, createdAt)
-      VALUES (101, 7, 100, 'INTERVAL', 7, ?, '10:30', ?)`, { replacements: [start, now] });
+      (id, hostId, beatPlanId, recurrenceType, intervalDays, startDate, scheduledTime, remarks, createdAt)
+      VALUES (101, 7, 100, 'INTERVAL', 7, ?, '10:30', 'Original', ?)`, { replacements: [start, now] });
     await fixture.query(`INSERT INTO wd_beat_plan_customers (hostId, beatPlanId, scheduleId, customerId, createdAt)
       VALUES (7, 100, 101, 10, ?), (7, 100, 101, 11, ?)`, { replacements: [now, now] });
 
@@ -94,9 +96,10 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
     const [occurrences] = await fixture.query('SELECT occurrenceDate FROM wd_beat_plan_occurrences ORDER BY occurrenceDate');
     assert.deepEqual(occurrences.map((row) => Number(row.occurrenceDate)),
       [0, 7, 14, 21, 28].map((offset) => today.clone().add(offset, 'days').startOf('day').unix()));
-    const [visits] = await fixture.query('SELECT id, createdBy, beatPlanId, beatPlanOccurrenceId FROM wd_customer_visit_plans ORDER BY id');
+    const [visits] = await fixture.query('SELECT id, createdBy, beatPlanId, beatPlanOccurrenceId, remarks FROM wd_customer_visit_plans ORDER BY id');
     assert.equal(visits.length, 10);
     assert.ok(visits.every((visit) => visit.createdBy === null && Number(visit.beatPlanId) === 100 && visit.beatPlanOccurrenceId));
+    assert.ok(visits.every((visit) => visit.remarks === 'Original'));
     const [history] = await fixture.query('SELECT actorType, performedBy FROM wd_customer_visit_plan_history');
     assert.equal(history.length, 10);
     assert.ok(history.every((event) => event.actorType === 'SYSTEM' && event.performedBy === null));
@@ -124,13 +127,25 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
       [14, 21, 28].map((offset) => today.clone().add(offset, 'days').startOf('day').unix()));
     assert.equal(notifications.length, 10);
     await fixture.query('UPDATE wd_beat_plans SET generationNotBefore = NULL WHERE id = 100');
+    await fixture.query("UPDATE wd_beat_plan_schedules SET remarks = 'Latest' WHERE id = 101");
     await fixture.query(`INSERT INTO wd_beat_plan_customers (hostId, beatPlanId, scheduleId, customerId, createdAt)
       VALUES (7, 100, 101, 13, ?)`, { replacements: [now] });
     Date.now = () => today.clone().hour(12).valueOf();
-    await service.generatePlan(7, 100);
-    const [laterVisits] = await fixture.query('SELECT scheduledDate FROM wd_customer_visit_plans WHERE customerId = 13 ORDER BY scheduledDate');
+    await service.generateAll();
+    const [laterVisits] = await fixture.query('SELECT scheduledDate, remarks FROM wd_customer_visit_plans WHERE customerId = 13 ORDER BY scheduledDate');
+    assert.ok(laterVisits.every((visit) => visit.remarks === 'Latest'));
+    const [originalRemarks] = await fixture.query('SELECT remarks FROM wd_customer_visit_plans WHERE id = ?', { replacements: [visits[0].id] });
+    assert.equal(originalRemarks[0].remarks, 'Original');
     assert.deepEqual(laterVisits.map((visit) => Number(visit.scheduledDate)),
       [7, 14, 21, 28].map((offset) => today.clone().add(offset, 'days').startOf('day').unix()));
+    Date.now = () => today.clone().add(7, 'days').hour(9).valueOf();
+    await service.generateAll();
+    const [rollingVisit] = await fixture.query(
+      'SELECT remarks FROM wd_customer_visit_plans WHERE customerId = 10 AND scheduledDate = ?',
+      { replacements: [today.clone().add(35, 'days').startOf('day').unix()] }
+    );
+    assert.equal(rollingVisit.length, 1);
+    assert.equal(rollingVisit[0].remarks, 'Latest');
   } finally {
     Date.now = originalDateNow;
     if (applicationDb) await applicationDb.close();

@@ -95,7 +95,7 @@ export class BeatPlanGenerationRepository {
 
   createVisit(data: {
     hostId: number; customerId: number; customerLocalId: string | null; assignedUserId: number;
-    scheduledDate: number; scheduledTime: string | null; beatPlanId: number; beatPlanOccurrenceId: number;
+    scheduledDate: number; scheduledTime: string | null; remarks: string | null; beatPlanId: number; beatPlanOccurrenceId: number;
     createdBy: null; createdAt: number; updatedAt: number; status: 'SCHEDULED';
   }, transaction: Transaction) {
     return VisitPlan.create(data, { transaction });

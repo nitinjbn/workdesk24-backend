@@ -12,6 +12,7 @@ export interface BeatPlanScheduleAttributes {
   startDate: number;
   endDate?: number | null;
   scheduledTime?: string | null;
+  remarks?: string | null;
   generationCursor?: number | null;
   isEnabled: number;
   isDeleted: number;
@@ -21,7 +22,7 @@ export interface BeatPlanScheduleAttributes {
 }
 
 type BeatPlanScheduleCreationAttributes = Optional<BeatPlanScheduleAttributes,
-  'id' | 'dayOfWeek' | 'intervalDays' | 'endDate' | 'scheduledTime' | 'generationCursor' |
+  'id' | 'dayOfWeek' | 'intervalDays' | 'endDate' | 'scheduledTime' | 'remarks' | 'generationCursor' |
   'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>;
 
 class BeatPlanSchedule extends Model<BeatPlanScheduleAttributes, BeatPlanScheduleCreationAttributes>
@@ -35,6 +36,7 @@ class BeatPlanSchedule extends Model<BeatPlanScheduleAttributes, BeatPlanSchedul
   public startDate!: number;
   public endDate?: number | null;
   public scheduledTime?: string | null;
+  public remarks?: string | null;
   public generationCursor?: number | null;
   public isEnabled!: number;
   public isDeleted!: number;
@@ -62,6 +64,7 @@ export function initBeatPlanSchedule(sequelize: Sequelize): typeof BeatPlanSched
     startDate: { type: DataTypes.BIGINT, allowNull: false },
     endDate: { type: DataTypes.BIGINT, allowNull: true },
     scheduledTime: { type: DataTypes.STRING(5), allowNull: true },
+    remarks: { type: DataTypes.TEXT, allowNull: true },
     generationCursor: { type: DataTypes.BIGINT, allowNull: true },
     isEnabled: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 1 },
     isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },

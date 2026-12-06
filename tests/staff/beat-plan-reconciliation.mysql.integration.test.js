@@ -8,6 +8,7 @@ const hashMigration = require('../../src/migrations/20261126220000-add-visit-pla
 const revisionMigration = require('../../src/migrations/20261127090000-add-visit-plan-reschedule-revision');
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
+const remarksMigration = require('../../src/migrations/20261206120000-add-beat-schedule-remarks');
 
 test('management reconciles generated visits atomically while preserving protected visits', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -38,6 +39,7 @@ test('management reconciles generated visits atomically while preserving protect
     await revisionMigration.up(qi, Sequelize);
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
+    await remarksMigration.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7), (3, 7), (4, 8)');
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
@@ -77,7 +79,7 @@ test('management reconciles generated visits atomically while preserving protect
     const { beatPlan } = await service.create(admin, {
       name: 'Route', assignedUserId: 2, schedules: [{
         recurrenceType: 'INTERVAL', intervalDays: 7, startDate: date(-7),
-        scheduledTime: '10:30', customerIds: [10, 11],
+        scheduledTime: '10:30', remarks: 'Original instructions', customerIds: [10, 11],
       }],
     });
     const planId = Number(beatPlan.id);
@@ -91,6 +93,26 @@ test('management reconciles generated visits atomically while preserving protect
     const rescheduledId = find(10, 7);
     const completedId = find(10, 14);
     const inProgressId = find(10, 21);
+    await fixture.query("UPDATE wd_customer_visit_plans SET remarks = 'Employee edited' WHERE id = ?", { replacements: [rescheduledId] });
+    const [historyBefore] = await fixture.query('SELECT COUNT(*) AS count FROM wd_customer_visit_plan_history');
+    const [revisionsBefore] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_schedule_revisions WHERE scheduleId = ?', { replacements: [scheduleId] });
+    const remarksOnly = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, remarks: '  Updated instructions  ' });
+    assert.equal(remarksOnly.schedule.remarks, 'Updated instructions');
+    assert.equal(remarksOnly.revision, null);
+    assert.equal(remarksOnly.affectedVisitCount, 0);
+    const [historyAfter] = await fixture.query('SELECT COUNT(*) AS count FROM wd_customer_visit_plan_history');
+    assert.equal(Number(historyAfter[0].count), Number(historyBefore[0].count));
+    const [revisionsAfter] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_schedule_revisions WHERE scheduleId = ?', { replacements: [scheduleId] });
+    assert.equal(Number(revisionsAfter[0].count), Number(revisionsBefore[0].count));
+    const [unchangedRemarks] = await fixture.query('SELECT id, remarks FROM wd_customer_visit_plans');
+    assert.ok(unchangedRemarks.every((visit) =>
+      visit.remarks === (Number(visit.id) === rescheduledId ? 'Employee edited' : 'Original instructions')));
+    await assert.rejects(service.scheduleUpdate(admin, {
+      beatPlanId: planId, scheduleId, effectiveDate: date(0), intervalDays: 0, remarks: 'Must roll back',
+    }), /INTERVAL requires/);
+    assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].remarks, 'Updated instructions');
+    const omitted = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate: date(0), scheduledTime: '10:30' });
+    assert.equal(omitted.schedule.remarks, 'Updated instructions');
     await fixture.query('UPDATE wd_customer_visit_plans SET scheduledDate = ? WHERE id = ?', { replacements: [day(9), rescheduledId] });
     await fixture.query(`INSERT INTO wd_customer_visit_plan_history
       (hostId, visitId, customerId, eventType, actorType, performedBy, eventAt, createdAt, isDeleted, deletedAt)
@@ -99,8 +121,8 @@ test('management reconciles generated visits atomically while preserving protect
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'COMPLETED' WHERE id = ?", { replacements: [completedId] });
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'IN_PROGRESS' WHERE id = ?", { replacements: [inProgressId] });
     await fixture.query(`INSERT INTO wd_customer_visit_plans
-      (id, hostId, customerId, assignedUserId, scheduledDate, scheduledTime, status, createdBy, createdAt)
-      VALUES (9000, 7, 10, 2, ?, '10:30', 'SCHEDULED', 1, ?)`, { replacements: [day(7), now] });
+      (id, hostId, customerId, assignedUserId, scheduledDate, scheduledTime, remarks, status, createdBy, createdAt)
+      VALUES (9000, 7, 10, 2, ?, '10:30', 'Manual notes', 'SCHEDULED', 1, ?)`, { replacements: [day(7), now] });
 
     failAssignment = true;
     await assert.rejects(service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] }), /injected assignment failure/);
@@ -109,8 +131,9 @@ test('management reconciles generated visits atomically while preserving protect
     assert.equal(notifications.length, 10);
     failAssignment = false;
     await service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] });
-    const [added] = await fixture.query('SELECT id FROM wd_customer_visit_plans WHERE customerId = 12');
+    const [added] = await fixture.query('SELECT id, remarks FROM wd_customer_visit_plans WHERE customerId = 12');
     assert.equal(added.length, 5);
+    assert.ok(added.every((visit) => visit.remarks === 'Updated instructions'));
     assert.equal(notifications.length, 15);
     assert.ok(notifications.every((item) => item.actorId === null));
     await generation.generatePlan(7, planId);
@@ -136,12 +159,13 @@ test('management reconciles generated visits atomically while preserving protect
     assert.equal(Number(obsolete[0].rescheduleRevision), 1);
     assert.ok(notifications.some((item) => item.event === 'rescheduled'));
     await service.scheduleUpdate(admin, {
-      beatPlanId: planId, scheduleId, effectiveDate: date(10), intervalDays: 3,
+      beatPlanId: planId, scheduleId, effectiveDate: date(10), intervalDays: 3, remarks: 'Combined update',
     });
-    const [newCycle] = await fixture.query(`SELECT p.status FROM wd_customer_visit_plans p
+    const [newCycle] = await fixture.query(`SELECT p.status, p.remarks FROM wd_customer_visit_plans p
       JOIN wd_beat_plan_occurrences o ON o.id = p.beatPlanOccurrenceId
       WHERE p.customerId = 11 AND o.occurrenceDate = ?`, { replacements: [day(11)] });
     assert.equal(newCycle[0].status, 'SCHEDULED');
+    assert.equal(newCycle[0].remarks, 'Combined update');
     const [oldCombination] = await fixture.query(`SELECT p.status FROM wd_customer_visit_plans p
       JOIN wd_beat_plan_occurrences o ON o.id = p.beatPlanOccurrenceId
       WHERE p.customerId = 11 AND o.occurrenceDate = ?`, { replacements: [day(14)] });
@@ -166,6 +190,8 @@ test('management reconciles generated visits atomically while preserving protect
     assert.equal(Number(assigned[0].assignedUserId), 3);
     assert.equal(Number(assigned[0].scheduledDate), day(9));
     assert.equal(assigned[0].scheduledTime, '10:30');
+    const [employeeRemarks] = await fixture.query('SELECT remarks FROM wd_customer_visit_plans WHERE id = ?', { replacements: [rescheduledId] });
+    assert.equal(employeeRemarks[0].remarks, 'Employee edited');
     assert.equal(Number(assigned[0].rescheduleRevision), 1);
     const [assignments] = await fixture.query('SELECT userId FROM wd_customer_user_assignments WHERE customerId = 10 ORDER BY userId');
     assert.deepEqual(assignments.map((row) => Number(row.userId)), [1, 2, 3]);
@@ -255,9 +281,10 @@ test('management reconciles generated visits atomically while preserving protect
     assert.ok(resumedVisits.length > 0 && resumedVisits.every((visit) => Number(visit.scheduledDate) >= day(3)));
     const cancelled = await service.cancel(admin, { beatPlanId: planId, remarks: 'Route closed' });
     assert.ok(cancelled.affectedVisitCount > 0);
-    const [manual] = await fixture.query('SELECT status, assignedUserId FROM wd_customer_visit_plans WHERE id = 9000');
+    const [manual] = await fixture.query('SELECT status, assignedUserId, remarks FROM wd_customer_visit_plans WHERE id = 9000');
     assert.equal(manual[0].status, 'SCHEDULED');
     assert.equal(Number(manual[0].assignedUserId), 2);
+    assert.equal(manual[0].remarks, 'Manual notes');
     const [events] = await fixture.query("SELECT actorType, performedBy FROM wd_customer_visit_plan_history WHERE eventType = 'VISIT_BEAT_RECONCILED'");
     assert.ok(events.length > 0 && events.every((event) => event.actorType === 'SYSTEM' && event.performedBy === null));
   } finally {

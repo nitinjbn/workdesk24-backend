@@ -72,6 +72,14 @@ function name(value: unknown): string {
   return value.trim();
 }
 
+function scheduleRemarks(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') throw fail('remarks must be a string or null');
+  const trimmed = value.trim();
+  if (Buffer.byteLength(trimmed, 'utf8') > 65535) throw fail('remarks must not exceed 65535 UTF-8 bytes');
+  return trimmed || null;
+}
+
 function recurrence(body: Body, zone: string, startDate: number): Recurrence {
   const recurrenceType = body.recurrenceType;
   if (recurrenceType !== 'WEEKLY' && recurrenceType !== 'INTERVAL') throw fail('Invalid recurrenceType');
@@ -154,7 +162,8 @@ export class BeatPlanService {
     const ids = customerIds(body.customerIds);
     const now = nowSeconds();
     const schedule = await this.repo.createSchedule({
-      hostId: actor.hostId, beatPlanId: Number(plan.id), startDate, ...config, createdAt: now, updatedAt: now,
+      hostId: actor.hostId, beatPlanId: Number(plan.id), startDate, ...config,
+      remarks: scheduleRemarks(body.remarks), createdAt: now, updatedAt: now,
     }, transaction);
     await this.checkCustomers(actor, plan, schedule, ids, transaction);
     await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, now, transaction);
@@ -285,14 +294,18 @@ export class BeatPlanService {
   async scheduleUpdate(actor: BeatActor, body: Body) {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const recurrenceChanged = ['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime']
+        .some((key) => key in body);
+      if (!recurrenceChanged && body.remarks === undefined) throw fail('At least one schedule field is required');
+      const remarks = body.remarks === undefined ? undefined : scheduleRemarks(body.remarks);
+      const now = nowSeconds();
+      if (remarks !== undefined) await schedule.update({ remarks, updatedAt: now }, { transaction });
+      if (!recurrenceChanged) return { schedule: schedule.toJSON(), revision: null, affectedVisitCount: 0 };
       let effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
       if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
       effectiveDate = Math.max(effectiveDate, Number(schedule.startDate));
       const previous = await this.repo.revisionAt(actor.hostId, Number(plan.id), Number(schedule.id), effectiveDate, transaction);
       if (!previous) throw fail('Schedule revision not found', 409);
-      if (!['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime'].some((key) => key in body)) {
-        throw fail('At least one schedule field is required');
-      }
       const previousEnd = previous.endDate == null ? null : moment.tz(Number(previous.endDate) * 1000, plan.timeZone).format('YYYY-MM-DD');
       const config = recurrence({
         recurrenceType: body.recurrenceType ?? previous.recurrenceType,
@@ -301,7 +314,6 @@ export class BeatPlanService {
         endDate: body.endDate !== undefined ? body.endDate : previousEnd,
         scheduledTime: body.scheduledTime !== undefined ? body.scheduledTime : previous.scheduledTime,
       }, plan.timeZone, Number(schedule.startDate));
-      const now = nowSeconds();
       const revision = await this.repo.createRevision({ hostId: actor.hostId, beatPlanId: Number(plan.id),
         scheduleId: Number(schedule.id), effectiveDate, ...config, createdBy: actor.id, createdAt: now, updatedAt: now }, transaction);
       const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
@@ -394,7 +406,8 @@ export class BeatPlanService {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       const result = await this.repo.listCustomers(actor.hostId, Number(plan.id), Number(schedule.id), page, limit, transaction);
-      return { customers: result.rows.map((customer) => customer.toJSON()), pagination: pagination(page, limit, result.count) };
+      return { schedule: schedule.toJSON(), customers: result.rows.map((customer) => customer.toJSON()),
+        pagination: pagination(page, limit, result.count) };
     });
   }
 }

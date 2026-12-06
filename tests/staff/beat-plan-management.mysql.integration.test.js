@@ -8,6 +8,7 @@ const hashMigration = require('../../src/migrations/20261126220000-add-visit-pla
 const revisionMigration = require('../../src/migrations/20261127090000-add-visit-plan-reschedule-revision');
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
+const remarksMigration = require('../../src/migrations/20261206120000-add-beat-schedule-remarks');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -37,6 +38,11 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await revisionMigration.up(qi, Sequelize);
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
+    await remarksMigration.up(qi, Sequelize);
+    assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks.type.toUpperCase(), 'TEXT');
+    await remarksMigration.down(qi);
+    assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks, undefined);
+    await remarksMigration.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7), (3, 7), (4, 8)');
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
@@ -97,6 +103,12 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
       { ...schedule(10), scheduledTime: '25:30' },
     ] }), /scheduledTime/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { ...schedule(10), remarks: 12 },
+    ] }), /remarks must be a string or null/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { ...schedule(10), remarks: '😀'.repeat(16384) },
+    ] }), /65535 UTF-8 bytes/);
     await assert.rejects(service.create(admin, { name: 'Rollback', assignedUserId: 2, schedules: [schedule(10), schedule(10)] }), /another active schedule/);
     const [rolledBack] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plans');
     assert.equal(Number(rolledBack[0].count), 0);
@@ -114,7 +126,9 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(Number(assignmentsAfterFailure[0].count), 1);
     assert.equal(notifications.length, 0);
     failCustomer = null;
-    const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, name: 'Route', assignedUserId: 2, schedules: [schedule(10), schedule(11)] });
+    const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, name: 'Route', assignedUserId: 2,
+      schedules: [{ ...schedule(10), remarks: '  First instructions  ' }, { ...schedule(11), remarks: 'Second instructions' }] });
+    assert.deepEqual(beatPlan.schedules.map((item) => item.remarks), ['First instructions', 'Second instructions']);
     assert.ok(beatPlan.schedules.every((item) => !Object.hasOwn(item, 'dataValues')));
     const planId = Number(beatPlan.id);
     const scheduleId = Number(beatPlan.schedules[0].id);
@@ -122,7 +136,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(Number(beatPlan.hostId), 7);
     assert.equal(Number(beatPlan.createdBy), 1);
     assert.equal(beatPlan.timeZone, 'Asia/Kolkata');
-    const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdBy
+    const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdBy, p.remarks
       FROM wd_beat_plan_occurrences o JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id
       WHERE o.beatPlanId = ? ORDER BY o.scheduleId, o.occurrenceDate`, { replacements: [planId] });
     const expectedDates = [0, 15].map((offset) => moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(offset, 'days').unix());
@@ -130,6 +144,8 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       [[scheduleId, 10, expectedDates[0]], [scheduleId, 10, expectedDates[1]],
         [secondId, 11, expectedDates[0]], [secondId, 11, expectedDates[1]]]);
     assert.ok(initialVisits.every((visit) => visit.createdBy === null));
+    assert.deepEqual(initialVisits.map((visit) => visit.remarks),
+      ['First instructions', 'First instructions', 'Second instructions', 'Second instructions']);
     assert.equal(notifications.length, 4);
     assert.ok(notifications.every((item) => item.actorId === null));
     await Promise.all([generation.generatePlan(7, planId), generation.generatePlan(7, planId)]);
@@ -143,11 +159,17 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await assert.rejects(service.customersList(otherEmployee, { beatPlanId: planId, scheduleId }), /not found/);
     await assert.rejects(service.customersRemove(employee, { beatPlanId: planId, scheduleId, customerIds: [10] }), /Admin access required/);
     const detail = await service.detail(employee, { beatPlanId: planId });
+    assert.deepEqual(detail.beatPlan.schedules.map((item) => item.remarks), ['First instructions', 'Second instructions']);
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules.map((item) => item.remarks),
+      ['First instructions', 'Second instructions']);
     assert.equal(detail.beatPlan.schedules.length, 2);
     assert.equal(detail.beatPlan.schedules[0].revisions.length, 1);
     assert.equal(Object.hasOwn(detail.beatPlan.schedules[0], 'dataValues'), false);
     assert.equal(Object.hasOwn(detail.beatPlan.schedules[0].revisions[0], 'dataValues'), false);
-    const listedCustomers = (await service.customersList(employee, { beatPlanId: planId, scheduleId })).customers;
+    const customerResponse = await service.customersList(employee, { beatPlanId: planId, scheduleId });
+    assert.equal(customerResponse.schedule.remarks, 'First instructions');
+    assert.equal((await service.customersList(admin, { beatPlanId: planId, scheduleId })).schedule.remarks, 'First instructions');
+    const listedCustomers = customerResponse.customers;
     assert.equal(listedCustomers.length, 1);
     assert.equal(Object.hasOwn(listedCustomers[0], 'dataValues'), false);
     assert.equal(Object.hasOwn(listedCustomers[0].customer, 'dataValues'), false);
@@ -156,6 +178,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const changed = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate, intervalDays: 21 });
     assert.equal(Number(changed.revision.createdBy), 1);
     assert.equal(changed.revision.intervalDays, 21);
+    assert.equal(changed.schedule.remarks, 'First instructions');
     const [revisions] = await fixture.query('SELECT effectiveDate, intervalDays, createdBy FROM wd_beat_plan_schedule_revisions WHERE scheduleId = ? ORDER BY id', { replacements: [scheduleId] });
     assert.equal(revisions.length, 2);
     assert.equal(Number(revisions[0].intervalDays), 15);
@@ -177,7 +200,18 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] });
     await assert.rejects(service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: true }), /another active schedule/);
     await service.pause(admin, { beatPlanId: planId });
-    const pausedAdded = await service.scheduleAdd(admin, { beatPlanId: planId, schedule: schedule(15) });
+    const pausedAdded = await service.scheduleAdd(admin, { beatPlanId: planId, schedule: { ...schedule(15), remarks: '  Paused  ' } });
+    assert.equal(pausedAdded.schedule.remarks, 'Paused');
+    await assert.rejects(service.scheduleAdd(admin, { beatPlanId: planId,
+      schedule: { ...schedule(15), remarks: 'x'.repeat(65536) } }), /65535 UTF-8 bytes/);
+    const pausedId = Number(pausedAdded.schedule.id);
+    const maximum = '😀'.repeat(16383) + 'abc';
+    assert.equal((await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: maximum })).schedule.remarks, maximum);
+    await assert.rejects(service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: maximum + 'x' }), /65535 UTF-8 bytes/);
+    await assert.rejects(service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: false }), /remarks must be a string or null/);
+    assert.equal((await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: '  ' })).schedule.remarks, null);
+    await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: 'Again' });
+    assert.equal((await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: pausedId, remarks: null })).schedule.remarks, null);
     const [pausedOccurrences] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_occurrences WHERE scheduleId = ?',
       { replacements: [pausedAdded.schedule.id] });
     assert.equal(Number(pausedOccurrences[0].count), 0);
@@ -187,7 +221,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: false });
     await service.resume(admin, { beatPlanId: planId, effectiveDate });
     const newSchedule = {
-      recurrenceType: 'WEEKLY', dayOfWeek: 7, startDate, customerIds: [13],
+      recurrenceType: 'WEEKLY', dayOfWeek: 7, startDate, customerIds: [13], remarks: 'Weekly visit',
     };
     const [beforeFailedAdd] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_schedules WHERE beatPlanId = ?', { replacements: [planId] });
     const beforeFailedNotifications = notifications.length;
@@ -204,7 +238,8 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       service.scheduleAdd(admin, { beatPlanId: planId, schedule: newSchedule }),
       generation.generatePlan(7, planId),
     ]);
-    const [newVisits] = await fixture.query(`SELECT o.id, o.occurrenceDate, p.id AS visitId FROM wd_beat_plan_occurrences o
+    assert.equal(added.schedule.remarks, 'Weekly visit');
+    const [newVisits] = await fixture.query(`SELECT o.id, o.occurrenceDate, p.id AS visitId, p.remarks FROM wd_beat_plan_occurrences o
       JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id WHERE o.scheduleId = ? ORDER BY o.occurrenceDate`, { replacements: [added.schedule.id] });
     const expectedWeekly = [];
     for (let offset = 0; offset < 30; offset += 1) {
@@ -212,6 +247,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       if (current.format('YYYY-MM-DD') >= effectiveDate && current.isoWeekday() === 7) expectedWeekly.push(current.unix());
     }
     assert.ok(expectedWeekly.length > 0);
+    assert.ok(newVisits.every((visit) => visit.remarks === 'Weekly visit'));
     assert.deepEqual(newVisits.map((visit) => Number(visit.occurrenceDate)), expectedWeekly);
     const noticesAfterAdd = notifications.length;
     await generation.generatePlan(7, planId);
@@ -223,6 +259,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       effectiveDate: moment.tz('Asia/Kolkata').format('YYYY-MM-DD'), recurrenceType: 'INTERVAL', dayOfWeek: null, intervalDays: 15 });
     assert.equal(Number(converted.revision.effectiveDate), moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
     assert.equal(converted.revision.intervalDays, 15);
+    assert.equal(converted.schedule.remarks, 'Weekly visit');
     await service.scheduleDelete(admin, { beatPlanId: planId, scheduleId: Number(added.schedule.id) });
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules.length, 2);
     await service.pause(admin, { beatPlanId: planId });
@@ -231,8 +268,10 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal((await service.detail(employee, { beatPlanId: planId })).beatPlan.name, 'Renamed');
 
     const secondPlan = (await service.create(admin, {
-      name: 'Second route', assignedUserId: 2, schedules: [schedule(13)],
+      name: 'Second route', assignedUserId: 2,
+      schedules: [schedule(13), { ...schedule(10), remarks: null }, { ...schedule(11), remarks: '  ' }],
     })).beatPlan;
+    assert.deepEqual(secondPlan.schedules.map((item) => item.remarks), [null, null, null]);
     const secondPlanId = Number(secondPlan.id);
     const otherScheduleId = Number(secondPlan.schedules[0].id);
     const past = moment.tz('Asia/Kolkata').subtract(2, 'days').startOf('day').unix();

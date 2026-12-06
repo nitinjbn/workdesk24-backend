@@ -90,7 +90,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
     recurrenceType: 'INTERVAL', intervalDays: 15, createdBy: 1, createdAt: 1 };
   const revision = BeatPlanScheduleRevision.build(revisionData);
   const schedule = BeatPlanSchedule.build({ id: 2, hostId: 7, beatPlanId: 1, startDate: 1,
-    recurrenceType: 'INTERVAL', intervalDays: 15, createdAt: 1, revisions: [revisionData] },
+    recurrenceType: 'INTERVAL', intervalDays: 15, remarks: 'Instructions', createdAt: 1, revisions: [revisionData] },
   { include: [{ model: BeatPlanScheduleRevision, as: 'revisions' }] });
   const customer = BeatPlanCustomer.build({ id: 4, hostId: 7, beatPlanId: 1, scheduleId: 2,
     customerId: 10, createdAt: 1, customer: { id: 10, customerName: 'Customer' } },
@@ -155,7 +155,10 @@ test('Beat Plan endpoints return plain records through the response serializer',
   assert.equal((await request('list', {})).beatPlans[0].id, 1);
   const detail = await request('detail', { beatPlanId: 1 }, 'app');
   assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
-  assert.equal((await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app')).customers[0].customer.id, 10);
+  assert.equal(detail.beatPlan.schedules[0].remarks, 'Instructions');
+  const customers = await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app');
+  assert.equal(customers.customers[0].customer.id, 10);
+  assert.equal(customers.schedule.remarks, 'Instructions');
   assert.equal((await request('update', { beatPlanId: 1, name: 'Updated' })).beatPlan.name, 'Updated');
   assert.equal((await request('scheduleAdd', { beatPlanId: 1, schedule: scheduleBody })).schedule.id, 2);
   const changed = await request('scheduleUpdate', { beatPlanId: 1, scheduleId: 2, effectiveDate: date, intervalDays: 21 });
@@ -188,6 +191,9 @@ test('both Postman collections document every authenticated POST endpoint', () =
           scope === 'app' ? 'Bearer {{TOKEN}}' : 'Bearer {{ADMIN_TOKEN}}');
         if (scope === 'admin') assert.ok(request.header.find((header) => header.key === 'x-csrf-token'));
         const body = JSON.parse(request.body.raw);
+        if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/create')) assert.ok(body.schedules[0].remarks);
+        if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/schedules/add')) assert.ok(body.schedule.remarks);
+        if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/schedules/update')) assert.ok(body.remarks);
         assert.equal(Object.hasOwn(body, 'hostId'), false);
         assert.equal(Object.hasOwn(body, 'createdBy'), false);
       }
@@ -215,6 +221,9 @@ test('standalone Beat Plan collection covers routes with collection-scoped authe
       assert.equal(request.body.mode, 'raw');
       assert.equal(request.body.options.raw.language, 'json');
       const body = JSON.parse(request.body.raw);
+      if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/create')) assert.ok(body.schedules[0].remarks);
+      if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/schedules/add')) assert.ok(body.schedule.remarks);
+      if (scope === 'admin' && request.url.raw.endsWith('/beat-plans/schedules/update')) assert.ok(body.remarks);
       assert.equal(Object.hasOwn(body, 'hostId'), false);
       assert.equal(Object.hasOwn(body, 'createdBy'), false);
     }

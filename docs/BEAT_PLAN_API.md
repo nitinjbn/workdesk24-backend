@@ -24,23 +24,24 @@ without Sequelize instance metadata.
 | `/resume` | `{beatPlanId, effectiveDate}` | `{beatPlan, generationNotBefore}` |
 | `/cancel` | `{beatPlanId, remarks?}` | `{beatPlan, affectedVisitCount}` |
 | `/schedules/add` | `{beatPlanId, schedule}` | `{schedule}` |
-| `/schedules/update` | `{beatPlanId, scheduleId, effectiveDate, recurrenceType?, dayOfWeek?, intervalDays?, endDate?, scheduledTime?}` | `{schedule, revision, affectedVisitCount}` |
+| `/schedules/update` | `{beatPlanId, scheduleId, effectiveDate?, recurrenceType?, dayOfWeek?, intervalDays?, endDate?, scheduledTime?, remarks?}` | `{schedule, revision, affectedVisitCount}` |
 | `/schedules/set-enabled` | `{beatPlanId, scheduleId, isEnabled}` | `{schedule, affectedVisitCount}` |
 | `/schedules/delete` | `{beatPlanId, scheduleId}` | `{schedule, affectedVisitCount}` |
 | `/customers/add` | `{beatPlanId, scheduleId, customerIds}` | `{customers}` |
 | `/customers/remove` | `{beatPlanId, scheduleId, customerIds}` | `{customers, affectedVisitCount}` |
-| `/customers/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{customers, pagination}` |
+| `/customers/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{schedule, customers, pagination}` |
 
 App exposes only `/list`, `/detail` and `/customers/list`, with the same
 request and response shapes. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective
-date/ID order. Customer lists contain membership records with a `customer`
-object. Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
+date/ID order. Customer lists include the relevant `schedule` and membership
+records with a `customer` object. Plan lists do not include schedules.
+Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
 limit to 20, and limit is at most 100. IDs must be positive JSON integers.
 
 A schedule is `{recurrenceType, dayOfWeek?, intervalDays?, startDate,
-endDate?, scheduledTime?, customerIds}`. WEEKLY requires ISO weekday 1–7 and
+endDate?, scheduledTime?, remarks?, customerIds}`. WEEKLY requires ISO weekday 1–7 and
 no interval; INTERVAL requires a positive integer interval and no weekday.
 Changing recurrence type requires clearing the old type's field with `null`.
 Each schedule requires 1–500 distinct same-host customers; a create request
@@ -49,10 +50,17 @@ strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
 null. Stored dates and date fields in responses are Unix seconds at local
 midnight. `isEnabled` is a JSON boolean.
 
-Schedule updates create a complete revision; they do not overwrite the
+Recurrence updates create a complete revision; they do not overwrite the
 original schedule configuration or immutable `startDate` anchor. Effective
 dates cannot be in the past and dates before the schedule start are normalized
 to its start. When revisions share an effective date, the higher ID wins.
+Recurrence updates require `effectiveDate`; a remarks-only update does not and
+returns `revision: null` with `affectedVisitCount: 0`. Optional schedule
+remarks are trimmed; null or whitespace clears them. They are limited to
+65,535 UTF-8 bytes, matching Visit Plan's MySQL TEXT capacity. Remarks apply
+immediately as defaults only for newly generated Visit Plans, including those
+created by later customer additions or daily generation. Existing Visit Plan
+remarks are never synchronized or overwritten.
 Resume also requires a non-past effective date. Pause preserves existing visits.
 The parent plan is locked for membership changes and activation checks. A
 customer cannot belong to multiple enabled schedules of an active plan;

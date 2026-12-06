@@ -37,7 +37,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"customerIds\": [125]\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [125]\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "create"] },
             "description": "Creates the plan and eligible visits in one transaction. Replace the sample employee, customer and date."
           },
@@ -108,7 +108,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"WEEKLY\",\n    \"dayOfWeek\": 1,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"customerIds\": [126]\n  }\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"WEEKLY\",\n    \"dayOfWeek\": 1,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"remarks\": \"Follow up on orders\",\n    \"customerIds\": [126]\n  }\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "add"] },
             "description": "For an active plan, eligible visits are generated immediately. WEEKLY uses ISO weekdays 1-7."
           },
@@ -119,9 +119,9 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"effectiveDate\": \"2030-02-01\",\n  \"scheduledTime\": \"11:30\"\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"effectiveDate\": \"2030-02-01\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Check inventory\"\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "update"] },
-            "description": "Updates take effect from effectiveDate. Changing recurrence type requires clearing the previous type's field with null."
+            "description": "Recurrence changes take effect from effectiveDate. Remarks apply immediately to newly generated visits; omit effectiveDate for a remarks-only update. Clear remarks with null or an empty string."
           },
           "response": []
         },

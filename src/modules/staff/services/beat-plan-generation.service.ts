@@ -116,6 +116,7 @@ export class BeatPlanGenerationService {
         const visit = await this.repo.createVisit({
           hostId, customerId, customerLocalId: customer.localId ? String(customer.localId) : null,
           assignedUserId: Number(plan.assignedUserId), scheduledDate: day, scheduledTime: revision.scheduledTime ?? null,
+          remarks: schedule.remarks ?? null,
           beatPlanId, beatPlanOccurrenceId: Number(occurrence.id), createdBy: null,
           createdAt: now, updatedAt: now, status: 'SCHEDULED',
         }, transaction);
