@@ -275,9 +275,16 @@ export class VisitPlanService {
 
   private visitRow(
     row: { beatPlanId?: number | null; toJSON(): VisitPlanAttributes },
-    settings: HostDateTimeSettings
+    settings: HostDateTimeSettings,
+    creatorName = false
   ): { data: Record<string, unknown>; settings: HostDateTimeSettings } {
     const data: Record<string, unknown> = { ...row.toJSON() };
+    if (creatorName) {
+      const creator = data.creator as { name?: string | null } | null | undefined;
+      data.createdBy = row.beatPlanId != null ? 'Beat Plan'
+        : data.createdBy === null ? 'SYSTEM' : creator?.name ?? null;
+      delete data.creator;
+    }
     const beat = data.beatPlan as { timeZone?: string } | null | undefined;
     delete data.beatPlan;
     if (row.beatPlanId == null && !beat) return { data, settings };
@@ -1239,9 +1246,9 @@ export class VisitPlanService {
             ['createdAt', 'ASC'],
             ['id', 'ASC'],
           ];
-    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order);
+    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order, true, user.apiScope === 'admin');
     const rows = result.rows.map((row) => {
-      const { data, settings } = this.visitRow(row, dateTimeSettings);
+      const { data, settings } = this.visitRow(row, dateTimeSettings, user.apiScope === 'admin');
       data.overdue = false;
       data.hostTimeZone = timeZone;
       const formatted = this.formatVisitResponse(data, settings);
@@ -1385,9 +1392,9 @@ export class VisitPlanService {
       ['createdAt', 'ASC'],
       ['id', 'ASC'],
     ];
-    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order);
+    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order, true, user.apiScope === 'admin');
     const rows = result.rows.map((row) => {
-      const { data, settings } = this.visitRow(row, dateTimeSettings);
+      const { data, settings } = this.visitRow(row, dateTimeSettings, user.apiScope === 'admin');
       const localNow = now.clone().tz(settings.timeZone);
       const cutoff = this.localTimeCutoff(settings.timeZone, now.unix(), data.timeZone !== undefined);
       const visitLabel = this.plansLabel(
@@ -1478,10 +1485,12 @@ export class VisitPlanService {
       },
       page,
       limit,
-      order
+      order,
+      true,
+      user.apiScope === 'admin'
     );
     const rows = result.rows.map((row) => {
-      const { data, settings } = this.visitRow(row, dateTimeSettings);
+      const { data, settings } = this.visitRow(row, dateTimeSettings, user.apiScope === 'admin');
       data.overdue = true;
       data.hostTimeZone = timeZone;
       const formatted = this.formatVisitResponse(data, settings);

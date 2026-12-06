@@ -37,7 +37,8 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
-    await fixture.query("INSERT INTO wd_users (id, hostId, name) VALUES (1, 7, 'Employee'), (2, 8, 'Other')");
+    await fixture.query("INSERT INTO wd_users (id, hostId, name) VALUES (1, 7, 'Employee'), (2, 8, 'Other'), (3, 7, 'Former creator')");
+    await fixture.query('UPDATE wd_users SET isDeleted = 1 WHERE id = 3');
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
       (10, 7, 'List customer'), (11, 7, 'Ambiguous'), (12, 7, 'Los Angeles'), (13, 7, 'Explicit'),
       (20, 8, 'Other tenant')`);
@@ -119,6 +120,9 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     const todayPlans = await list('TODAY');
     assert.deepEqual(ids(todayPlans), [1, 2, 4, 5, 6, 8, 9]);
     assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 2).label, 'OVERDUE');
+    assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 1).createdBy, 'Employee');
+    assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 4).createdBy, 'Beat Plan');
+    assert.ok(todayPlans.visits.every((visit) => !Object.hasOwn(visit, 'creator')));
     assert.deepEqual(ids(await list('OVERDUE')), [2, 5, 9]);
     assert.deepEqual(ids(await list('UPCOMING')), [3, 7]);
     const all = await service.plans(user, { filters: { customerId: 10 }, limit: 100 });
@@ -135,6 +139,23 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     assert.deepEqual(ids(await service.list(user, { limit: 100, filters: { search: 'List customer' } }, 'today')), [1, 4, 6, 8]);
     assert.deepEqual(ids(await service.list(user, { limit: 100, filters: { search: 'List customer' } }, 'upcoming')), [3, 7]);
     assert.equal((await service.overdue(user, { filters: { search: 'List customer' } })).pagination.total, 3);
+    for (const [result, visitId] of [
+      [await service.list(user, { limit: 100 }, 'today'), 1],
+      [await service.list(user, { limit: 100 }, 'upcoming'), 3],
+      [await service.overdue(user, { limit: 100 }), 2],
+    ]) {
+      assert.equal(result.visits.find((visit) => Number(visit.id) === visitId).createdBy, 'Employee');
+    }
+    for (const [result, visitId] of [
+      [await service.list(user, { limit: 100 }, 'today'), 4],
+      [await service.list(user, { limit: 100 }, 'upcoming'), 7],
+      [await service.overdue(user, { limit: 100 }), 5],
+    ]) {
+      assert.equal(result.visits.find((visit) => Number(visit.id) === visitId).createdBy, 'Beat Plan');
+    }
+    const appVisits = await service.list({ ...user, apiScope: 'app' }, { limit: 100 }, 'today');
+    assert.equal(Number(appVisits.visits.find((visit) => Number(visit.id) === 1).createdBy), 1);
+    assert.ok(appVisits.visits.every((visit) => !Object.hasOwn(visit, 'creator')));
     const dashboard = await service.dashboard(user, {
       hostId: 7, filters: { customerId: 10, startDate: '2026-03-08', endDate: '2026-03-08' },
     });
@@ -146,7 +167,12 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     await addVisit(102, 10, '2026-03-08', '07:00', 'UTC');
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'COMPLETED' WHERE id = 101");
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'CANCELLED' WHERE id = 102");
+    await fixture.query('UPDATE wd_customer_visit_plans SET createdBy = 3 WHERE id = 101');
+    await fixture.query('UPDATE wd_customer_visit_plans SET createdBy = 2 WHERE id = 102');
     assert.deepEqual(ids(await list('TODAY')), [1, 2, 4, 5, 6, 8, 9, 101, 102]);
+    const creators = await list('TODAY');
+    assert.equal(creators.visits.find((visit) => Number(visit.id) === 101).createdBy, 'Former creator');
+    assert.equal(creators.visits.find((visit) => Number(visit.id) === 102).createdBy, null);
     assert.deepEqual(ids(await list('OVERDUE')), [2, 5, 9]);
     const filtered = await service.plans(user, { filters: { customerId: 10, label: 'TODAY', status: 'COMPLETED' }, limit: 100 });
     assert.deepEqual(ids(filtered), [101]);

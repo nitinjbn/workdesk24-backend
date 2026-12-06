@@ -1644,7 +1644,8 @@
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/today", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "today"] }
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/today", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "today"] },
+                "description": "Each visit's createdBy is Beat Plan for Beat Plan visits, SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
               },
               "response": []
             },
@@ -1659,7 +1660,8 @@
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/upcoming", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "upcoming"] }
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/upcoming", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "upcoming"] },
+                "description": "Each visit's createdBy is Beat Plan for Beat Plan visits, SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
               },
               "response": []
             },
@@ -1674,7 +1676,8 @@
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/overdue", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "overdue"] }
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/overdue", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "overdue"] },
+                "description": "Each visit's createdBy is Beat Plan for Beat Plan visits, SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
               },
               "response": []
             },
@@ -1690,7 +1693,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": [\"PENDING\", \"IN_PROGRESS\"],\n    \"label\": \"TODAY\",\n    \"userId\": 42,\n    \"customerId\": 125,\n    \"fromDate\": \"2026-12-01\",\n    \"tillDate\": \"2026-12-31\",\n    \"search\": \"\"\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/plans", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "plans"] },
-                "description": "Returns the visit-list response shape with a label added to each visit. Optional filters.status accepts ALL as a string to omit the status filter, or PENDING, IN_PROGRESS, CANCELLED, or COMPLETED as a string or array; PENDING matches stored SCHEDULED and returned status remains SCHEDULED. Optional filters.label accepts ALL for no label filter, TODAY, UPCOMING, or OVERDUE; label and status filters combine. The TODAY filter includes all visits scheduled on their local calendar day, including elapsed times. An elapsed active visit can also match OVERDUE and retain its OVERDUE row label; completed or cancelled elapsed visits can have a null row label. UPCOMING means a future scheduled date, and OVERDUE means a past date or elapsed scheduled time for active SCHEDULED/IN_PROGRESS visits. Visits outside these label buckets (including past completed/cancelled plans) have label null. filters.userId selects the assigned user (filters.assignedUserId remains an alias), customerId filters the customer, and fromDate/tillDate are optional inclusive YYYY-MM-DD bounds interpreted in the host timezone. If both user IDs are supplied, they must match."
+                "description": "Returns the visit-list response shape with a label added to each visit. Each visit's createdBy is Beat Plan for Beat Plan visits, SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable. Optional filters.status accepts ALL as a string to omit the status filter, or PENDING, IN_PROGRESS, CANCELLED, or COMPLETED as a string or array; PENDING matches stored SCHEDULED and returned status remains SCHEDULED. Optional filters.label accepts ALL for no label filter, TODAY, UPCOMING, or OVERDUE; label and status filters combine. The TODAY filter includes all visits scheduled on their local calendar day, including elapsed times. An elapsed active visit can also match OVERDUE and retain its OVERDUE row label; completed or cancelled elapsed visits can have a null row label. UPCOMING means a future scheduled date, and OVERDUE means a past date or elapsed scheduled time for active SCHEDULED/IN_PROGRESS visits. Visits outside these label buckets (including past completed/cancelled plans) have label null. filters.userId selects the assigned user (filters.assignedUserId remains an alias), customerId filters the customer, and fromDate/tillDate are optional inclusive YYYY-MM-DD bounds interpreted in the host timezone. If both user IDs are supplied, they must match."
               },
               "response": []
             },

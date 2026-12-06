@@ -600,6 +600,48 @@ test('Today response exposes visits and preserves pagination and timezone', asyn
   assert.equal(response.data.pagination.total, 0);
 });
 
+test('Admin visit lists expose creator names without changing app creator IDs', async (t) => {
+  const fixture = assignmentFixture(t);
+  const admin = { ...assignmentAdmin, apiScope: 'admin' };
+  const app = { ...assignmentAdmin, apiScope: 'app' };
+  const rows = [
+    { toJSON: () => ({ id: 1, createdBy: 7, creator: { name: 'Creator' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+    { toJSON: () => ({ id: 2, createdBy: null, creator: null, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+    { toJSON: () => ({ id: 3, createdBy: 8, creator: null, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+    { beatPlanId: 11, toJSON: () => ({ id: 4, createdBy: null, creator: null,
+      beatPlan: { timeZone: 'UTC' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+    { beatPlanId: 11, toJSON: () => ({ id: 5, createdBy: 7, creator: { name: 'Creator' },
+      beatPlan: { timeZone: 'UTC' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+  ];
+  const query = t.mock.method(fixture.plans, 'findAndCount', async (...args) => ({
+    rows: args[6] ? rows : rows.map((row) => ({
+      beatPlanId: row.beatPlanId,
+      toJSON: () => { const data = row.toJSON(); delete data.creator; return data; },
+    })),
+    count: rows.length,
+  }));
+  for (const action of [
+    (actor) => visitPlanService.list(actor, {}, 'today'),
+    (actor) => visitPlanService.list(actor, {}, 'upcoming'),
+    (actor) => visitPlanService.overdue(actor, {}),
+    (actor) => visitPlanService.plans(actor, {}),
+  ]) {
+    const result = await action(admin);
+    assert.deepEqual(result.visits.map((visit) => visit.createdBy), ['Creator', 'SYSTEM', null, 'Beat Plan', 'Beat Plan']);
+    assert.ok(result.visits.every((visit) => !Object.hasOwn(visit, 'creator')));
+    assert.equal(query.mock.calls.at(-1).arguments[6], true);
+  }
+  for (const action of [
+    (actor) => visitPlanService.list(actor, {}, 'today'),
+    (actor) => visitPlanService.list(actor, {}, 'upcoming'),
+    (actor) => visitPlanService.overdue(actor, {}),
+  ]) {
+    const result = await action(app);
+    assert.deepEqual(result.visits.map((visit) => visit.createdBy), [7, null, 8, null, 7]);
+    assert.equal(query.mock.calls.at(-1).arguments[6], false);
+  }
+});
+
 test('Today passes its global ordering and pagination to the database query', async (t) => {
   const db = require('../../src/models').default;
   const { Op } = require('sequelize');

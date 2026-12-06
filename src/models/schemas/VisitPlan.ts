@@ -88,6 +88,7 @@ class VisitPlan
     VisitPlan.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.Customer, { foreignKey: 'customerId', as: 'customer', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.User, { foreignKey: 'assignedUserId', as: 'assignedUser', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.Visit, { foreignKey: 'checkInVisitId', as: 'checkInVisit', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.hasMany(models.VisitPlanHistory, { foreignKey: 'visitId', as: 'history', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.BeatPlan, { foreignKey: 'beatPlanId', as: 'beatPlan', constraints: false });

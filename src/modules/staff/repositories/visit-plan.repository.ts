@@ -229,7 +229,8 @@ export class VisitPlanRepository {
     page: number,
     limit: number,
     order: unknown[][],
-    includeCustomer = true
+    includeCustomer = true,
+    includeCreator = false
   ) {
     const include: unknown[] = [
       {
@@ -247,6 +248,15 @@ export class VisitPlanRepository {
         where: { hostId, isDeleted: 0 },
       },
     ];
+    if (includeCreator) {
+      include.push({
+        model: User,
+        as: 'creator',
+        attributes: ['name'],
+        required: false,
+        where: { hostId },
+      });
+    }
     if (includeCustomer) {
       include.unshift({
         model: Customer,
