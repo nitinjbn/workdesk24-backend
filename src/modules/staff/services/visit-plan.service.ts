@@ -1126,6 +1126,7 @@ export class VisitPlanService {
   }
 
   private plansStatusFilter(status: unknown) {
+    if (status === 'ALL') return undefined;
     const statusMap = new Map<string, VisitPlanStatus>([
       ['PENDING', 'SCHEDULED'],
       ['IN_PROGRESS', 'IN_PROGRESS'],
@@ -1262,7 +1263,7 @@ export class VisitPlanService {
   async plans(user: AuthUser, body: Record<string, unknown>) {
     this.requireAppAccess(user);
     const filters = this.listFilters(user, body);
-    const label = filters.label;
+    const label = filters.label === 'ALL' ? undefined : filters.label;
     if (
       label !== undefined &&
       (typeof label !== 'string' || !['TODAY', 'UPCOMING', 'OVERDUE'].includes(label))

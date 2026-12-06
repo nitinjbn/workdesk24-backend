@@ -1838,6 +1838,7 @@ test('Admin plans reject invalid status and label filters before querying', asyn
   for (const filters of [
     { status: 'SCHEDULED' },
     { status: ['PENDING', 'INVALID'] },
+    { status: ['ALL'] },
     { label: 'TOMORROW' },
     { label: ['TODAY'] },
   ]) {
@@ -1848,6 +1849,40 @@ test('Admin plans reject invalid status and label filters before querying', asyn
     assert.equal(error?.statusCode, 400);
   }
   assert.equal(query.mock.callCount(), 0);
+});
+
+test('Admin plans ALL status applies no status filter and preserves overdue semantics', async (t) => {
+  const { Op } = require('sequelize');
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const filters of [{ status: 'ALL' }, {}]) {
+    await handler({ user: assignmentAdmin, body: { filters } }, { json() {} }, (error) => { throw error; });
+  }
+  assert.equal(query.mock.calls[0].arguments[1].status, undefined);
+  assert.deepEqual(query.mock.calls[0].arguments[1], query.mock.calls[1].arguments[1]);
+  await handler({ user: assignmentAdmin, body: { filters: { status: 'ALL', label: 'OVERDUE' } } },
+    { json() {} }, (error) => { throw error; });
+  assert.deepEqual(query.mock.calls[2].arguments[1].status, { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] });
+});
+
+test('Admin plans ALL label applies no label filter and preserves status filtering', async (t) => {
+  const fixture = assignmentFixture(t);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  for (const filters of [
+    { status: 'PENDING', label: 'ALL' },
+    { status: 'PENDING' },
+    { status: 'ALL', label: 'ALL' },
+    {},
+  ]) {
+    await handler({ user: assignmentAdmin, body: { filters } }, { json() {} }, (error) => { throw error; });
+  }
+  assert.deepEqual(query.mock.calls[0].arguments[1], query.mock.calls[1].arguments[1]);
+  assert.equal(query.mock.calls[0].arguments[1].status, 'SCHEDULED');
+  assert.deepEqual(query.mock.calls[2].arguments[1], query.mock.calls[3].arguments[1]);
 });
 
 test('Admin plans filter by user, customer and inclusive host-local date bounds', async (t) => {
