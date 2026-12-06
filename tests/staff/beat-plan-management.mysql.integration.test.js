@@ -1,0 +1,259 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const Sequelize = require('sequelize');
+const moment = require('moment-timezone');
+const visitMigration = require('../../src/migrations/20261126151530-create-visit-plan-tables');
+const hashMigration = require('../../src/migrations/20261126220000-add-visit-plan-request-hash');
+const revisionMigration = require('../../src/migrations/20261127090000-add-visit-plan-reschedule-revision');
+const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
+const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
+
+test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
+  skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
+}, async () => {
+  const database = `wd_beat_2b_${randomUUID().replaceAll('-', '')}`;
+  const options = { dialect: 'mysql', dialectOptions: { socketPath: process.env.BEAT_TEST_MYSQL_SOCKET }, logging: false };
+  const connection = new Sequelize.Sequelize('', 'root', '', options);
+  let fixture;
+  let applicationDb;
+  let created = false;
+  try {
+    await connection.query(`CREATE DATABASE \`${database}\``);
+    created = true;
+    fixture = new Sequelize.Sequelize(database, 'root', '', options);
+    await fixture.query('CREATE TABLE wd_hosts (id BIGINT PRIMARY KEY) ENGINE=InnoDB');
+    await fixture.query('CREATE TABLE wd_users (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL, isDeleted TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB');
+    await fixture.query(`CREATE TABLE wd_customers (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL, isDeleted TINYINT NOT NULL DEFAULT 0,
+      customerName VARCHAR(255), customerCode VARCHAR(255), localId VARCHAR(100), mobile VARCHAR(30)) ENGINE=InnoDB`);
+    await fixture.query('CREATE TABLE wd_visits (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL) ENGINE=InnoDB');
+    await fixture.query(`CREATE TABLE wd_customer_user_assignments (
+      id BIGINT PRIMARY KEY AUTO_INCREMENT, hostId BIGINT NOT NULL, customerId BIGINT NOT NULL,
+      userId BIGINT NOT NULL, createdAt BIGINT NOT NULL, updatedAt BIGINT NULL,
+      isDeleted TINYINT NOT NULL DEFAULT 0, deletedAt BIGINT NULL) ENGINE=InnoDB`);
+    const qi = fixture.getQueryInterface();
+    await assert.rejects(visitMigration.up(qi, Sequelize), /Identifier name .* is too long/);
+    await hashMigration.up(qi, Sequelize);
+    await revisionMigration.up(qi, Sequelize);
+    await phase1.up(qi, Sequelize);
+    await phase2a.up(qi, Sequelize);
+    await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
+    await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7), (3, 7), (4, 8)');
+    await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
+      (10, 7, 'A'), (11, 7, 'B'), (12, 7, 'C'), (13, 7, 'D'), (14, 8, 'Other'), (15, 7, 'E')`);
+    await fixture.query('INSERT INTO wd_customer_user_assignments (hostId, customerId, userId, createdAt) VALUES (7, 10, 1, 1)');
+
+    process.env.NODE_ENV = 'test';
+    process.env.DB_USER = 'root';
+    process.env.DB_PASSWORD = '';
+    process.env.DB_NAME_TEST = database;
+    process.env.DB_HOST = 'localhost';
+    const models = require('../../src/models');
+    applicationDb = models.sequelize;
+    applicationDb.connectionManager.config.dialectOptions = { socketPath: process.env.BEAT_TEST_MYSQL_SOCKET };
+    const { BeatPlanService } = require('../../src/modules/staff/services/beat-plan.service');
+    const { BeatPlanGenerationService } = require('../../src/modules/staff/services/beat-plan-generation.service');
+    const repo = require('../../src/modules/staff/repositories/beat-plan.repository').default;
+    const customerService = require('../../src/modules/master/services/customer.service').default;
+    let failCustomer = null;
+    let successfulAssignmentsBeforeFailure = 0;
+    const notifications = [];
+    const generation = new BeatPlanGenerationService(undefined, {
+      async assignUserIfCustomerRestricted(hostId, customerId, userId, transaction) {
+        await customerService.assignUserIfCustomerRestricted(hostId, customerId, userId, transaction);
+        if (customerId === failCustomer && successfulAssignmentsBeforeFailure-- <= 0) {
+          throw new Error('injected generation failure');
+        }
+      },
+    }, {
+      async notifyVisitScheduled(visit, actorId) {
+        const [rows] = await fixture.query('SELECT id FROM wd_customer_visit_plans WHERE id = ?', { replacements: [visit.id] });
+        assert.equal(rows.length, 1, 'notification must follow commit');
+        notifications.push({ visit, actorId });
+      },
+      async notifyVisitRescheduled() {},
+    }, async () => ({ dateFormat: 'YYYY-MM-DD', timeZone: 'Asia/Kolkata' }));
+    const service = new BeatPlanService(repo, async () => ({ timeZone: 'Asia/Kolkata' }), generation);
+    const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+    const anotherAdmin = { id: 3, hostId: 7, scope: 'admin', isAdmin: true };
+    const employee = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
+    const otherEmployee = { id: 3, hostId: 7, scope: 'app', isAdmin: false };
+    const nonAdmin = { id: 3, hostId: 7, scope: 'admin', isAdmin: false };
+    const otherTenant = { id: 4, hostId: 8, scope: 'admin', isAdmin: true };
+    const startDate = moment.tz('Asia/Kolkata').add(3, 'days').format('YYYY-MM-DD');
+    const effectiveDate = moment.tz('Asia/Kolkata').add(4, 'days').format('YYYY-MM-DD');
+    const schedule = (customerId) => ({ recurrenceType: 'INTERVAL', intervalDays: 15, startDate, customerIds: [customerId] });
+
+    await assert.rejects(service.create(employee, { name: 'No', assignedUserId: 2, schedules: [schedule(10)] }), /Admin access required/);
+    await assert.rejects(service.list(nonAdmin, {}), /Admin access required/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 4, schedules: [schedule(10)] }), /Employee not found/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [schedule(14)] }), /customers were not found/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { recurrenceType: 'WEEKLY', dayOfWeek: 0, startDate, customerIds: [10] },
+    ] }), /WEEKLY requires/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { ...schedule(10), startDate: '2026-02-30' },
+    ] }), /Invalid startDate/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { ...schedule(10), scheduledTime: '25:30' },
+    ] }), /scheduledTime/);
+    await assert.rejects(service.create(admin, { name: 'Rollback', assignedUserId: 2, schedules: [schedule(10), schedule(10)] }), /another active schedule/);
+    const [rolledBack] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plans');
+    assert.equal(Number(rolledBack[0].count), 0);
+
+    failCustomer = 11;
+    await assert.rejects(service.create(admin, {
+      name: 'Failed generation', assignedUserId: 2, schedules: [schedule(10), schedule(11)],
+    }), /injected generation failure/);
+    for (const table of ['wd_beat_plans', 'wd_beat_plan_schedules', 'wd_beat_plan_schedule_revisions',
+      'wd_beat_plan_customers', 'wd_beat_plan_occurrences', 'wd_customer_visit_plans', 'wd_customer_visit_plan_history']) {
+      const [rows] = await fixture.query(`SELECT COUNT(*) AS count FROM \`${table}\``);
+      assert.equal(Number(rows[0].count), 0, table);
+    }
+    const [assignmentsAfterFailure] = await fixture.query('SELECT COUNT(*) AS count FROM wd_customer_user_assignments');
+    assert.equal(Number(assignmentsAfterFailure[0].count), 1);
+    assert.equal(notifications.length, 0);
+    failCustomer = null;
+    const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, name: 'Route', assignedUserId: 2, schedules: [schedule(10), schedule(11)] });
+    const planId = Number(beatPlan.id);
+    const scheduleId = Number(beatPlan.schedules[0].id);
+    const secondId = Number(beatPlan.schedules[1].id);
+    assert.equal(Number(beatPlan.hostId), 7);
+    assert.equal(Number(beatPlan.createdBy), 1);
+    assert.equal(beatPlan.timeZone, 'Asia/Kolkata');
+    const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdBy
+      FROM wd_beat_plan_occurrences o JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id
+      WHERE o.beatPlanId = ? ORDER BY o.scheduleId, o.occurrenceDate`, { replacements: [planId] });
+    const expectedDates = [0, 15].map((offset) => moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(offset, 'days').unix());
+    assert.deepEqual(initialVisits.map((visit) => [Number(visit.scheduleId), Number(visit.customerId), Number(visit.occurrenceDate)]),
+      [[scheduleId, 10, expectedDates[0]], [scheduleId, 10, expectedDates[1]],
+        [secondId, 11, expectedDates[0]], [secondId, 11, expectedDates[1]]]);
+    assert.ok(initialVisits.every((visit) => visit.createdBy === null));
+    assert.equal(notifications.length, 4);
+    assert.ok(notifications.every((item) => item.actorId === null));
+    await Promise.all([generation.generatePlan(7, planId), generation.generatePlan(7, planId)]);
+    const [repeated] = await fixture.query('SELECT COUNT(*) AS count FROM wd_customer_visit_plans WHERE beatPlanId = ?', { replacements: [planId] });
+    assert.equal(Number(repeated[0].count), 4);
+    assert.equal(notifications.length, 4);
+    assert.equal((await service.list(employee, { filters: { assignedUserId: 3 } })).beatPlans.length, 1);
+    assert.equal((await service.list(otherEmployee, {})).beatPlans.length, 0);
+    await assert.rejects(service.detail(otherEmployee, { beatPlanId: planId }), /not found/);
+    await assert.rejects(service.detail(otherTenant, { beatPlanId: planId }), /not found/);
+    await assert.rejects(service.customersList(otherEmployee, { beatPlanId: planId, scheduleId }), /not found/);
+    await assert.rejects(service.customersRemove(employee, { beatPlanId: planId, scheduleId, customerIds: [10] }), /Admin access required/);
+    const detail = await service.detail(employee, { beatPlanId: planId });
+    assert.equal(detail.beatPlan.schedules.length, 2);
+    assert.equal(detail.beatPlan.schedules[0].revisions.length, 1);
+    assert.equal((await service.customersList(employee, { beatPlanId: planId, scheduleId })).customers.length, 1);
+
+    await assert.rejects(service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate, intervalDays: 0 }), /INTERVAL requires/);
+    const changed = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate, intervalDays: 21 });
+    assert.equal(Number(changed.revision.createdBy), 1);
+    assert.equal(changed.revision.intervalDays, 21);
+    const [revisions] = await fixture.query('SELECT effectiveDate, intervalDays, createdBy FROM wd_beat_plan_schedule_revisions WHERE scheduleId = ? ORDER BY id', { replacements: [scheduleId] });
+    assert.equal(revisions.length, 2);
+    assert.equal(Number(revisions[0].intervalDays), 15);
+    assert.equal(Number(revisions[1].intervalDays), 21);
+    const [anchor] = await fixture.query('SELECT startDate FROM wd_beat_plan_schedules WHERE id = ?', { replacements: [scheduleId] });
+    assert.equal(Number(anchor[0].startDate), moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
+
+    const competing = await Promise.allSettled([
+      service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] }),
+      service.customersAdd(anotherAdmin, { beatPlanId: planId, scheduleId: secondId, customerIds: [12] }),
+    ]);
+    assert.equal(competing.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(competing.filter((result) => result.status === 'rejected').length, 1);
+    const [membership] = await fixture.query('SELECT scheduleId FROM wd_beat_plan_customers WHERE beatPlanId = ? AND customerId = 12 AND isDeleted = 0', { replacements: [planId] });
+    assert.equal(membership.length, 1);
+    await service.customersRemove(admin, { beatPlanId: planId, scheduleId: Number(membership[0].scheduleId), customerIds: [12] });
+    await service.customersAdd(admin, { beatPlanId: planId, scheduleId: secondId, customerIds: [12] });
+    await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: false });
+    await service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] });
+    await assert.rejects(service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: true }), /another active schedule/);
+    await service.pause(admin, { beatPlanId: planId });
+    const pausedAdded = await service.scheduleAdd(admin, { beatPlanId: planId, schedule: schedule(15) });
+    const [pausedOccurrences] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_occurrences WHERE scheduleId = ?',
+      { replacements: [pausedAdded.schedule.id] });
+    assert.equal(Number(pausedOccurrences[0].count), 0);
+    await service.scheduleDelete(admin, { beatPlanId: planId, scheduleId: Number(pausedAdded.schedule.id) });
+    await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: true });
+    await assert.rejects(service.resume(admin, { beatPlanId: planId, effectiveDate }), /multiple active schedules/);
+    await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: false });
+    await service.resume(admin, { beatPlanId: planId, effectiveDate });
+    const newSchedule = {
+      recurrenceType: 'WEEKLY', dayOfWeek: 7, startDate, customerIds: [13],
+    };
+    const [beforeFailedAdd] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_schedules WHERE beatPlanId = ?', { replacements: [planId] });
+    const beforeFailedNotifications = notifications.length;
+    failCustomer = 13;
+    successfulAssignmentsBeforeFailure = 1;
+    await assert.rejects(service.scheduleAdd(admin, { beatPlanId: planId, schedule: newSchedule }), /injected generation failure/);
+    failCustomer = null;
+    const [afterFailedAdd] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_schedules WHERE beatPlanId = ?', { replacements: [planId] });
+    const [failedVisits] = await fixture.query('SELECT COUNT(*) AS count FROM wd_customer_visit_plans WHERE beatPlanId = ? AND customerId = 13', { replacements: [planId] });
+    assert.equal(Number(afterFailedAdd[0].count), Number(beforeFailedAdd[0].count));
+    assert.equal(Number(failedVisits[0].count), 0);
+    assert.equal(notifications.length, beforeFailedNotifications);
+    const [added] = await Promise.all([
+      service.scheduleAdd(admin, { beatPlanId: planId, schedule: newSchedule }),
+      generation.generatePlan(7, planId),
+    ]);
+    const [newVisits] = await fixture.query(`SELECT o.id, o.occurrenceDate, p.id AS visitId FROM wd_beat_plan_occurrences o
+      JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id WHERE o.scheduleId = ? ORDER BY o.occurrenceDate`, { replacements: [added.schedule.id] });
+    const expectedWeekly = [];
+    for (let offset = 0; offset < 30; offset += 1) {
+      const current = moment.tz('Asia/Kolkata').startOf('day').add(offset, 'days');
+      if (current.format('YYYY-MM-DD') >= effectiveDate && current.isoWeekday() === 7) expectedWeekly.push(current.unix());
+    }
+    assert.ok(expectedWeekly.length > 0);
+    assert.deepEqual(newVisits.map((visit) => Number(visit.occurrenceDate)), expectedWeekly);
+    const noticesAfterAdd = notifications.length;
+    await generation.generatePlan(7, planId);
+    const [afterRepeat] = await fixture.query(`SELECT COUNT(*) AS count FROM wd_customer_visit_plans p
+      JOIN wd_beat_plan_occurrences o ON o.id = p.beatPlanOccurrenceId WHERE o.scheduleId = ?`, { replacements: [added.schedule.id] });
+    assert.equal(Number(afterRepeat[0].count), newVisits.length);
+    assert.equal(notifications.length, noticesAfterAdd);
+    const converted = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId: Number(added.schedule.id),
+      effectiveDate: moment.tz('Asia/Kolkata').format('YYYY-MM-DD'), recurrenceType: 'INTERVAL', dayOfWeek: null, intervalDays: 15 });
+    assert.equal(Number(converted.revision.effectiveDate), moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
+    assert.equal(converted.revision.intervalDays, 15);
+    await service.scheduleDelete(admin, { beatPlanId: planId, scheduleId: Number(added.schedule.id) });
+    assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules.length, 2);
+    await service.pause(admin, { beatPlanId: planId });
+    await service.resume(admin, { beatPlanId: planId, effectiveDate });
+    await service.update(admin, { beatPlanId: planId, name: 'Renamed' });
+    assert.equal((await service.detail(employee, { beatPlanId: planId })).beatPlan.name, 'Renamed');
+
+    const secondPlan = (await service.create(admin, {
+      name: 'Second route', assignedUserId: 2, schedules: [schedule(13)],
+    })).beatPlan;
+    const secondPlanId = Number(secondPlan.id);
+    const otherScheduleId = Number(secondPlan.schedules[0].id);
+    const past = moment.tz('Asia/Kolkata').subtract(2, 'days').startOf('day').unix();
+    const future = moment.tz('Asia/Kolkata').add(3, 'days').startOf('day').unix();
+    const now = Math.floor(Date.now() / 1000);
+    const [inserted] = await fixture.query(`INSERT INTO wd_beat_plan_occurrences
+      (hostId, beatPlanId, scheduleId, occurrenceDate, generationOutcome, createdAt) VALUES (7, ?, ?, ?, 'GENERATED', ?)`,
+    { replacements: [secondPlanId, otherScheduleId, past, now] });
+    await fixture.query(`INSERT INTO wd_customer_visit_plans
+      (id, hostId, customerId, assignedUserId, scheduledDate, status, createdBy, createdAt, beatPlanId, beatPlanOccurrenceId)
+      VALUES (900, 7, 13, 2, ?, 'SCHEDULED', NULL, ?, ?, ?), (901, 7, 13, 2, ?, 'SCHEDULED', 1, ?, NULL, NULL)`,
+    { replacements: [future, now, secondPlanId, inserted, future, now] });
+    const removal = await service.customersRemove(admin, {
+      beatPlanId: secondPlanId, scheduleId: otherScheduleId, customerIds: [13],
+    });
+    assert.ok(removal.affectedVisitCount > 0);
+    await service.cancel(admin, { beatPlanId: secondPlanId });
+    const [visits] = await fixture.query('SELECT id, status, beatPlanId FROM wd_customer_visit_plans WHERE id IN (900, 901) ORDER BY id');
+    assert.deepEqual(visits.map((visit) => visit.status), ['CANCELLED', 'SCHEDULED']);
+    assert.equal(visits[1].beatPlanId, null);
+  } finally {
+    if (applicationDb) await applicationDb.close();
+    if (fixture) await fixture.close();
+    try {
+      if (created) await connection.query(`DROP DATABASE \`${database}\``);
+    } finally {
+      await connection.close();
+    }
+  }
+});

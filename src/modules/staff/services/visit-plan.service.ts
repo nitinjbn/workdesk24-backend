@@ -8,7 +8,8 @@ import { getHostDateTimeSettings, type HostDateTimeSettings } from '../../../sha
 import { FIELD_FORMAT_CONFIG, formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import type { AuthRequest } from '../../../shared/types/auth.types';
-import type { VisitPlanStatus } from '../../../models/schemas/VisitPlan';
+import type VisitPlan from '../../../models/schemas/VisitPlan';
+import type { VisitPlanAttributes, VisitPlanStatus } from '../../../models/schemas/VisitPlan';
 import customerService from '../../master/services/customer.service';
 import assignmentEligibilityService, { type AssignmentEligibilityAction } from '../../auth/services/assignment-eligibility.service';
 import { buildTenantCacheKey, cache } from '../../../shared/cache';
@@ -97,6 +98,7 @@ export class VisitPlanService {
       throw createConfiguredError('VALIDATION_ERROR', 'Invalid dashboard date range', 400);
     }
     const now = moment.tz(timeZone);
+    const zones = await this.beatTimeZones(user.hostId);
     const scope: VisitDashboardScope = {
       hostId: user.hostId,
       startUnix: start ? start.startOf('day').unix() : null,
@@ -106,6 +108,22 @@ export class VisitPlanService {
       teamId: filters.teamId,
       userId: filters.userId,
       customerId: filters.customerId,
+      ...(zones.length ? {
+        beatZones: zones.map((zone) => {
+          const localNow = now.clone().tz(zone);
+          const cutoff = this.localTimeCutoff(zone, now.unix(), true);
+          return {
+            timeZone: zone,
+            startUnix: filters.startDate
+              ? moment.tz(filters.startDate, 'YYYY-MM-DD', true, zone).startOf('day').unix() : null,
+            endUnix: filters.endDate
+              ? moment.tz(filters.endDate, 'YYYY-MM-DD', true, zone).add(1, 'day').startOf('day').unix() : null,
+            today: localNow.clone().startOf('day').unix(),
+            nowTime: cutoff.time,
+            includeEqual: cutoff.includeEqual,
+          };
+        }),
+      } : {}),
     };
     const key = buildTenantCacheKey({
       module: 'visits',
@@ -233,6 +251,123 @@ export class VisitPlanService {
     return formatDateTimeFieldsBySettings(data, settings, VISIT_DATE_FORMAT_CONFIG);
   }
 
+  private validateBeatTimeZone(timeZone: string): string {
+    if (!moment.tz.zone(timeZone)) throw new Error(`Invalid Beat Plan timezone: ${timeZone}`);
+    return timeZone;
+  }
+
+  private async beatTimeZones(hostId: number, transaction?: Transaction): Promise<string[]> {
+    const zones = await visitPlanRepository.beatTimeZones(hostId, transaction);
+    return zones.map(({ timeZone }) => this.validateBeatTimeZone(timeZone));
+  }
+
+  private async settingsForVisit(
+    hostId: number,
+    beatPlanId: number | null | undefined,
+    settings: HostDateTimeSettings,
+    transaction?: Transaction
+  ): Promise<HostDateTimeSettings> {
+    if (beatPlanId == null) return settings;
+    const plan = await visitPlanRepository.beatTimeZone(hostId, beatPlanId, transaction);
+    if (!plan) throw new Error(`Beat Plan ${beatPlanId} not found for Visit Plan`);
+    return { ...settings, timeZone: this.validateBeatTimeZone(plan.timeZone) };
+  }
+
+  private visitRow(
+    row: { beatPlanId?: number | null; toJSON(): VisitPlanAttributes },
+    settings: HostDateTimeSettings
+  ): { data: Record<string, unknown>; settings: HostDateTimeSettings } {
+    const data: Record<string, unknown> = { ...row.toJSON() };
+    const beat = data.beatPlan as { timeZone?: string } | null | undefined;
+    delete data.beatPlan;
+    if (row.beatPlanId == null && !beat) return { data, settings };
+    if (!beat?.timeZone) throw new Error('Beat Plan timezone not found for Visit Plan');
+    const timeZone = this.validateBeatTimeZone(beat.timeZone);
+    data.timeZone = timeZone;
+    return { data, settings: { ...settings, timeZone } };
+  }
+
+  private beatZoneSelector(hostId: number, timeZone: string | null): Record<string, unknown> {
+    if (timeZone === null) return { beatPlanId: null };
+    return {
+      beatPlanId: {
+        [Op.in]: db.Sequelize.literal(
+          `(SELECT id FROM wd_beat_plans WHERE hostId = ${db.sequelize.escape(hostId)} AND timeZone = ${db.sequelize.escape(timeZone)})`
+        ),
+      },
+    };
+  }
+
+  private localTimeCutoff(timeZone: string, nowUnix: number, generated: boolean): {
+    time: string;
+    includeEqual: boolean;
+  } {
+    const now = moment.tz(nowUnix * 1000, timeZone);
+    if (generated) {
+      const zone = moment.tz.zone(timeZone);
+      if (!zone) throw new Error(`Invalid Beat Plan timezone: ${timeZone}`);
+      const index = zone.untils.findIndex((until) => now.valueOf() < until);
+      if (index > 0) {
+        // Ambiguous wall times use their first occurrence; during the repeat they have already elapsed.
+        const transition = zone.untils[index - 1];
+        const repeatedMinutes = zone.offsets[index] - zone.offsets[index - 1];
+        const end = transition + repeatedMinutes * 60_000;
+        if (repeatedMinutes > 0 && now.valueOf() < end) {
+          const endLocal = moment.tz(end, timeZone);
+          return {
+            time: endLocal.isSame(now, 'day') ? endLocal.format('HH:mm') : '24:00',
+            includeEqual: true,
+          };
+        }
+      }
+    }
+    return { time: now.format('HH:mm'), includeEqual: !generated || now.second() === 0 };
+  }
+
+  private localLabelCondition(
+    label: 'TODAY' | 'UPCOMING' | 'OVERDUE',
+    timeZone: string,
+    nowUnix: number,
+    generated: boolean
+  ): Record<string | symbol, unknown> {
+    const now = moment.tz(nowUnix * 1000, timeZone);
+    const today = now.clone().startOf('day').unix();
+    const cutoff = this.localTimeCutoff(timeZone, nowUnix, generated);
+    if (label === 'UPCOMING') return { scheduledDate: { [Op.gt]: today } };
+    if (label === 'TODAY') {
+      return {
+        scheduledDate: today,
+        [Op.or]: [
+          { scheduledTime: null },
+          { scheduledTime: { [cutoff.includeEqual ? Op.gte : Op.gt]: cutoff.time } },
+        ],
+      };
+    }
+    return {
+      [Op.or]: [
+        { scheduledDate: { [Op.lt]: today } },
+        {
+          scheduledDate: today,
+          scheduledTime: { [Op.ne]: null, [cutoff.includeEqual ? Op.lt : Op.lte]: cutoff.time },
+        },
+      ],
+    };
+  }
+
+  private zoneConditions(
+    hostId: number,
+    hostTimeZone: string,
+    zones: string[],
+    condition: (zone: string, generated: boolean) => Record<string | symbol, unknown>
+  ): Record<symbol, unknown> {
+    return {
+      [Op.or]: [
+        { ...this.beatZoneSelector(hostId, null), ...condition(hostTimeZone, false) },
+        ...zones.map((zone) => ({ ...this.beatZoneSelector(hostId, zone), ...condition(zone, true) })),
+      ],
+    };
+  }
+
   private preserveUnixScheduledDate(
     formatted: Record<string, unknown>,
     original: Record<string, unknown>
@@ -261,6 +396,20 @@ export class VisitPlanService {
       throw createConfiguredError('VALIDATION_ERROR', 'Invalid scheduledDate', 400);
     }
     return parsed.startOf('day').unix();
+  }
+
+  private validateGeneratedScheduledTime(
+    beatPlanId: number | null | undefined,
+    scheduledDate: number,
+    scheduledTime: string | null,
+    timeZone: string
+  ): void {
+    if (beatPlanId == null || scheduledTime === null) return;
+    const date = moment.tz(scheduledDate * 1000, timeZone).format('YYYY-MM-DD');
+    const parsed = moment.tz(`${date} ${scheduledTime}`, 'YYYY-MM-DD HH:mm', true, timeZone);
+    if (!parsed.isValid() || parsed.format('YYYY-MM-DD HH:mm') !== `${date} ${scheduledTime}`) {
+      throw createConfiguredError('VALIDATION_ERROR', 'scheduledTime does not exist in the Beat Plan timezone', 400);
+    }
   }
 
   isOverdue(
@@ -467,7 +616,7 @@ export class VisitPlanService {
   }
 
   private assertMatchingScheduleRequest(
-    plan: { createdBy: number; idempotencyRequestHash?: string | null; isDeleted: number },
+    plan: { createdBy: number | null; idempotencyRequestHash?: string | null; isDeleted: number },
     user: AuthUser,
     requestHash: string
   ): void {
@@ -504,7 +653,7 @@ export class VisitPlanService {
         }
         const customer = await this.resolveCustomer(hostId, body, transaction);
         await customerService.lockCustomerForAssignment(hostId, customer.id, transaction);
-        const settings = await this.visitDateTimeSettings(hostId);
+          const settings = await this.visitDateTimeSettings(hostId);
         const { timeZone } = settings;
         const scheduledDate = this.parseScheduledDate(body.scheduledDate, timeZone);
         const scheduledTime = this.validateTime(body.scheduledTime);
@@ -654,10 +803,13 @@ export class VisitPlanService {
       if (plan.status !== 'SCHEDULED') {
         throw createConfiguredError('VISIT_INVALID_TRANSITION', 'Only scheduled visits can be rescheduled', 409);
       }
-      const settings = await this.visitDateTimeSettings(hostId);
+      const settings = await this.settingsForVisit(
+        hostId, plan.beatPlanId, await this.visitDateTimeSettings(hostId), transaction
+      );
       const { timeZone } = settings;
       const scheduledDate = this.parseScheduledDate(body.scheduledDate, timeZone);
       const scheduledTime = this.validateTime(body.scheduledTime);
+      this.validateGeneratedScheduledTime(plan.beatPlanId, scheduledDate, scheduledTime, timeZone);
       const assignedUserId =
         body.assignedUserId === undefined
           ? plan.assignedUserId
@@ -699,7 +851,10 @@ export class VisitPlanService {
         },
         transaction
       );
-      const result = this.formatVisitResponse(plan.toJSON(), settings);
+      const result = this.formatVisitResponse({
+        ...plan.toJSON(),
+        ...(plan.beatPlanId == null ? {} : { timeZone: settings.timeZone }),
+      }, settings);
       if (keyHash && requestHash) {
         await visitPlanRepository.createRescheduleOperation({
           hostId, userId: user.id, visitId, keyHash, requestHash,
@@ -793,8 +948,11 @@ export class VisitPlanService {
       if (plan.status !== 'SCHEDULED' || Number(plan.rescheduleRevision) !== expectedRevision) {
         result = { ...base, outcome: 'rejected', reason: plan.status !== 'SCHEDULED' ? 'VISIT_INVALID_TRANSITION' : 'REVISION_CONFLICT' };
       } else {
-        const settings = await this.visitDateTimeSettings(user.hostId);
+        const settings = await this.settingsForVisit(
+          user.hostId, plan.beatPlanId, await this.visitDateTimeSettings(user.hostId), transaction
+        );
         const date = this.parseScheduledDate(scheduledDate, settings.timeZone);
+        this.validateGeneratedScheduledTime(plan.beatPlanId, date, scheduledTime, settings.timeZone);
         const assignee = await this.validateAssignedUser(user.hostId, assignedUserId, user, plan.customerId, transaction);
         await this.ensureAssignmentEligible(user, assignee, 'RESCHEDULE_VISIT', transaction);
         if (Number(assignee) !== Number(plan.assignedUserId)) {
@@ -824,6 +982,7 @@ export class VisitPlanService {
           },
           visit: {
             ...this.formatVisitResponse(plan.toJSON(), settings),
+            ...(plan.beatPlanId == null ? {} : { timeZone: settings.timeZone }),
             scheduledDate: moment.tz(Number(plan.scheduledDate) * 1000, settings.timeZone).format('YYYY-MM-DD'),
           },
         };
@@ -854,6 +1013,32 @@ export class VisitPlanService {
     return result;
   }
 
+  async cancelLockedVisit(
+    plan: VisitPlan,
+    remarks: string,
+    now: number,
+    transaction: Transaction,
+    actor: { type: 'USER'; id: number } | { type: 'SYSTEM' }
+  ): Promise<void> {
+    if (plan.status !== 'SCHEDULED') {
+      throw createConfiguredError('VISIT_INVALID_TRANSITION', 'Only scheduled visits can be cancelled', 409);
+    }
+    if (actor.type === 'SYSTEM' && (plan.beatPlanId == null || plan.beatPlanOccurrenceId == null)) {
+      throw new Error('System reconciliation can cancel only generated visits');
+    }
+    await visitPlanRepository.updateVisit(plan, {
+      status: 'CANCELLED', cancellationRemarks: remarks, cancelledAt: now, updatedAt: now,
+      ...(actor.type === 'SYSTEM' ? { rescheduleRevision: Number(plan.rescheduleRevision) + 1 } : {}),
+    }, transaction);
+    await visitPlanRepository.historyCreate({
+      hostId: plan.hostId, visitId: plan.id, customerId: plan.customerId,
+      eventType: actor.type === 'SYSTEM' ? 'VISIT_BEAT_RECONCILED' : 'VISIT_CANCELLED',
+      ...(actor.type === 'SYSTEM' ? { actorType: 'SYSTEM' } : {}),
+      remarks, performedBy: actor.type === 'SYSTEM' ? null : actor.id,
+      eventAt: now, createdAt: now, updatedAt: now,
+    }, transaction);
+  }
+
   async cancel(user: AuthUser, body: Record<string, unknown>) {
     this.requireAppAccess(user);
     const visitId = this.toPositiveInteger(body.visitId);
@@ -865,30 +1050,15 @@ export class VisitPlanService {
       if (!plan) throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
       if (!this.canAccessVisit(user, plan)) throw createConfiguredError('FORBIDDEN', 'Access denied', 403);
       await this.ensureCustomerAccessible(user, plan.customerId, transaction);
-      if (plan.status !== 'SCHEDULED') {
-        throw createConfiguredError('VISIT_INVALID_TRANSITION', 'Only scheduled visits can be cancelled', 409);
-      }
       const now = Math.floor(Date.now() / 1000);
-      await visitPlanRepository.updateVisit(
-        plan,
-        { status: 'CANCELLED', cancellationRemarks: remarks, cancelledAt: now, updatedAt: now },
-        transaction
+      await this.cancelLockedVisit(plan, remarks, now, transaction, { type: 'USER', id: user.id });
+      const settings = await this.settingsForVisit(
+        user.hostId, plan.beatPlanId, await this.visitDateTimeSettings(user.hostId), transaction
       );
-      await visitPlanRepository.historyCreate(
-        {
-          hostId: user.hostId,
-          visitId: plan.id,
-          customerId: plan.customerId,
-          eventType: 'VISIT_CANCELLED',
-          remarks,
-          performedBy: user.id,
-          eventAt: now,
-          createdAt: now,
-          updatedAt: now,
-        },
-        transaction
-      );
-      return this.formatVisitResponse(plan.toJSON(), await this.visitDateTimeSettings(user.hostId));
+      return this.formatVisitResponse({
+        ...plan.toJSON(),
+        ...(plan.beatPlanId == null ? {} : { timeZone: settings.timeZone }),
+      }, settings);
     });
   }
 
@@ -983,16 +1153,19 @@ export class VisitPlanService {
   private plansLabel(
     visit: { scheduledDate: number | string; scheduledTime?: string | null; status: VisitPlanStatus },
     today: number,
-    nowTime: string
+    nowTime: string,
+    includeEqual = true
   ): 'TODAY' | 'UPCOMING' | 'OVERDUE' | null {
     const scheduledDate = Number(visit.scheduledDate);
-    if (scheduledDate === today && (!visit.scheduledTime || visit.scheduledTime >= nowTime)) {
+    if (scheduledDate === today && (!visit.scheduledTime ||
+        (includeEqual ? visit.scheduledTime >= nowTime : visit.scheduledTime > nowTime))) {
       return 'TODAY';
     }
     if (scheduledDate > today) return 'UPCOMING';
     if (
       (visit.status === 'SCHEDULED' || visit.status === 'IN_PROGRESS') &&
-      (scheduledDate < today || (scheduledDate === today && !!visit.scheduledTime && visit.scheduledTime < nowTime))
+      (scheduledDate < today || (scheduledDate === today && !!visit.scheduledTime &&
+        (includeEqual ? visit.scheduledTime < nowTime : visit.scheduledTime <= nowTime)))
     ) {
       return 'OVERDUE';
     }
@@ -1017,10 +1190,16 @@ export class VisitPlanService {
     const { timeZone, today, dateTimeSettings } = await this.hostToday(hostId);
     const now = moment.tz(timeZone);
     const nowTime = now.format('HH:mm');
+    const zones = await this.beatTimeZones(hostId);
     const page = this.toPositiveInteger(body.page) ?? 1;
     const limit = Math.min(this.toPositiveInteger(body.limit) ?? 20, 100);
     const where: Record<string, unknown> = {};
-    if (mode === 'today') {
+    if (zones.length) {
+      (where as Record<symbol, unknown>)[Op.and] = [this.zoneConditions(
+        hostId, timeZone, zones,
+        (zone, generated) => this.localLabelCondition(mode === 'today' ? 'TODAY' : 'UPCOMING', zone, now.unix(), generated)
+      )];
+    } else if (mode === 'today') {
       where.scheduledDate = today;
       (where as any)[Op.and] = [
         {
@@ -1060,18 +1239,16 @@ export class VisitPlanService {
             ['id', 'ASC'],
           ];
     const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order);
-    const rows = result.rows.map((row: any) => {
-      const data = row.toJSON();
+    const rows = result.rows.map((row) => {
+      const { data, settings } = this.visitRow(row, dateTimeSettings);
       data.overdue = false;
       data.hostTimeZone = timeZone;
-      return data;
+      const formatted = this.formatVisitResponse(data, settings);
+      this.preserveUnixScheduledDate(formatted, data);
+      return formatted;
     });
     return {
-      visits: rows.map((row: Record<string, unknown>) => {
-        const formatted = this.formatVisitResponse(row, dateTimeSettings);
-        this.preserveUnixScheduledDate(formatted, row);
-        return formatted;
-      }),
+      visits: rows,
       pagination: {
         total: result.count,
         page,
@@ -1103,7 +1280,9 @@ export class VisitPlanService {
     }
     const hostId = user.hostId;
     const { timeZone, today, dateTimeSettings } = await this.hostToday(hostId);
-    const nowTime = moment.tz(timeZone).format('HH:mm');
+    const now = moment.tz(timeZone);
+    const nowTime = now.format('HH:mm');
+    const zones = await this.beatTimeZones(hostId);
     const fromDate = filters.fromDate === undefined
       ? null
       : this.parsePlansDateFilter(filters.fromDate, 'fromDate', timeZone);
@@ -1117,7 +1296,32 @@ export class VisitPlanService {
     const limit = Math.min(this.toPositiveInteger(body.limit) ?? 20, 100);
     const where: Record<string, unknown> = {};
     const andConditions: Record<string | symbol, unknown>[] = [];
-    if (label === 'TODAY') {
+    if (zones.length && (label || fromDate !== null || tillDate !== null)) {
+      andConditions.push(this.zoneConditions(hostId, timeZone, zones, (zone, generated) => {
+        const conditions: Record<string | symbol, unknown>[] = [];
+        if (label === 'TODAY' || label === 'UPCOMING' || label === 'OVERDUE') {
+          conditions.push(this.localLabelCondition(label, zone, now.unix(), generated));
+        }
+        const scheduledDate: Record<symbol, number> = {};
+        if (fromDate !== null) {
+          scheduledDate[Op.gte] = this.parsePlansDateFilter(filters.fromDate, 'fromDate', zone);
+        }
+        if (tillDate !== null) {
+          scheduledDate[Op.lt] = moment.tz(filters.tillDate as string, 'YYYY-MM-DD', true, zone)
+            .add(1, 'day').startOf('day').unix();
+        }
+        if (fromDate !== null || tillDate !== null) conditions.push({ scheduledDate });
+        return { [Op.and]: conditions };
+      }));
+      if (label === 'OVERDUE') {
+        if (statusFilter !== undefined) {
+          where.status = statusFilter;
+          andConditions.push({ status: { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] } });
+        } else {
+          where.status = { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] };
+        }
+      }
+    } else if (label === 'TODAY') {
       andConditions.push({ scheduledDate: today });
       andConditions.push({
         [Op.or]: [
@@ -1149,7 +1353,7 @@ export class VisitPlanService {
       }
     }
 
-    if (fromDate !== null || tillDate !== null) {
+    if (!zones.length && (fromDate !== null || tillDate !== null)) {
       const scheduledDate: Record<symbol, number> = {};
       if (fromDate !== null) scheduledDate[Op.gte] = fromDate;
       if (tillDate !== null) {
@@ -1185,20 +1389,23 @@ export class VisitPlanService {
       ['id', 'ASC'],
     ];
     const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order);
-    const rows = result.rows.map((row: any) => {
-      const data = row.toJSON();
-      const visitLabel = this.plansLabel(data, today, nowTime);
+    const rows = result.rows.map((row) => {
+      const { data, settings } = this.visitRow(row, dateTimeSettings);
+      const localNow = now.clone().tz(settings.timeZone);
+      const cutoff = this.localTimeCutoff(settings.timeZone, now.unix(), data.timeZone !== undefined);
+      const visitLabel = this.plansLabel(
+        data as { scheduledDate: number | string; scheduledTime?: string | null; status: VisitPlanStatus },
+        localNow.clone().startOf('day').unix(), cutoff.time, cutoff.includeEqual
+      );
       data.label = visitLabel;
       data.overdue = visitLabel === 'OVERDUE';
       data.hostTimeZone = timeZone;
-      return data;
+      const formatted = this.formatVisitResponse(data, settings);
+      this.preserveUnixScheduledDate(formatted, data);
+      return formatted;
     });
     return {
-      visits: rows.map((row: Record<string, unknown>) => {
-        const formatted = this.formatVisitResponse(row, dateTimeSettings);
-        this.preserveUnixScheduledDate(formatted, row);
-        return formatted;
-      }),
+      visits: rows,
       pagination: {
         total: result.count,
         page,
@@ -1220,6 +1427,7 @@ export class VisitPlanService {
     const nowMoment = moment.tz(timeZone);
     const today = nowMoment.clone().startOf('day').unix();
     const nowTime = nowMoment.format('HH:mm');
+    const zones = await this.beatTimeZones(hostId);
 
     const where: Record<string, unknown> = {
       ...(statusFilter !== undefined ? { [Op.and]: [{ status: statusFilter }] } : {}),
@@ -1240,6 +1448,14 @@ export class VisitPlanService {
         },
       ],
     };
+    if (zones.length) {
+      delete (where as Record<symbol, unknown>)[Op.or];
+      (where as Record<symbol, unknown>)[Op.and] = [
+        ...(statusFilter !== undefined ? [{ status: statusFilter }] : []),
+        this.zoneConditions(hostId, timeZone, zones,
+          (zone, generated) => this.localLabelCondition('OVERDUE', zone, nowMoment.unix(), generated)),
+      ];
+    }
 
     if (this.toPositiveInteger(filters.assignedUserId)) {
       where.assignedUserId = this.toPositiveInteger(filters.assignedUserId);
@@ -1267,17 +1483,16 @@ export class VisitPlanService {
       limit,
       order
     );
-    const rows = result.rows.map((row: any) => ({
-      ...row.toJSON(),
-      overdue: true,
-      hostTimeZone: timeZone,
-    }));
+    const rows = result.rows.map((row) => {
+      const { data, settings } = this.visitRow(row, dateTimeSettings);
+      data.overdue = true;
+      data.hostTimeZone = timeZone;
+      const formatted = this.formatVisitResponse(data, settings);
+      this.preserveUnixScheduledDate(formatted, data);
+      return formatted;
+    });
     return {
-      visits: rows.map((row: Record<string, unknown>) => {
-        const formatted = this.formatVisitResponse(row, dateTimeSettings);
-        this.preserveUnixScheduledDate(formatted, row);
-        return formatted;
-      }),
+      visits: rows,
       pagination: {
         total: result.count,
         page,
@@ -1302,10 +1517,11 @@ export class VisitPlanService {
       limit,
       [['scheduledDate', 'DESC'], ['createdAt', 'DESC']]
     );
-    const data = result.rows.map((row: any) => row.toJSON());
+    const settings = await this.visitDateTimeSettings(hostId);
+    const data = result.rows.map((row) => this.visitRow(row, settings));
     const historyRows = await visitPlanRepository.getHistoryForVisitIds(
       hostId,
-      data.map((plan: any) => Number(plan.id))
+      data.map(({ data: plan }) => Number(plan.id))
     );
     const historyByVisit = new Map<number, unknown[]>();
     historyRows.forEach((history: any) => {
@@ -1314,13 +1530,12 @@ export class VisitPlanService {
       entries.push(history.toJSON ? history.toJSON() : history);
       historyByVisit.set(visitId, entries);
     });
-    for (const plan of data) {
-      (plan as any).history = historyByVisit.get(Number(plan.id)) ?? [];
+    for (const { data: plan } of data) {
+      plan.history = historyByVisit.get(Number(plan.id)) ?? [];
     }
-    const settings = await this.visitDateTimeSettings(hostId);
     return {
       customer: this.formatVisitResponse(customer.toJSON(), settings),
-      visits: this.formatVisitResponse(data, settings),
+      visits: data.map(({ data: plan, settings: visitSettings }) => this.formatVisitResponse(plan, visitSettings)),
       pagination: {
         total: result.count,
         page,
@@ -1345,7 +1560,16 @@ export class VisitPlanService {
       1,
       [['id', 'DESC']]
     );
-    const visit: any = result.rows[0]?.toJSON() ?? plan.toJSON();
+    const settings = await this.visitDateTimeSettings(user.hostId);
+    const row = result.rows[0];
+    const rowData: { data: Record<string, unknown>; settings: HostDateTimeSettings } = row
+      ? this.visitRow(row, settings)
+      : {
+          data: { ...plan.toJSON() },
+          settings: await this.settingsForVisit(user.hostId, plan.beatPlanId, settings),
+        };
+    const { data: visit, settings: visitSettings } = rowData;
+    if (!row && plan.beatPlanId != null) visit.timeZone = visitSettings.timeZone;
     const history = await visitPlanRepository.getHistory(user.hostId, visitId);
     let checkInVisit = null;
     if (plan.checkInVisitId) {
@@ -1356,7 +1580,6 @@ export class VisitPlanService {
           plan.checkInVisitId
         ))?.toJSON() ?? null;
     }
-    const settings = await this.visitDateTimeSettings(user.hostId);
     const response = this.formatVisitResponse(
       {
         visit,
@@ -1367,7 +1590,9 @@ export class VisitPlanService {
       },
       settings
     );
-    this.preserveUnixScheduledDate(response.visit as Record<string, unknown>, visit);
+    response.visit = this.formatVisitResponse(visit, visitSettings);
+    response.history = this.formatVisitResponse(history.map((entry) => entry.toJSON()), visitSettings);
+    this.preserveUnixScheduledDate(response.visit, visit);
     return response;
   }
 
@@ -1387,6 +1612,7 @@ export class VisitPlanService {
 
     let plan = null;
     const explicitPlanId = this.toPositiveInteger(visit.visitPlanId);
+    if (visit.visitPlanId !== undefined && !explicitPlanId) return;
     if (explicitPlanId) {
       plan = await visitPlanRepository.findById(hostId, explicitPlanId, transaction, true);
       if (
@@ -1400,12 +1626,18 @@ export class VisitPlanService {
     } else {
       const settings = await getHostDateTimeSettings(hostId);
       const timeZone = moment.tz.zone(settings.timeZone) ? settings.timeZone : 'UTC';
-      const scheduledDate = moment.tz(checkInAt * 1000, timeZone).startOf('day').unix();
+      const zones = await this.beatTimeZones(hostId, transaction);
       const candidates = await visitPlanRepository.findEligibleForCheckIn(
         hostId,
         customerId,
         assignedUserId,
-        scheduledDate,
+        [
+          { timeZone: null, scheduledDate: moment.tz(checkInAt * 1000, timeZone).startOf('day').unix() },
+          ...zones.map((zone) => ({
+            timeZone: zone,
+            scheduledDate: moment.tz(checkInAt * 1000, zone).startOf('day').unix(),
+          })),
+        ],
         transaction
       );
       if (candidates.length !== 1) return;
@@ -1456,6 +1688,7 @@ export class VisitPlanService {
     const customerId = this.toPositiveInteger(visit.customerId);
     const assignedUserId = this.toPositiveInteger(visit.userId);
     const explicitPlanId = this.toPositiveInteger(visit.visitPlanId);
+    if (visit.visitPlanId !== undefined && !explicitPlanId) return;
     let plan: Awaited<ReturnType<typeof visitPlanRepository.findById>>;
     if (explicitPlanId) {
       if (!customerId || !assignedUserId) return;

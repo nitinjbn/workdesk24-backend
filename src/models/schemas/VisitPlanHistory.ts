@@ -4,9 +4,12 @@ import { BaseModel } from '../../shared/types/base.types';
 export type VisitPlanEventType =
   | 'VISIT_SCHEDULED'
   | 'VISIT_RESCHEDULED'
+  | 'VISIT_BEAT_RECONCILED'
   | 'VISIT_CHECKED_IN'
   | 'VISIT_COMPLETED'
   | 'VISIT_CANCELLED';
+
+export type VisitPlanActorType = 'USER' | 'SYSTEM';
 
 export interface VisitPlanHistoryAttributes extends BaseModel {
   hostId: number;
@@ -18,7 +21,8 @@ export interface VisitPlanHistoryAttributes extends BaseModel {
   oldScheduledTime?: string | null;
   newScheduledTime?: string | null;
   remarks?: string | null;
-  performedBy: number;
+  performedBy: number | null;
+  actorType: VisitPlanActorType;
   eventAt: number;
 }
 
@@ -34,6 +38,7 @@ interface VisitPlanHistoryCreationAttributes
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
+    | 'actorType'
   > {}
 
 class VisitPlanHistory
@@ -50,15 +55,22 @@ class VisitPlanHistory
   public oldScheduledTime?: string | null;
   public newScheduledTime?: string | null;
   public remarks?: string | null;
-  public performedBy!: number;
+  public performedBy!: number | null;
+  public actorType!: VisitPlanActorType;
   public eventAt!: number;
   public createdAt!: number;
   public updatedAt!: number;
   public isDeleted!: number;
   public deletedAt?: number | null;
 
+  public toJSON<T extends VisitPlanHistoryAttributes>(): T {
+    const result = super.toJSON<T>();
+    Reflect.deleteProperty(result, 'actorType');
+    return result;
+  }
+
   public static associate(models: any): void {
-    VisitPlanHistory.belongsTo(models.VisitPlan, { foreignKey: 'visitId', as: 'visit' });
+    VisitPlanHistory.belongsTo(models.VisitPlan, { foreignKey: 'visitId', as: 'visit', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
   }
 }
 
@@ -75,7 +87,8 @@ export function initVisitPlanHistory(sequelize: Sequelize): typeof VisitPlanHist
           'VISIT_RESCHEDULED',
           'VISIT_CHECKED_IN',
           'VISIT_COMPLETED',
-          'VISIT_CANCELLED'
+          'VISIT_CANCELLED',
+          'VISIT_BEAT_RECONCILED'
         ),
         allowNull: false,
       },
@@ -84,7 +97,8 @@ export function initVisitPlanHistory(sequelize: Sequelize): typeof VisitPlanHist
       oldScheduledTime: { type: DataTypes.STRING(5), allowNull: true },
       newScheduledTime: { type: DataTypes.STRING(5), allowNull: true },
       remarks: { type: DataTypes.TEXT, allowNull: true },
-      performedBy: { type: DataTypes.BIGINT, allowNull: false },
+      performedBy: { type: DataTypes.BIGINT, allowNull: true },
+      actorType: { type: DataTypes.ENUM('USER', 'SYSTEM'), allowNull: false, defaultValue: 'USER' },
       eventAt: { type: DataTypes.BIGINT, allowNull: false },
       createdAt: { type: DataTypes.BIGINT, allowNull: false },
       updatedAt: { type: DataTypes.BIGINT, allowNull: true },
@@ -95,6 +109,14 @@ export function initVisitPlanHistory(sequelize: Sequelize): typeof VisitPlanHist
       sequelize,
       tableName: 'wd_customer_visit_plan_history',
       timestamps: false,
+      validate: {
+        validActor() {
+          if ((this.actorType === 'USER' && this.performedBy == null) ||
+              (this.actorType === 'SYSTEM' && this.performedBy != null)) {
+            throw new Error('USER history requires a user and SYSTEM history must not have a user');
+          }
+        },
+      },
       indexes: [
         { fields: ['hostId', 'visitId', 'eventAt'] },
         { fields: ['hostId', 'customerId', 'eventAt'] },

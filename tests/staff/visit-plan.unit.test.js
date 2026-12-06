@@ -10,7 +10,12 @@ const applicationDb = require('../../src/models').sequelize;
 const visitNotificationModule = require('../../src/modules/notifications/visit/visitNotificationService');
 const visitNotifications = visitNotificationModule.default;
 const { VisitNotificationService } = visitNotificationModule;
-test.before(() => test.mock.method(applicationDb, 'query', async () => { throw new Error('Unexpected shared database query'); }));
+test.before(() => {
+  test.mock.method(applicationDb, 'query', async () => { throw new Error('Unexpected shared database query'); });
+  const repository = require('../../src/modules/staff/repositories/visit-plan.repository').default;
+  test.mock.method(repository, 'beatTimeZones', async () => []);
+  test.mock.method(repository, 'beatTimeZone', async () => ({ timeZone: 'UTC' }));
+});
 test.after(() => applicationDb.close());
 
 test('Visit Plan scheduled date is parsed strictly in host timezone', () => {
@@ -921,6 +926,22 @@ async function prepareMoveFixture(t, assignedUserId = 43, assignments) {
   return fixture;
 }
 
+for (const method of ['reschedule', 'rescheduleV2']) {
+  test(`${method} preserves a generated Visit Plan's Beat references`, async (t) => {
+    const fixture = await prepareMoveFixture(t);
+    Object.assign(fixture.getState().plans[0], { beatPlanId: 100, beatPlanOccurrenceId: 102 });
+    await visitPlanService[method](permissionActor, {
+      ...moveInput,
+      assignedUserId: 43,
+      ...(method === 'reschedule' ? { idempotencyKey: undefined } : {}),
+    });
+    const plan = fixture.getState().plans[0];
+    assert.equal(plan.beatPlanId, 100);
+    assert.equal(plan.beatPlanOccurrenceId, 102);
+    assert.equal(plan.rescheduleRevision, 1);
+  });
+}
+
 test('Self scheduling needs no rules, including for a non-field-app actor', async (t) => {
   const fixture = assignmentFixture(t);
   fixture.permissions.clear();
@@ -1491,6 +1512,37 @@ test('Details formats the visit, linked check-in and event history', async (t) =
   assert.equal(result.checkInVisit.checkInLatitude, '28.61000000');
   assert.equal(result.customer.id, 125);
   assert.equal(result.assignedUser.id, 42);
+});
+
+test('Manual Visit Plan details and customer history retain the existing response fields', async (t) => {
+  const fixture = assignmentFixture(t);
+  const db = require('../../src/models');
+  const plan = db.VisitPlan.build({
+    id: 501, hostId: 1, customerId: 125, assignedUserId: 42, scheduledDate: 1795669200,
+    status: 'SCHEDULED', createdBy: 1, createdAt: 1795673700, isDeleted: 0,
+    beatPlanId: null, beatPlanOccurrenceId: null,
+  });
+  const event = db.VisitPlanHistory.build({
+    hostId: 1, visitId: 501, customerId: 125, eventType: 'VISIT_SCHEDULED',
+    performedBy: 1, actorType: 'USER', eventAt: 1795673700, createdAt: 1795673700, isDeleted: 0,
+  });
+  t.mock.method(fixture.plans, 'findById', async () => plan);
+  t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [plan], count: 1 }));
+  t.mock.method(fixture.plans, 'getHistory', async () => [event]);
+  t.mock.method(fixture.plans, 'getHistoryForVisitIds', async () => [event]);
+  t.mock.method(fixture.plans, 'resolveCustomer', async () => ({ id: 125, toJSON: () => ({ id: 125 }) }));
+
+  const details = await visitPlanService.details(assignmentAdmin, { visitId: 501 });
+  const history = await visitPlanService.customerHistory(assignmentAdmin, { customerId: 125 });
+  for (const visit of [details.visit, history.visits[0]]) {
+    assert.equal('beatPlanId' in visit, false);
+    assert.equal('beatPlanOccurrenceId' in visit, false);
+    assert.equal(visit.id, 501);
+  }
+  for (const entry of [details.history[0], history.visits[0].history[0]]) {
+    assert.equal('actorType' in entry, false);
+    assert.equal(entry.performedBy, 1);
+  }
 });
 
 test('Details allows the assigned field officer when the stored assignee ID is a string', async (t) => {

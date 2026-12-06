@@ -23,6 +23,7 @@ import geoFencingRoutes from './geo-fencing.routes';
 import taskRoutes from './tasks.routes';
 import teamRoutes from './teams.routes';
 import visitRoutes from './visits.routes';
+import beatPlanRoutes from './beat-plans.routes';
 import { apiLogRouteContext } from '../../../modules/api-logs';
 import { requireSupportReadOnlyPolicy } from '../../../shared/middleware/support-access.middleware';
 
@@ -88,5 +89,6 @@ router.use(apiLogRouteContext('admin', 'geo-fencing'), geoFencingRoutes);
 router.use('/tasks', apiLogRouteContext('admin', 'tasks'), taskRoutes);
 router.use('/teams', apiLogRouteContext('admin', 'teams'), teamRoutes);
 router.use('/visits', apiLogRouteContext('admin', 'visits'), visitRoutes);
+router.use('/beat-plans', apiLogRouteContext('admin', 'visits'), beatPlanRoutes);
 
 export default router;

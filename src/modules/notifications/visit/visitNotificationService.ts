@@ -37,7 +37,7 @@ export class VisitNotificationService {
 
   async notifyVisitScheduled(
     visit: VisitPlanNotificationDetails,
-    actorUserId: number
+    actorUserId: number | null
   ): Promise<void> {
     if (visit.assignedUserId === actorUserId) return;
     await this.notifyAssignee(visit, actorUserId, 'VISIT_SCHEDULED');
@@ -45,7 +45,7 @@ export class VisitNotificationService {
 
   async notifyVisitRescheduled(
     visit: VisitPlanNotificationDetails,
-    actorUserId: number
+    actorUserId: number | null
   ): Promise<void> {
     if (visit.assignedUserId === actorUserId) return;
     await this.notifyAssignee(visit, actorUserId, 'VISIT_RESCHEDULED');
@@ -53,7 +53,7 @@ export class VisitNotificationService {
 
   private async notifyAssignee(
     visit: VisitPlanNotificationDetails,
-    actorUserId: number,
+    actorUserId: number | null,
     event: VisitNotificationEvent
   ): Promise<void> {
     const context = {
@@ -72,15 +72,17 @@ export class VisitNotificationService {
       }
 
       let assignedByName: string | null = null;
-      try {
-        const actor = await this.visits.findUser(visit.hostId, actorUserId, undefined, false);
-        const name = typeof actor?.name === 'string' ? actor.name.trim() : '';
-        assignedByName = name || null;
-      } catch (error) {
-        logger.warn('Unable to load visit assigner name for push notification', {
-          ...context,
-          errorType: error instanceof Error ? error.name : 'UnknownError',
-        });
+      if (actorUserId !== null) {
+        try {
+          const actor = await this.visits.findUser(visit.hostId, actorUserId, undefined, false);
+          const name = typeof actor?.name === 'string' ? actor.name.trim() : '';
+          assignedByName = name || null;
+        } catch (error) {
+          logger.warn('Unable to load visit assigner name for push notification', {
+            ...context,
+            errorType: error instanceof Error ? error.name : 'UnknownError',
+          });
+        }
       }
 
       const notificationId = CommonUtil.generateUUID();

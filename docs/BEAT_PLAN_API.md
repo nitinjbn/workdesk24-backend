@@ -1,0 +1,103 @@
+# Beat Plan management API
+
+All endpoints are POST and require authentication. Admin endpoints are under
+`/api/v1/admin/beat-plans` and require the existing admin role and CSRF
+protection. App endpoints are under `/api/v1/app/beat-plans`; employees can
+only read plans assigned to their authenticated user ID. Host and actor come
+from authentication, never the request body. Responses use
+`{ "success": true, "message": "...", "data": { ... } }`.
+
+| Admin endpoint | Body | Data |
+| --- | --- | --- |
+| `/create` | `{name, assignedUserId, schedules}` | `{beatPlan}` |
+| `/list` | `{page?, limit?, filters?: {status?, assignedUserId?, search?}}` | `{beatPlans, pagination}` |
+| `/detail` | `{beatPlanId}` | `{beatPlan}` |
+| `/update` | `{beatPlanId, name?, assignedUserId?}` | `{beatPlan, affectedVisitCount}` |
+| `/pause` | `{beatPlanId}` | `{beatPlan}` |
+| `/resume` | `{beatPlanId, effectiveDate}` | `{beatPlan, generationNotBefore}` |
+| `/cancel` | `{beatPlanId, remarks?}` | `{beatPlan, affectedVisitCount}` |
+| `/schedules/add` | `{beatPlanId, schedule}` | `{schedule}` |
+| `/schedules/update` | `{beatPlanId, scheduleId, effectiveDate, recurrenceType?, dayOfWeek?, intervalDays?, endDate?, scheduledTime?}` | `{schedule, revision, affectedVisitCount}` |
+| `/schedules/set-enabled` | `{beatPlanId, scheduleId, isEnabled}` | `{schedule, affectedVisitCount}` |
+| `/schedules/delete` | `{beatPlanId, scheduleId}` | `{schedule, affectedVisitCount}` |
+| `/customers/add` | `{beatPlanId, scheduleId, customerIds}` | `{customers}` |
+| `/customers/remove` | `{beatPlanId, scheduleId, customerIds}` | `{customers, affectedVisitCount}` |
+| `/customers/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{customers, pagination}` |
+
+App exposes only `/list`, `/detail` and `/customers/list`, with the same
+request and response shapes. An app list's assignee is always the
+authenticated employee, regardless of any supplied assignee filter. Detail
+includes non-deleted schedules and their non-deleted revisions in effective
+date/ID order. Customer lists contain membership records with a `customer`
+object. Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
+limit to 20, and limit is at most 100. IDs must be positive JSON integers.
+
+A schedule is `{recurrenceType, dayOfWeek?, intervalDays?, startDate,
+endDate?, scheduledTime?, customerIds}`. WEEKLY requires ISO weekday 1–7 and
+no interval; INTERVAL requires a positive integer interval and no weekday.
+Changing recurrence type requires clearing the old type's field with `null`.
+Each schedule requires 1–500 distinct same-host customers; a create request
+requires 1–50 schedules. End date cannot precede start date. Date inputs are
+strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
+null. Stored dates and date fields in responses are Unix seconds at local
+midnight. `isEnabled` is a JSON boolean.
+
+Schedule updates create a complete revision; they do not overwrite the
+original schedule configuration or immutable `startDate` anchor. Effective
+dates cannot be in the past and dates before the schedule start are normalized
+to its start. When revisions share an effective date, the higher ID wins.
+Resume also requires a non-past effective date. Pause preserves existing visits.
+The parent plan is locked for membership changes and activation checks. A
+customer cannot belong to multiple enabled schedules of an active plan;
+different plans remain independent. Reactivating a paused plan or enabling a
+schedule fails if that would violate the rule. Removing and re-adding a
+customer creates a new membership and never reactivates a cancelled visit.
+
+## Generation and reconciliation
+
+Creating an active Beat Plan or adding an enabled schedule to one immediately
+generates eligible visits for the rolling window in the same transaction.
+Adding a schedule while the plan is paused defers generation until resume.
+
+The maintenance scheduler registers `generate-beat-plans` daily at 04:00
+Asia/Kolkata. A running scheduler, maintenance worker and Redis are required.
+It generates today and the next 29 calendar days in each plan's timezone;
+missed past dates are not backfilled. Failures are retried by BullMQ.
+
+Schedule changes apply from their effective date. Eligible generated visits
+are reconciled, except individually rescheduled visits, whose dates and times
+are preserved. Disabling or deleting a schedule cancels eligible generated
+visits except individually rescheduled visits. Adding customers generates
+eligible visits; removing customers cancels their eligible generated visits,
+including individually rescheduled ones. Previously cancelled combinations
+are never reactivated; later recurrence dates can generate normally.
+Employee reassignment updates eligible generated visits without changing
+individual dates or times. Pause stops generation and preserves visits;
+resume starts no earlier than its required effective date. Cancellation stops
+generation and cancels eligible generated visits, including individually
+rescheduled ones. Manual, historical, completed and in-progress visits are
+not modified. Timed visits remain eligible until their scheduled local time;
+untimed visits remain eligible through their local day.
+
+`affectedVisitCount` counts existing visits changed by that operation, not
+newly generated visits. Reconciliation writes SYSTEM history and sends
+applicable notifications after commit without inventing a user actor.
+
+## Generated Visit Plan timezone and sync
+
+Manual visits retain the host's current timezone. Generated visits use the
+linked Beat Plan's timezone snapshot for dates, times, rescheduling, history,
+list labels and dashboard counts. A generated visit row includes `timeZone`;
+the existing top-level `hostTimeZone` remains the host's current timezone.
+Dashboard date filters apply in each visit's effective timezone, while
+`todayPerformance.date` remains the host-local date. Generated rescheduling
+rejects local times that do not exist because of a timezone transition.
+Ambiguous repeated local times use their first occurrence.
+
+For reliable Android sync, include the selected `visitPlanId` on check-in and
+completion records. Without it, check-in links only when exactly one scheduled
+candidate matches the check-in instant in its own timezone; zero or multiple
+matches remain unlinked. Completion without an explicit ID uses an existing
+linked check-in. An invalid explicit ID does not fall back to implicit matching.
+Omit `visitPlanId` when no visit is selected; an explicitly supplied `null`
+is treated as invalid rather than as an implicit-match request.

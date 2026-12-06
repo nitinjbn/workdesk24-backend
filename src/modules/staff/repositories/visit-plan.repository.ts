@@ -1,5 +1,6 @@
 import { FindAndCountOptions, Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
 import {
+  BeatPlan,
   Customer,
   CustomerUserAssignment,
   User,
@@ -14,22 +15,60 @@ import type { VisitPlanRescheduleOperationCreationAttributes } from '../../../mo
 import type { VisitDashboardAggregate, VisitDashboardScope } from '../types/visit-dashboard.types';
 
 export class VisitPlanRepository {
+  async beatTimeZones(hostId: number, transaction?: Transaction) {
+    return BeatPlan.findAll({
+      attributes: ['timeZone'],
+      where: { hostId },
+      group: ['timeZone'],
+      raw: true,
+      transaction,
+    });
+  }
+
+  async beatTimeZone(hostId: number, beatPlanId: number, transaction?: Transaction) {
+    return BeatPlan.findOne({
+      attributes: ['timeZone'],
+      where: { hostId, id: beatPlanId },
+      transaction,
+      raw: true,
+    });
+  }
+
   async dashboard(scope: VisitDashboardScope): Promise<VisitDashboardAggregate[]> {
-    const range = [
+    let range = [
       scope.startUnix === null ? null : 'p.scheduledDate >= :startUnix',
       scope.endUnix === null ? null : 'p.scheduledDate < :endUnix',
     ].filter(Boolean).join(' AND ') || '1 = 1';
-    const today = 'p.scheduledDate = :today';
+    let today = 'p.scheduledDate = :today';
+    let overdue = `(p.scheduledDate < :today OR
+        (p.scheduledDate = :today AND p.scheduledTime IS NOT NULL AND p.scheduledTime < :nowTime))`;
+    let upcoming = 'p.scheduledDate > :today';
+    if (scope.beatZones?.length) {
+      const branches = scope.beatZones.map((zone) => ({
+        ...zone,
+        selector: `b.timeZone = ${sequelize.escape(zone.timeZone)}`,
+      }));
+      const combine = (manual: string, generated: (zone: typeof branches[number]) => string) =>
+        `((p.beatPlanId IS NULL AND (${manual})) OR ${branches.map((zone) =>
+          `(${zone.selector} AND (${generated(zone)}))`
+        ).join(' OR ')})`;
+      range = combine(range, (zone) => [
+        zone.startUnix === null ? null : `p.scheduledDate >= ${sequelize.escape(zone.startUnix)}`,
+        zone.endUnix === null ? null : `p.scheduledDate < ${sequelize.escape(zone.endUnix)}`,
+      ].filter(Boolean).join(' AND ') || '1 = 1');
+      today = combine(today, (zone) => `p.scheduledDate = ${sequelize.escape(zone.today)}`);
+      overdue = combine(overdue, (zone) => `(p.scheduledDate < ${sequelize.escape(zone.today)} OR
+        (p.scheduledDate = ${sequelize.escape(zone.today)} AND p.scheduledTime IS NOT NULL AND p.scheduledTime ${zone.includeEqual ? '<' : '<='} ${sequelize.escape(zone.nowTime)}))`);
+      upcoming = combine(upcoming, (zone) => `p.scheduledDate > ${sequelize.escape(zone.today)}`);
+    }
     const counts = {
       planned: "p.status != 'CANCELLED'",
       cancelled: "p.status = 'CANCELLED'",
       completed: "p.status = 'COMPLETED'",
       inProgress: "p.status = 'IN_PROGRESS'",
       pending: "p.status = 'SCHEDULED'",
-      overdue: `p.status IN ('SCHEDULED', 'IN_PROGRESS') AND
-        (p.scheduledDate < :today OR
-        (p.scheduledDate = :today AND p.scheduledTime IS NOT NULL AND p.scheduledTime < :nowTime))`,
-      upcoming: "p.status = 'SCHEDULED' AND p.scheduledDate > :today",
+      overdue: `p.status IN ('SCHEDULED', 'IN_PROGRESS') AND ${overdue}`,
+      upcoming: `p.status = 'SCHEDULED' AND ${upcoming}`,
     };
     const todayCounts = {
       todayPlanned: '1 = 1',
@@ -66,6 +105,7 @@ export class VisitPlanRepository {
         ${aggregate(counts, range)},
         ${aggregate(todayCounts, today)}
       FROM wd_customer_visit_plans p
+      ${scope.beatZones?.length ? 'LEFT JOIN wd_beat_plans b ON b.id = p.beatPlanId AND b.hostId = p.hostId' : ''}
       LEFT JOIN wd_users u ON u.id = p.assignedUserId AND u.hostId = :hostId AND u.isDeleted = 0
       WHERE ${conditions.join('\nAND ')}
       GROUP BY p.assignedUserId, u.name, u.profileImageUrl
@@ -193,6 +233,13 @@ export class VisitPlanRepository {
   ) {
     const include: unknown[] = [
       {
+        model: BeatPlan,
+        as: 'beatPlan',
+        attributes: ['timeZone'],
+        required: false,
+        where: { hostId },
+      },
+      {
         model: User,
         as: 'assignedUser',
         attributes: ['id', 'name', 'employeeCode'],
@@ -266,7 +313,7 @@ export class VisitPlanRepository {
     hostId: number,
     customerId: number,
     assignedUserId: number,
-    scheduledDate: number,
+    dates: { timeZone: string | null; scheduledDate: number }[],
     transaction?: Transaction
   ) {
     return VisitPlan.findAll({
@@ -274,7 +321,12 @@ export class VisitPlanRepository {
         hostId,
         customerId,
         assignedUserId,
-        scheduledDate,
+        [Op.or]: dates.map(({ timeZone, scheduledDate }) => ({
+          scheduledDate,
+          beatPlanId: timeZone === null ? null : {
+            [Op.in]: sequelize.literal(`(SELECT id FROM wd_beat_plans WHERE hostId = ${sequelize.escape(hostId)} AND timeZone = ${sequelize.escape(timeZone)})`),
+          },
+        })),
         status: 'SCHEDULED',
         isDeleted: 0,
       },

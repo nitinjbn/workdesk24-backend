@@ -15,6 +15,14 @@ export interface VisitDashboardScope {
   teamId: number | null;
   userId: number | null;
   customerId: number | null;
+  beatZones?: Array<{
+    timeZone: string;
+    startUnix: number | null;
+    endUnix: number | null;
+    today: number;
+    nowTime: string;
+    includeEqual: boolean;
+  }>;
 }
 
 export interface VisitDashboardCounts {

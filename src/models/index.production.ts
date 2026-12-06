@@ -83,6 +83,11 @@ import { initHostFeatures } from './schemas/HostFeatures';
 import { initVisitPlan } from './schemas/VisitPlan';
 import { initVisitPlanHistory } from './schemas/VisitPlanHistory';
 import { initVisitPlanRescheduleOperation } from './schemas/VisitPlanRescheduleOperation';
+import { initBeatPlan } from './schemas/BeatPlan';
+import { initBeatPlanSchedule } from './schemas/BeatPlanSchedule';
+import { initBeatPlanCustomer } from './schemas/BeatPlanCustomer';
+import { initBeatPlanOccurrence } from './schemas/BeatPlanOccurrence';
+import { initBeatPlanScheduleRevision } from './schemas/BeatPlanScheduleRevision';
 
 dotenv.config();
 
@@ -151,6 +156,11 @@ const HostFeatures = initHostFeatures(sequelize);
 const VisitPlan = initVisitPlan(sequelize);
 const VisitPlanHistory = initVisitPlanHistory(sequelize);
 const VisitPlanRescheduleOperation = initVisitPlanRescheduleOperation(sequelize);
+const BeatPlan = initBeatPlan(sequelize);
+const BeatPlanSchedule = initBeatPlanSchedule(sequelize);
+const BeatPlanCustomer = initBeatPlanCustomer(sequelize);
+const BeatPlanOccurrence = initBeatPlanOccurrence(sequelize);
+const BeatPlanScheduleRevision = initBeatPlanScheduleRevision(sequelize);
 const RolePermission = initRolePermission(sequelize);
 const UserPermission = initUserPermission(sequelize);
 const User = initUser(sequelize);
@@ -299,6 +309,11 @@ const db: any = {
   VisitPlan,
   VisitPlanHistory,
   VisitPlanRescheduleOperation,
+  BeatPlan,
+  BeatPlanSchedule,
+  BeatPlanCustomer,
+  BeatPlanOccurrence,
+  BeatPlanScheduleRevision,
 };
 
 // Setup associations
@@ -428,6 +443,11 @@ export {
   VisitPlan,
   VisitPlanHistory,
   VisitPlanRescheduleOperation,
+  BeatPlan,
+  BeatPlanSchedule,
+  BeatPlanCustomer,
+  BeatPlanOccurrence,
+  BeatPlanScheduleRevision,
 };
 
 export default db;

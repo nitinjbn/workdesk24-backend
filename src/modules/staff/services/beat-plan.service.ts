@@ -1,0 +1,402 @@
+import moment from 'moment-timezone';
+import { Op, Transaction, WhereOptions } from 'sequelize';
+import type BeatPlan from '../../../models/schemas/BeatPlan';
+import type BeatPlanSchedule from '../../../models/schemas/BeatPlanSchedule';
+import type { BeatPlanStatus } from '../../../models/schemas/BeatPlan';
+import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import { createConfiguredError } from '../../../shared/utils/error.util';
+import beatPlanRepository, { BeatPlanRepository } from '../repositories/beat-plan.repository';
+import generationService, { BeatPlanGenerationService } from './beat-plan-generation.service';
+import reconciliationService, { BeatPlanReconciliationService } from './beat-plan-reconciliation.service';
+
+export interface BeatActor {
+  id: number;
+  hostId: number;
+  scope: 'admin' | 'app';
+  isAdmin: boolean;
+}
+
+type Body = Record<string, unknown>;
+type Recurrence = {
+  recurrenceType: 'WEEKLY' | 'INTERVAL';
+  dayOfWeek: number | null;
+  intervalDays: number | null;
+  endDate: number | null;
+  scheduledTime: string | null;
+};
+
+const fail = (message: string, status = 400) =>
+  createConfiguredError('BEAT_PLAN_ERROR', message, status,
+    status === 409 ? 'BEAT_PLAN_CONFLICT' : status === 404 ? 'NOT_FOUND' : status === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR');
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+function id(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw fail(`${name} must be a positive integer`);
+  return value;
+}
+
+function object(value: unknown, name: string): Body {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail(`${name} must be an object`);
+  return value as Body;
+}
+
+function customerIds(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || value.length > 500) throw fail('customerIds must contain 1 to 500 IDs');
+  const ids = value.map((item) => id(item, 'customerId'));
+  if (new Set(ids).size !== ids.length) throw fail('customerIds must be unique');
+  return ids;
+}
+
+function date(value: unknown, name: string, zone: string): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw fail(`${name} must be YYYY-MM-DD`);
+  const parsed = moment.tz(value, 'YYYY-MM-DD', true, zone);
+  if (!parsed.isValid() || parsed.format('YYYY-MM-DD') !== value) throw fail(`Invalid ${name}`);
+  return parsed.startOf('day').unix();
+}
+
+function pageOptions(body: Body) {
+  const page = body.page === undefined ? 1 : id(body.page, 'page');
+  const limit = body.limit === undefined ? 20 : id(body.limit, 'limit');
+  if (limit > 100) throw fail('limit must not exceed 100');
+  return { page, limit };
+}
+
+function pagination(page: number, limit: number, total: number) {
+  return { page, limit, total, totalPages: Math.ceil(total / limit) };
+}
+
+function name(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) {
+    throw fail('name must contain 1 to 100 characters');
+  }
+  return value.trim();
+}
+
+function recurrence(body: Body, zone: string, startDate: number): Recurrence {
+  const recurrenceType = body.recurrenceType;
+  if (recurrenceType !== 'WEEKLY' && recurrenceType !== 'INTERVAL') throw fail('Invalid recurrenceType');
+  const weekday = body.dayOfWeek ?? null;
+  const interval = body.intervalDays ?? null;
+  if (recurrenceType === 'WEEKLY' && (typeof weekday !== 'number' || !Number.isInteger(weekday) || weekday < 1 || weekday > 7 || interval !== null)) {
+    throw fail('WEEKLY requires dayOfWeek 1 to 7 and no intervalDays');
+  }
+  if (recurrenceType === 'INTERVAL' && (typeof interval !== 'number' || !Number.isSafeInteger(interval) || interval <= 0 || interval > 2147483647 || weekday !== null)) {
+    throw fail('INTERVAL requires positive intervalDays and no dayOfWeek');
+  }
+  const endDate = body.endDate == null ? null : date(body.endDate, 'endDate', zone);
+  if (endDate !== null && endDate < startDate) throw fail('endDate must not precede startDate');
+  const rawTime = body.scheduledTime ?? null;
+  if (rawTime !== null && (typeof rawTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime))) {
+    throw fail('scheduledTime must be HH:mm or null');
+  }
+  const scheduledTime = typeof rawTime === 'string' ? rawTime : null;
+  return { recurrenceType, dayOfWeek: weekday as number | null, intervalDays: interval as number | null, endDate, scheduledTime };
+}
+
+export class BeatPlanService {
+  constructor(
+    private readonly repo: BeatPlanRepository = beatPlanRepository,
+    private readonly settings = getHostDateTimeSettings,
+    private readonly generation: BeatPlanGenerationService = generationService,
+    private readonly reconciliation: BeatPlanReconciliationService = reconciliationService
+  ) {}
+
+  private requireActor(actor: BeatActor, write = false) {
+    id(actor.hostId, 'hostId');
+    id(actor.id, 'actor id');
+    if ((write && actor.scope !== 'admin') || (actor.scope === 'admin' && !actor.isAdmin)) {
+      throw fail('Admin access required', 403);
+    }
+  }
+
+  private async plan(actor: BeatActor, beatPlanId: unknown, transaction?: Transaction) {
+    const plan = await this.repo.findPlan(actor.hostId, id(beatPlanId, 'beatPlanId'),
+      actor.scope === 'app' ? actor.id : undefined, transaction);
+    if (!plan) throw fail('Beat Plan not found', 404);
+    return plan;
+  }
+
+  private async schedule(actor: BeatActor, plan: BeatPlan, scheduleId: unknown, transaction?: Transaction) {
+    const schedule = await this.repo.findSchedule(actor.hostId, Number(plan.id), id(scheduleId, 'scheduleId'), transaction);
+    if (!schedule) throw fail('Beat Plan schedule not found', 404);
+    return schedule;
+  }
+
+  private async write<T>(actor: BeatActor, beatPlanId: unknown, work: (plan: BeatPlan, transaction: Transaction) => Promise<T>): Promise<T> {
+    this.requireActor(actor, true);
+    return this.repo.transaction(async (transaction) => {
+      if (!await this.repo.findUser(actor.hostId, actor.id, transaction)) throw fail('Actor not found', 403);
+      const plan = await this.plan(actor, beatPlanId, transaction);
+      if (plan.status === 'CANCELLED') throw fail('Cancelled Beat Plans cannot be changed', 409);
+      return work(plan, transaction);
+    });
+  }
+
+  private async checkCustomers(actor: BeatActor, plan: BeatPlan, schedule: BeatPlanSchedule, ids: number[], transaction: Transaction, enabling = false) {
+    if (!ids.length) return;
+    if ((await this.repo.findCustomers(actor.hostId, ids, transaction)).length !== ids.length) throw fail('One or more customers were not found', 404);
+    if (plan.status === 'ACTIVE' && (enabling || Number(schedule.isEnabled) === 1) &&
+      (await this.repo.conflictingMemberships(actor.hostId, Number(plan.id), ids, transaction, Number(schedule.id))).length) {
+      throw fail('Customer already belongs to another active schedule in this Beat Plan', 409);
+    }
+  }
+
+  private async checkAllMemberships(actor: BeatActor, plan: BeatPlan, transaction: Transaction) {
+    if (await this.repo.hasDuplicateActiveMemberships(actor.hostId, Number(plan.id), transaction)) {
+      throw fail('Customer belongs to multiple active schedules in this Beat Plan', 409);
+    }
+  }
+
+  private async addSchedule(actor: BeatActor, plan: BeatPlan, input: unknown, transaction: Transaction) {
+    const body = object(input, 'schedule');
+    const startDate = date(body.startDate, 'startDate', plan.timeZone);
+    const config = recurrence(body, plan.timeZone, startDate);
+    const ids = customerIds(body.customerIds);
+    const now = nowSeconds();
+    const schedule = await this.repo.createSchedule({
+      hostId: actor.hostId, beatPlanId: Number(plan.id), startDate, ...config, createdAt: now, updatedAt: now,
+    }, transaction);
+    await this.checkCustomers(actor, plan, schedule, ids, transaction);
+    await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, now, transaction);
+    return schedule;
+  }
+
+  async create(actor: BeatActor, body: Body) {
+    this.requireActor(actor, true);
+    const planName = name(body.name);
+    const assignedUserId = id(body.assignedUserId, 'assignedUserId');
+    if (!Array.isArray(body.schedules) || !body.schedules.length || body.schedules.length > 50) throw fail('schedules must contain 1 to 50 schedules');
+    const timeZone = (await this.settings(actor.hostId)).timeZone;
+    if (!moment.tz.zone(timeZone)) throw fail('Host timezone is invalid');
+    return this.repo.transaction(async (transaction) => {
+      if (!await this.repo.findUser(actor.hostId, actor.id, transaction)) throw fail('Actor not found', 403);
+      if (!await this.repo.findUser(actor.hostId, assignedUserId, transaction)) throw fail('Employee not found', 404);
+      const now = nowSeconds();
+      const beatPlan = await this.repo.createPlan({ hostId: actor.hostId, name: planName, assignedUserId,
+        createdBy: actor.id, timeZone, createdAt: now, updatedAt: now }, transaction);
+      const schedules = [];
+      for (const item of body.schedules as unknown[]) schedules.push(await this.addSchedule(actor, beatPlan, item, transaction));
+      const created = [];
+      for (const schedule of schedules) {
+        created.push(...await this.generation.generateSchedule(beatPlan, schedule, now, transaction));
+      }
+      transaction.afterCommit(() => this.generation.notify(created));
+      return { beatPlan: { ...beatPlan.toJSON(), schedules } };
+    });
+  }
+
+  async list(actor: BeatActor, body: Body) {
+    this.requireActor(actor);
+    const { page, limit } = pageOptions(body);
+    const filters = body.filters === undefined ? {} : object(body.filters, 'filters');
+    const where: WhereOptions<BeatPlan> = {};
+    if (filters.status !== undefined) {
+      if (!['ACTIVE', 'PAUSED', 'CANCELLED'].includes(String(filters.status))) throw fail('Invalid status');
+      where.status = filters.status as BeatPlanStatus;
+    }
+    if (filters.assignedUserId !== undefined) where.assignedUserId = id(filters.assignedUserId, 'assignedUserId');
+    if (actor.scope === 'app') where.assignedUserId = actor.id;
+    if (filters.search !== undefined) {
+      if (typeof filters.search !== 'string' || filters.search.length > 100) throw fail('Invalid search');
+      where.name = { [Op.like]: `%${filters.search.replace(/[\\%_]/g, '\\$&')}%` };
+    }
+    const result = await this.repo.listPlans(actor.hostId, where, page, limit);
+    return { beatPlans: result.rows, pagination: pagination(page, limit, result.count) };
+  }
+
+  async detail(actor: BeatActor, body: Body) {
+    this.requireActor(actor);
+    return this.repo.transaction(async (transaction) => {
+      const plan = await this.plan(actor, body.beatPlanId, transaction);
+      const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
+      return { beatPlan: { ...plan.toJSON(), schedules } };
+    });
+  }
+
+  async update(actor: BeatActor, body: Body) {
+    if (body.name === undefined && body.assignedUserId === undefined) throw fail('name or assignedUserId is required');
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const update: { name?: string; assignedUserId?: number; updatedAt: number } = { updatedAt: nowSeconds() };
+      let affectedVisitCount = 0;
+      if (body.name !== undefined) update.name = name(body.name);
+      if (body.assignedUserId !== undefined) {
+        update.assignedUserId = id(body.assignedUserId, 'assignedUserId');
+        if (!await this.repo.findUser(actor.hostId, update.assignedUserId, transaction)) throw fail('Employee not found', 404);
+        if (update.assignedUserId !== Number(plan.assignedUserId)) {
+          const visits = await this.reconciliation.lockVisits(plan, transaction);
+          const result = await this.reconciliation.reassign(plan, visits, update.assignedUserId, update.updatedAt, transaction);
+          affectedVisitCount = result.count;
+          transaction.afterCommit(() => this.generation.notify(result.notifications));
+        }
+      }
+      await plan.update(update, { transaction });
+      return { beatPlan: plan, affectedVisitCount };
+    });
+  }
+
+  async pause(actor: BeatActor, body: Body) {
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.status !== 'ACTIVE') throw fail('Only active Beat Plans can be paused', 409);
+      await plan.update({ status: 'PAUSED', updatedAt: nowSeconds() }, { transaction });
+      return { beatPlan: plan };
+    });
+  }
+
+  async resume(actor: BeatActor, body: Body) {
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.status !== 'PAUSED') throw fail('Only paused Beat Plans can be resumed', 409);
+      const effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
+      if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
+      await this.checkAllMemberships(actor, plan, transaction);
+      await this.reconciliation.lockVisits(plan, transaction);
+      const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
+      await plan.update({ status: 'ACTIVE', generationNotBefore: effectiveDate, updatedAt: nowSeconds() }, { transaction });
+      const created = [];
+      for (const schedule of schedules) {
+        created.push(...await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction));
+      }
+      transaction.afterCommit(() => this.generation.notify(created));
+      return { beatPlan: plan, generationNotBefore: effectiveDate };
+    });
+  }
+
+  async cancel(actor: BeatActor, body: Body) {
+    if (body.remarks !== undefined && (typeof body.remarks !== 'string' || body.remarks.length > 1000)) throw fail('Invalid remarks');
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const now = nowSeconds();
+      const visits = await this.reconciliation.lockVisits(plan, transaction);
+      const remarks = typeof body.remarks === 'string' && body.remarks.trim()
+        ? body.remarks.trim() : 'Beat Plan cancelled';
+      const affectedVisitCount = await this.reconciliation.cancel(plan, visits, now, transaction, remarks, false);
+      await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
+      return { beatPlan: plan, affectedVisitCount };
+    });
+  }
+
+  async scheduleAdd(actor: BeatActor, body: Body) {
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.addSchedule(actor, plan, body.schedule, transaction);
+      const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
+      transaction.afterCommit(() => this.generation.notify(created));
+      return { schedule };
+    });
+  }
+
+  async scheduleUpdate(actor: BeatActor, body: Body) {
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      let effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
+      if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
+      effectiveDate = Math.max(effectiveDate, Number(schedule.startDate));
+      const previous = await this.repo.revisionAt(actor.hostId, Number(plan.id), Number(schedule.id), effectiveDate, transaction);
+      if (!previous) throw fail('Schedule revision not found', 409);
+      if (!['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime'].some((key) => key in body)) {
+        throw fail('At least one schedule field is required');
+      }
+      const previousEnd = previous.endDate == null ? null : moment.tz(Number(previous.endDate) * 1000, plan.timeZone).format('YYYY-MM-DD');
+      const config = recurrence({
+        recurrenceType: body.recurrenceType ?? previous.recurrenceType,
+        dayOfWeek: body.dayOfWeek !== undefined ? body.dayOfWeek : previous.dayOfWeek,
+        intervalDays: body.intervalDays !== undefined ? body.intervalDays : previous.intervalDays,
+        endDate: body.endDate !== undefined ? body.endDate : previousEnd,
+        scheduledTime: body.scheduledTime !== undefined ? body.scheduledTime : previous.scheduledTime,
+      }, plan.timeZone, Number(schedule.startDate));
+      const now = nowSeconds();
+      const revision = await this.repo.createRevision({ hostId: actor.hostId, beatPlanId: Number(plan.id),
+        scheduleId: Number(schedule.id), effectiveDate, ...config, createdBy: actor.id, createdAt: now, updatedAt: now }, transaction);
+      const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+      const reconciled = await this.reconciliation.schedule(plan, schedule, visits, effectiveDate, now, transaction);
+      const created = await this.generation.generateSchedule(plan, schedule, now, transaction);
+      transaction.afterCommit(async () => {
+        await this.generation.notify(reconciled.notifications, 'VISIT_RESCHEDULED');
+        await this.generation.notify(created);
+      });
+      return { schedule, revision, affectedVisitCount: reconciled.count };
+    });
+  }
+
+  async scheduleEnabled(actor: BeatActor, body: Body) {
+    if (typeof body.isEnabled !== 'boolean') throw fail('isEnabled must be a boolean');
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      let affectedVisitCount = 0;
+      if (Number(schedule.isEnabled) !== Number(body.isEnabled)) {
+        const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+        if (body.isEnabled && plan.status === 'ACTIVE') {
+          const members = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+          await this.checkCustomers(actor, plan, schedule, members.map((m) => Number(m.customerId)), transaction, true);
+        }
+        const now = nowSeconds();
+        if (!body.isEnabled) {
+          affectedVisitCount = await this.reconciliation.cancel(
+            plan, visits, now, transaction, 'Beat Plan schedule disabled', true
+          );
+        }
+        await schedule.update({ isEnabled: body.isEnabled ? 1 : 0, updatedAt: now }, { transaction });
+        if (body.isEnabled) {
+          const created = await this.generation.generateSchedule(plan, schedule, now, transaction);
+          transaction.afterCommit(() => this.generation.notify(created));
+        }
+      }
+      return { schedule, affectedVisitCount };
+    });
+  }
+
+  async scheduleDelete(actor: BeatActor, body: Body) {
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const now = nowSeconds();
+      const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+      const affectedVisitCount = await this.reconciliation.cancel(
+        plan, visits, now, transaction, 'Beat Plan schedule deleted', true
+      );
+      await schedule.update({ isDeleted: 1, isEnabled: 0, deletedAt: now, updatedAt: now }, { transaction });
+      return { schedule, affectedVisitCount };
+    });
+  }
+
+  async customersAdd(actor: BeatActor, body: Body) {
+    const ids = customerIds(body.customerIds);
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+      await this.checkCustomers(actor, plan, schedule, ids, transaction);
+      const existing = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      if (existing.some((member) => ids.includes(Number(member.customerId)))) throw fail('Customer is already in this schedule', 409);
+      const customers = await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, nowSeconds(), transaction);
+      const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
+      transaction.afterCommit(() => this.generation.notify(created));
+      return { customers };
+    });
+  }
+
+  async customersRemove(actor: BeatActor, body: Body) {
+    const ids = customerIds(body.customerIds);
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const members = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      const selected = members.filter((member) => ids.includes(Number(member.customerId)));
+      if (selected.length !== ids.length) throw fail('Customer membership not found', 404);
+      const now = nowSeconds();
+      const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id), ids);
+      for (const member of selected) await member.update({ isEnabled: 0, isDeleted: 1, deletedAt: now, updatedAt: now }, { transaction });
+      const affectedVisitCount = await this.reconciliation.cancel(
+        plan, visits, now, transaction, 'Customer removed from Beat Plan', false
+      );
+      return { customers: selected, affectedVisitCount };
+    });
+  }
+
+  async customersList(actor: BeatActor, body: Body) {
+    this.requireActor(actor);
+    const { page, limit } = pageOptions(body);
+    return this.repo.transaction(async (transaction) => {
+      const plan = await this.plan(actor, body.beatPlanId, transaction);
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const result = await this.repo.listCustomers(actor.hostId, Number(plan.id), Number(schedule.id), page, limit, transaction);
+      return { customers: result.rows, pagination: pagination(page, limit, result.count) };
+    });
+  }
+}
+
+export default new BeatPlanService();

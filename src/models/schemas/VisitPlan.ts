@@ -20,7 +20,9 @@ export interface VisitPlanAttributes extends BaseModel {
   idempotencyKey?: string | null;
   idempotencyRequestHash?: string | null;
   rescheduleRevision: number;
-  createdBy: number;
+  createdBy: number | null;
+  beatPlanId?: number | null;
+  beatPlanOccurrenceId?: number | null;
 }
 
 interface VisitPlanCreationAttributes
@@ -38,6 +40,8 @@ interface VisitPlanCreationAttributes
     | 'idempotencyKey'
     | 'idempotencyRequestHash'
     | 'rescheduleRevision'
+    | 'beatPlanId'
+    | 'beatPlanOccurrenceId'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -64,7 +68,9 @@ class VisitPlan
   public idempotencyKey?: string | null;
   public idempotencyRequestHash?: string | null;
   public rescheduleRevision!: number;
-  public createdBy!: number;
+  public createdBy!: number | null;
+  public beatPlanId?: number | null;
+  public beatPlanOccurrenceId?: number | null;
   public createdAt!: number;
   public updatedAt!: number;
   public isDeleted!: number;
@@ -73,15 +79,19 @@ class VisitPlan
   public toJSON<T extends VisitPlanAttributes>(): T {
     const result = super.toJSON<T>();
     Reflect.deleteProperty(result, 'idempotencyRequestHash');
+    Reflect.deleteProperty(result, 'beatPlanId');
+    Reflect.deleteProperty(result, 'beatPlanOccurrenceId');
     return result;
   }
 
   public static associate(models: any): void {
-    VisitPlan.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host' });
-    VisitPlan.belongsTo(models.Customer, { foreignKey: 'customerId', as: 'customer' });
-    VisitPlan.belongsTo(models.User, { foreignKey: 'assignedUserId', as: 'assignedUser' });
-    VisitPlan.belongsTo(models.Visit, { foreignKey: 'checkInVisitId', as: 'checkInVisit' });
-    VisitPlan.hasMany(models.VisitPlanHistory, { foreignKey: 'visitId', as: 'history' });
+    VisitPlan.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.Customer, { foreignKey: 'customerId', as: 'customer', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.User, { foreignKey: 'assignedUserId', as: 'assignedUser', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.Visit, { foreignKey: 'checkInVisitId', as: 'checkInVisit', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.hasMany(models.VisitPlanHistory, { foreignKey: 'visitId', as: 'history', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.BeatPlan, { foreignKey: 'beatPlanId', as: 'beatPlan', constraints: false });
+    VisitPlan.belongsTo(models.BeatPlanOccurrence, { foreignKey: 'beatPlanOccurrenceId', as: 'beatPlanOccurrence', constraints: false });
   }
 }
 
@@ -109,7 +119,9 @@ export function initVisitPlan(sequelize: Sequelize): typeof VisitPlan {
       idempotencyKey: { type: DataTypes.STRING(100), allowNull: true },
       idempotencyRequestHash: { type: DataTypes.STRING(64), allowNull: true },
       rescheduleRevision: { type: DataTypes.BIGINT, allowNull: false, defaultValue: 0 },
-      createdBy: { type: DataTypes.BIGINT, allowNull: false },
+      createdBy: { type: DataTypes.BIGINT, allowNull: true },
+      beatPlanId: { type: DataTypes.BIGINT, allowNull: true },
+      beatPlanOccurrenceId: { type: DataTypes.BIGINT, allowNull: true },
       createdAt: { type: DataTypes.BIGINT, allowNull: false },
       updatedAt: { type: DataTypes.BIGINT, allowNull: true },
       isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
@@ -119,11 +131,23 @@ export function initVisitPlan(sequelize: Sequelize): typeof VisitPlan {
       sequelize,
       tableName: 'wd_customer_visit_plans',
       timestamps: false,
+      validate: {
+        beatReferencesPaired() {
+          if ((this.beatPlanId == null) !== (this.beatPlanOccurrenceId == null)) {
+            throw new Error('Beat Plan and occurrence references must both be present or absent');
+          }
+          if (this.beatPlanId == null && this.createdBy == null) {
+            throw new Error('Manual Visit Plans require a creator');
+          }
+        },
+      },
       indexes: [
         { fields: ['hostId', 'customerId', 'scheduledDate', 'status'] },
         { fields: ['hostId', 'assignedUserId', 'scheduledDate'] },
         { fields: ['hostId', 'status'] },
         { unique: true, fields: ['hostId', 'idempotencyKey'] },
+        { name: 'uq_visit_beat_occurrence_customer', unique: true, fields: ['beatPlanOccurrenceId', 'customerId'] },
+        { name: 'idx_visit_beat_plan', fields: ['hostId', 'beatPlanId', 'beatPlanOccurrenceId'] },
       ],
     }
   );
