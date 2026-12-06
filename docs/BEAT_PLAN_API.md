@@ -7,6 +7,13 @@ only read plans assigned to their authenticated user ID. Host and actor come
 from authentication, never the request body. Responses use
 `{ "success": true, "message": "...", "data": { ... } }`.
 
+The standalone [Beat Plan Postman collection](../Beat_Plan.postman_collection.json)
+contains all admin and app requests. Set its `BASE_URL`, `ADMIN_TOKEN`, `TOKEN`
+and `ADMIN_CSRF_TOKEN` collection variables; set `ADMIN_CSRF_COOKIE_NAME` if the
+server uses a non-default CSRF cookie name. Replace example IDs and dates.
+Returned plans, schedules, revisions and customers are plain JSON records,
+without Sequelize instance metadata.
+
 | Admin endpoint | Body | Data |
 | --- | --- | --- |
 | `/create` | `{name, assignedUserId, schedules}` | `{beatPlan}` |

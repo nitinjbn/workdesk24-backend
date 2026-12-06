@@ -1,11 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 process.env.NODE_ENV = 'test';
 process.env.DB_NAME_TEST = 'wd_beat_management_unit_test';
-const { sequelize } = require('../../src/models');
+const { sequelize, BeatPlan, BeatPlanSchedule, BeatPlanScheduleRevision, BeatPlanCustomer, Customer } = require('../../src/models');
 const { BeatPlanController } = require('../../src/modules/staff/controllers/beat-plan.controller');
+const { BeatPlanService } = require('../../src/modules/staff/services/beat-plan.service');
+const { responseSerializerMiddleware } = require('../../src/shared/middleware/response-serializer.middleware');
 const adminRoutes = require('../../src/routes/v1/admin/beat-plans.routes').default;
 const appRoutes = require('../../src/routes/v1/app/beat-plans.routes').default;
 const adminIndex = require('../../src/routes/v1/admin').default;
@@ -80,6 +83,94 @@ test('controller uses authenticated identity and forwards failures', async () =>
   assert.equal(error.statusCode, 401);
 });
 
+test('Beat Plan endpoints return plain records through the response serializer', async () => {
+  const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
+    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: 1 });
+  const revisionData = { id: 3, hostId: 7, beatPlanId: 1, scheduleId: 2, effectiveDate: 1,
+    recurrenceType: 'INTERVAL', intervalDays: 15, createdBy: 1, createdAt: 1 };
+  const revision = BeatPlanScheduleRevision.build(revisionData);
+  const schedule = BeatPlanSchedule.build({ id: 2, hostId: 7, beatPlanId: 1, startDate: 1,
+    recurrenceType: 'INTERVAL', intervalDays: 15, createdAt: 1, revisions: [revisionData] },
+  { include: [{ model: BeatPlanScheduleRevision, as: 'revisions' }] });
+  const customer = BeatPlanCustomer.build({ id: 4, hostId: 7, beatPlanId: 1, scheduleId: 2,
+    customerId: 10, createdAt: 1, customer: { id: 10, customerName: 'Customer' } },
+  { include: [{ model: Customer, as: 'customer' }] });
+  for (const model of [plan, schedule, customer]) {
+    model.update = async (values) => { model.set(values); return model; };
+  }
+  const transaction = { afterCommit() {} };
+  let members = [];
+  const repo = {
+    transaction: (work) => work(transaction),
+    findUser: async () => ({ id: 1 }),
+    findCustomers: async (_host, ids) => ids.map((id) => ({ id })),
+    findPlan: async () => plan,
+    createPlan: async () => plan,
+    findSchedule: async () => schedule,
+    createSchedule: async () => schedule,
+    listPlans: async () => ({ rows: [plan], count: 1 }),
+    listSchedules: async () => [schedule],
+    listCustomers: async () => ({ rows: [customer], count: 1 }),
+    memberships: async () => members,
+    createMemberships: async () => [customer],
+    conflictingMemberships: async () => [],
+    hasDuplicateActiveMemberships: async () => false,
+    revisionAt: async () => revision,
+    createRevision: async () => revision,
+  };
+  const generation = { generateSchedule: async () => [], notify: async () => {} };
+  const reconciliation = {
+    lockVisits: async () => [],
+    reassign: async () => ({ count: 0, notifications: [] }),
+    cancel: async () => 0,
+    schedule: async () => ({ count: 0, notifications: [] }),
+  };
+  const service = new BeatPlanService(repo, async () => ({ timeZone: 'Asia/Kolkata' }), generation, reconciliation);
+  const date = '2099-01-01';
+  const scheduleBody = { recurrenceType: 'INTERVAL', intervalDays: 15, startDate: date, customerIds: [10] };
+  const checkPlain = (value) => {
+    if (!value || typeof value !== 'object') return;
+    for (const key of ['dataValues', '_previousDataValues', '_changed', '_options', 'uniqno', 'isNewRecord']) {
+      assert.equal(Object.hasOwn(value, key), false, `unexpected ${key}`);
+    }
+    for (const child of Object.values(value)) checkPlain(child);
+  };
+  const request = async (action, body, scope = 'admin') => {
+    const controller = new BeatPlanController(scope, service);
+    const req = { user: { id: scope === 'app' ? 2 : 1, hostId: 7, isAdminUser: 1 }, body };
+    let response;
+    const res = {
+      status(code) { this.code = code; return this; },
+      json(value) { response = JSON.parse(JSON.stringify(value)); return this; },
+    };
+    responseSerializerMiddleware(req, res, () => {});
+    await controller.handle(action)(req, res, (error) => { throw error; });
+    assert.equal(response.success, true);
+    checkPlain(response.data);
+    return response.data;
+  };
+
+  const created = await request('create', { name: 'Route', assignedUserId: 2, schedules: [scheduleBody] });
+  assert.equal(created.beatPlan.schedules[0].id, 2);
+  assert.equal((await request('list', {})).beatPlans[0].id, 1);
+  const detail = await request('detail', { beatPlanId: 1 }, 'app');
+  assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
+  assert.equal((await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app')).customers[0].customer.id, 10);
+  assert.equal((await request('update', { beatPlanId: 1, name: 'Updated' })).beatPlan.name, 'Updated');
+  assert.equal((await request('scheduleAdd', { beatPlanId: 1, schedule: scheduleBody })).schedule.id, 2);
+  const changed = await request('scheduleUpdate', { beatPlanId: 1, scheduleId: 2, effectiveDate: date, intervalDays: 21 });
+  assert.equal(changed.schedule.id, 2);
+  assert.equal(changed.revision.id, 3);
+  assert.equal((await request('scheduleEnabled', { beatPlanId: 1, scheduleId: 2, isEnabled: false })).schedule.isEnabled, 0);
+  assert.equal((await request('customersAdd', { beatPlanId: 1, scheduleId: 2, customerIds: [10] })).customers[0].id, 4);
+  members = [customer];
+  assert.equal((await request('customersRemove', { beatPlanId: 1, scheduleId: 2, customerIds: [10] })).customers[0].id, 4);
+  assert.equal((await request('scheduleDelete', { beatPlanId: 1, scheduleId: 2 })).schedule.isDeleted, 1);
+  assert.equal((await request('pause', { beatPlanId: 1 })).beatPlan.status, 'PAUSED');
+  assert.equal((await request('resume', { beatPlanId: 1, effectiveDate: date })).beatPlan.status, 'ACTIVE');
+  assert.equal((await request('cancel', { beatPlanId: 1 })).beatPlan.status, 'CANCELLED');
+});
+
 test('both Postman collections document every authenticated POST endpoint', () => {
   for (const [file, groups] of [
     ['Workdesk24_API_v3.postman_collection.json', ['App', 'Admin']],
@@ -102,4 +193,47 @@ test('both Postman collections document every authenticated POST endpoint', () =
       }
     }
   }
+});
+
+test('standalone Beat Plan collection covers routes with collection-scoped authentication and raw JSON', () => {
+  const collection = JSON.parse(fs.readFileSync('Beat_Plan.postman_collection.json', 'utf8'));
+  const variables = new Map(collection.variable.map(({ key, value }) => [key, value]));
+  for (const key of ['BASE_URL', 'ADMIN_TOKEN', 'TOKEN', 'ADMIN_CSRF_TOKEN', 'ADMIN_CSRF_COOKIE_NAME']) {
+    assert.ok(variables.has(key));
+  }
+  for (const [scope, paths, tokenKey] of [
+    ['admin', adminPaths, 'ADMIN_TOKEN'],
+    ['app', appPaths, 'TOKEN'],
+  ]) {
+    const folder = collection.item.find((item) => item.name.toLowerCase() === scope);
+    const found = folder.item.map(({ request }) => request.url.raw.split('/beat-plans')[1]);
+    assert.deepEqual([...new Set(found)].sort(), [...paths].sort());
+    for (const { request } of folder.item) {
+      assert.equal(request.method, 'POST');
+      assert.equal(request.header.find((header) => header.key === 'Authorization').value, `Bearer {{${tokenKey}}}`);
+      assert.equal(request.header.find((header) => header.key === 'Content-Type').value, 'application/json');
+      assert.equal(request.body.mode, 'raw');
+      assert.equal(request.body.options.raw.language, 'json');
+      const body = JSON.parse(request.body.raw);
+      assert.equal(Object.hasOwn(body, 'hostId'), false);
+      assert.equal(Object.hasOwn(body, 'createdBy'), false);
+    }
+    const headers = {};
+    const values = { [tokenKey]: 'collection-token', ADMIN_CSRF_TOKEN: 'csrf', ADMIN_CSRF_COOKIE_NAME: 'custom-csrf' };
+    const script = folder.event.find((event) => event.listen === 'prerequest').script.exec.join('\n');
+    vm.runInNewContext(script, {
+      pm: {
+        collectionVariables: { get: (key) => values[key] },
+        request: { headers: { upsert: ({ key, value }) => { headers[key] = value; } } },
+      },
+    });
+    assert.equal(headers.Authorization, 'Bearer collection-token');
+    if (scope === 'admin') {
+      assert.equal(headers['x-csrf-token'], 'csrf');
+      assert.equal(headers.Cookie, 'custom-csrf=csrf');
+    }
+  }
+  const admin = collection.item.find((item) => item.name === 'Admin');
+  const toggles = admin.item.filter(({ request }) => request.url.raw.endsWith('/schedules/set-enabled'));
+  assert.deepEqual(toggles.map(({ request }) => JSON.parse(request.body.raw).isEnabled), [true, false]);
 });

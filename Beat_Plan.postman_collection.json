@@ -1,0 +1,238 @@
+{
+  "info": {
+    "name": "WorkDesk24 Beat Plan APIs",
+    "description": "Set BASE_URL, ADMIN_TOKEN, TOKEN and ADMIN_CSRF_TOKEN in this collection's variables. Admin requests require the matching CSRF cookie; change ADMIN_CSRF_COOKIE_NAME if the server uses a custom name. Replace example IDs and dates with valid values for the authenticated host. App users can only read their assigned Beat Plans. Responses contain plain JSON records without Sequelize instance metadata. See docs/BEAT_PLAN_API.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "BASE_URL", "value": "http://localhost:3000", "type": "string" },
+    { "key": "ADMIN_TOKEN", "value": "", "type": "string" },
+    { "key": "TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_COOKIE_NAME", "value": "wd24_admin_csrf", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Admin",
+      "description": "Admin-only management. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie.",
+      "event": [{
+        "listen": "prerequest",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const token = pm.collectionVariables.get('ADMIN_TOKEN');",
+            "if (!token) throw new Error('Set ADMIN_TOKEN in the collection variables');",
+            "pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });",
+            "const csrf = pm.collectionVariables.get('ADMIN_CSRF_TOKEN');",
+            "if (!csrf) throw new Error('Set ADMIN_CSRF_TOKEN in the collection variables');",
+            "const cookieName = pm.collectionVariables.get('ADMIN_CSRF_COOKIE_NAME') || 'wd24_admin_csrf';",
+            "pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+            "pm.request.headers.upsert({ key: 'Cookie', value: cookieName + '=' + csrf });"
+          ]
+        }
+      }],
+      "item": [
+        {
+          "name": "Create Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"customerIds\": [125]\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "create"] },
+            "description": "Creates the plan and eligible visits in one transaction. Replace the sample employee, customer and date."
+          },
+          "response": []
+        },
+        {
+          "name": "List Beat Plans",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "list"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Beat Plan Detail",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "detail"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "update"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Pause Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/pause", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "pause"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Resume Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"effectiveDate\": \"2030-02-01\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/resume", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "resume"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"remarks\": \"Route closed\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/cancel", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "cancel"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"WEEKLY\",\n    \"dayOfWeek\": 1,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"customerIds\": [126]\n  }\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "add"] },
+            "description": "For an active plan, eligible visits are generated immediately. WEEKLY uses ISO weekdays 1-7."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"effectiveDate\": \"2030-02-01\",\n  \"scheduledTime\": \"11:30\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "update"] },
+            "description": "Updates take effect from effectiveDate. Changing recurrence type requires clearing the previous type's field with null."
+          },
+          "response": []
+        },
+        {
+          "name": "Enable Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"isEnabled\": true\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/set-enabled", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "set-enabled"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Disable Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"isEnabled\": false\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/set-enabled", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "set-enabled"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/delete", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "delete"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Schedule Customers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"customerIds\": [127]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/customers/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "customers", "add"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove Schedule Customers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"customerIds\": [127]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/customers/remove", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "customers", "remove"] }
+          },
+          "response": []
+        },
+        {
+          "name": "List Schedule Customers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/customers/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "customers", "list"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "App",
+      "description": "Read-only routes. The employee can access only plans assigned to their authenticated user.",
+      "event": [{
+        "listen": "prerequest",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const token = pm.collectionVariables.get('TOKEN');",
+            "if (!token) throw new Error('Set TOKEN in the collection variables');",
+            "pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });"
+          ]
+        }
+      }],
+      "item": [
+        {
+          "name": "List Beat Plans",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "list"] }
+          },
+          "response": []
+        },
+        {
+          "name": "Beat Plan Detail",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "detail"] }
+          },
+          "response": []
+        },
+        {
+          "name": "List Schedule Customers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/customers/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "customers", "list"] }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

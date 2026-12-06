@@ -181,7 +181,7 @@ export class BeatPlanService {
         created.push(...await this.generation.generateSchedule(beatPlan, schedule, now, transaction));
       }
       transaction.afterCommit(() => this.generation.notify(created));
-      return { beatPlan: { ...beatPlan.toJSON(), schedules } };
+      return { beatPlan: { ...beatPlan.toJSON(), schedules: schedules.map((schedule) => schedule.toJSON()) } };
     });
   }
 
@@ -201,7 +201,7 @@ export class BeatPlanService {
       where.name = { [Op.like]: `%${filters.search.replace(/[\\%_]/g, '\\$&')}%` };
     }
     const result = await this.repo.listPlans(actor.hostId, where, page, limit);
-    return { beatPlans: result.rows, pagination: pagination(page, limit, result.count) };
+    return { beatPlans: result.rows.map((plan) => plan.toJSON()), pagination: pagination(page, limit, result.count) };
   }
 
   async detail(actor: BeatActor, body: Body) {
@@ -209,7 +209,7 @@ export class BeatPlanService {
     return this.repo.transaction(async (transaction) => {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
-      return { beatPlan: { ...plan.toJSON(), schedules } };
+      return { beatPlan: { ...plan.toJSON(), schedules: schedules.map((schedule) => schedule.toJSON()) } };
     });
   }
 
@@ -230,7 +230,7 @@ export class BeatPlanService {
         }
       }
       await plan.update(update, { transaction });
-      return { beatPlan: plan, affectedVisitCount };
+      return { beatPlan: plan.toJSON(), affectedVisitCount };
     });
   }
 
@@ -238,7 +238,7 @@ export class BeatPlanService {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       if (plan.status !== 'ACTIVE') throw fail('Only active Beat Plans can be paused', 409);
       await plan.update({ status: 'PAUSED', updatedAt: nowSeconds() }, { transaction });
-      return { beatPlan: plan };
+      return { beatPlan: plan.toJSON() };
     });
   }
 
@@ -256,7 +256,7 @@ export class BeatPlanService {
         created.push(...await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction));
       }
       transaction.afterCommit(() => this.generation.notify(created));
-      return { beatPlan: plan, generationNotBefore: effectiveDate };
+      return { beatPlan: plan.toJSON(), generationNotBefore: effectiveDate };
     });
   }
 
@@ -269,7 +269,7 @@ export class BeatPlanService {
         ? body.remarks.trim() : 'Beat Plan cancelled';
       const affectedVisitCount = await this.reconciliation.cancel(plan, visits, now, transaction, remarks, false);
       await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
-      return { beatPlan: plan, affectedVisitCount };
+      return { beatPlan: plan.toJSON(), affectedVisitCount };
     });
   }
 
@@ -278,7 +278,7 @@ export class BeatPlanService {
       const schedule = await this.addSchedule(actor, plan, body.schedule, transaction);
       const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
       transaction.afterCommit(() => this.generation.notify(created));
-      return { schedule };
+      return { schedule: schedule.toJSON() };
     });
   }
 
@@ -311,7 +311,7 @@ export class BeatPlanService {
         await this.generation.notify(reconciled.notifications, 'VISIT_RESCHEDULED');
         await this.generation.notify(created);
       });
-      return { schedule, revision, affectedVisitCount: reconciled.count };
+      return { schedule: schedule.toJSON(), revision: revision.toJSON(), affectedVisitCount: reconciled.count };
     });
   }
 
@@ -338,7 +338,7 @@ export class BeatPlanService {
           transaction.afterCommit(() => this.generation.notify(created));
         }
       }
-      return { schedule, affectedVisitCount };
+      return { schedule: schedule.toJSON(), affectedVisitCount };
     });
   }
 
@@ -351,7 +351,7 @@ export class BeatPlanService {
         plan, visits, now, transaction, 'Beat Plan schedule deleted', true
       );
       await schedule.update({ isDeleted: 1, isEnabled: 0, deletedAt: now, updatedAt: now }, { transaction });
-      return { schedule, affectedVisitCount };
+      return { schedule: schedule.toJSON(), affectedVisitCount };
     });
   }
 
@@ -366,7 +366,7 @@ export class BeatPlanService {
       const customers = await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, nowSeconds(), transaction);
       const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
       transaction.afterCommit(() => this.generation.notify(created));
-      return { customers };
+      return { customers: customers.map((customer) => customer.toJSON()) };
     });
   }
 
@@ -383,7 +383,7 @@ export class BeatPlanService {
       const affectedVisitCount = await this.reconciliation.cancel(
         plan, visits, now, transaction, 'Customer removed from Beat Plan', false
       );
-      return { customers: selected, affectedVisitCount };
+      return { customers: selected.map((customer) => customer.toJSON()), affectedVisitCount };
     });
   }
 
@@ -394,7 +394,7 @@ export class BeatPlanService {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       const result = await this.repo.listCustomers(actor.hostId, Number(plan.id), Number(schedule.id), page, limit, transaction);
-      return { customers: result.rows, pagination: pagination(page, limit, result.count) };
+      return { customers: result.rows.map((customer) => customer.toJSON()), pagination: pagination(page, limit, result.count) };
     });
   }
 }

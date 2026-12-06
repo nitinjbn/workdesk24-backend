@@ -115,6 +115,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(notifications.length, 0);
     failCustomer = null;
     const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, name: 'Route', assignedUserId: 2, schedules: [schedule(10), schedule(11)] });
+    assert.ok(beatPlan.schedules.every((item) => !Object.hasOwn(item, 'dataValues')));
     const planId = Number(beatPlan.id);
     const scheduleId = Number(beatPlan.schedules[0].id);
     const secondId = Number(beatPlan.schedules[1].id);
@@ -144,7 +145,12 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const detail = await service.detail(employee, { beatPlanId: planId });
     assert.equal(detail.beatPlan.schedules.length, 2);
     assert.equal(detail.beatPlan.schedules[0].revisions.length, 1);
-    assert.equal((await service.customersList(employee, { beatPlanId: planId, scheduleId })).customers.length, 1);
+    assert.equal(Object.hasOwn(detail.beatPlan.schedules[0], 'dataValues'), false);
+    assert.equal(Object.hasOwn(detail.beatPlan.schedules[0].revisions[0], 'dataValues'), false);
+    const listedCustomers = (await service.customersList(employee, { beatPlanId: planId, scheduleId })).customers;
+    assert.equal(listedCustomers.length, 1);
+    assert.equal(Object.hasOwn(listedCustomers[0], 'dataValues'), false);
+    assert.equal(Object.hasOwn(listedCustomers[0].customer, 'dataValues'), false);
 
     await assert.rejects(service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate, intervalDays: 0 }), /INTERVAL requires/);
     const changed = await service.scheduleUpdate(admin, { beatPlanId: planId, scheduleId, effectiveDate, intervalDays: 21 });
