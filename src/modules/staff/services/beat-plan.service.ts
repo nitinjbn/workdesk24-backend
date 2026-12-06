@@ -3,7 +3,8 @@ import { Op, Transaction, WhereOptions } from 'sequelize';
 import type BeatPlan from '../../../models/schemas/BeatPlan';
 import type BeatPlanSchedule from '../../../models/schemas/BeatPlanSchedule';
 import type { BeatPlanStatus } from '../../../models/schemas/BeatPlan';
-import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import beatPlanRepository, { BeatPlanRepository } from '../repositories/beat-plan.repository';
 import generationService, { BeatPlanGenerationService } from './beat-plan-generation.service';
@@ -65,6 +66,21 @@ function pagination(page: number, limit: number, total: number) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
 }
 
+function formatAuditTimestamps(value: unknown, settings: HostDateTimeSettings): unknown {
+  if (Array.isArray(value)) return value.map((item) => formatAuditTimestamps(item, settings));
+  if (!value || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
+  const formatted: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(record)) {
+    if (key === 'createdAt' || key === 'updatedAt') {
+      formatted[key] = formatDateTimeFieldsBySettings({ [key]: item }, settings)[key];
+    } else {
+      formatted[key] = formatAuditTimestamps(item, settings);
+    }
+  }
+  return formatted;
+}
+
 function name(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) {
     throw fail('name must contain 1 to 100 characters');
@@ -122,6 +138,14 @@ export class BeatPlanService {
       actor.scope === 'app' ? actor.id : undefined, transaction);
     if (!plan) throw fail('Beat Plan not found', 404);
     return plan;
+  }
+
+  private async presentPlans(actor: BeatActor, plans: BeatPlan[], transaction?: Transaction) {
+    if (actor.scope !== 'admin' || !plans.length) return plans.map((plan) => plan.toJSON());
+    const ids = [...new Set(plans.map((plan) => Number(plan.createdBy)))];
+    const creators = await this.repo.creatorNames(actor.hostId, ids, transaction);
+    const names = new Map(creators.map((creator) => [Number(creator.id), creator.name ?? null]));
+    return plans.map((plan) => ({ ...plan.toJSON(), createdBy: names.get(Number(plan.createdBy)) ?? null }));
   }
 
   private async schedule(actor: BeatActor, plan: BeatPlan, scheduleId: unknown, transaction?: Transaction) {
@@ -210,16 +234,30 @@ export class BeatPlanService {
       where.name = { [Op.like]: `%${filters.search.replace(/[\\%_]/g, '\\$&')}%` };
     }
     const result = await this.repo.listPlans(actor.hostId, where, page, limit);
-    return { beatPlans: result.rows.map((plan) => plan.toJSON()), pagination: pagination(page, limit, result.count) };
+    let beatPlans = await this.presentPlans(actor, result.rows);
+    if (actor.scope === 'admin' && result.rows.length) {
+      const counts = await this.repo.scheduleCounts(actor.hostId, result.rows.map((plan) => Number(plan.id)));
+      const countsByPlan = new Map(counts.map((row) => [Number(row.beatPlanId), Number(row.scheduleCount)]));
+      beatPlans = beatPlans.map((plan) => ({ ...plan, scheduleCount: countsByPlan.get(Number(plan.id)) ?? 0 }));
+    }
+    return {
+      beatPlans: actor.scope === 'admin' && beatPlans.length
+        ? formatAuditTimestamps(beatPlans, await this.settings(actor.hostId))
+        : beatPlans,
+      pagination: pagination(page, limit, result.count),
+    };
   }
 
   async detail(actor: BeatActor, body: Body) {
     this.requireActor(actor);
-    return this.repo.transaction(async (transaction) => {
+    const beatPlan = await this.repo.transaction(async (transaction) => {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
-      return { beatPlan: { ...plan.toJSON(), schedules: schedules.map((schedule) => schedule.toJSON()) } };
+      const [presented] = await this.presentPlans(actor, [plan], transaction);
+      return { ...presented, schedules: schedules.map((schedule) => schedule.toJSON()) };
     });
+    return { beatPlan: actor.scope === 'admin'
+      ? formatAuditTimestamps(beatPlan, await this.settings(actor.hostId)) : beatPlan };
   }
 
   async update(actor: BeatActor, body: Body) {

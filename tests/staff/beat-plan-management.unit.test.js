@@ -104,6 +104,8 @@ test('Beat Plan endpoints return plain records through the response serializer',
     transaction: (work) => work(transaction),
     findUser: async () => ({ id: 1 }),
     findCustomers: async (_host, ids) => ids.map((id) => ({ id })),
+    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    scheduleCounts: async () => [{ beatPlanId: 1, scheduleCount: 1 }],
     findPlan: async () => plan,
     createPlan: async () => plan,
     findSchedule: async () => schedule,
@@ -152,8 +154,20 @@ test('Beat Plan endpoints return plain records through the response serializer',
 
   const created = await request('create', { name: 'Route', assignedUserId: 2, schedules: [scheduleBody] });
   assert.equal(created.beatPlan.schedules[0].id, 2);
-  assert.equal((await request('list', {})).beatPlans[0].id, 1);
+  assert.equal(created.beatPlan.createdBy, 1);
+  const adminList = await request('list', {});
+  assert.equal(adminList.beatPlans[0].id, 1);
+  assert.equal(adminList.beatPlans[0].createdBy, 'Admin');
+  assert.equal(adminList.beatPlans[0].scheduleCount, 1);
+  assert.equal(typeof adminList.beatPlans[0].createdAt, 'string');
+  const adminDetail = (await request('detail', { beatPlanId: 1 })).beatPlan;
+  assert.equal(adminDetail.createdBy, 'Admin');
+  assert.equal(typeof adminDetail.schedules[0].revisions[0].createdAt, 'string');
+  const appList = (await request('list', {}, 'app')).beatPlans[0];
+  assert.equal(appList.createdBy, 1);
+  assert.equal(Object.hasOwn(appList, 'scheduleCount'), false);
   const detail = await request('detail', { beatPlanId: 1 }, 'app');
+  assert.equal(detail.beatPlan.createdBy, 1);
   assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
   assert.equal(detail.beatPlan.schedules[0].remarks, 'Instructions');
   const customers = await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app');
@@ -172,6 +186,76 @@ test('Beat Plan endpoints return plain records through the response serializer',
   assert.equal((await request('pause', { beatPlanId: 1 })).beatPlan.status, 'PAUSED');
   assert.equal((await request('resume', { beatPlanId: 1, effectiveDate: date })).beatPlan.status, 'ACTIVE');
   assert.equal((await request('cancel', { beatPlanId: 1 })).beatPlan.status, 'CANCELLED');
+});
+
+test('admin list and detail format audit timestamps using current host settings only', async () => {
+  const timestamp = 1735689600;
+  const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
+    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: timestamp, updatedAt: null });
+  const schedule = BeatPlanSchedule.build({ id: 2, hostId: 7, beatPlanId: 1,
+    startDate: timestamp, recurrenceType: 'INTERVAL', intervalDays: 15,
+    createdAt: String(timestamp), updatedAt: timestamp,
+    revisions: [{ id: 3, hostId: 7, beatPlanId: 1, scheduleId: 2, effectiveDate: timestamp,
+      recurrenceType: 'INTERVAL', intervalDays: 15, createdBy: 1, createdAt: timestamp, updatedAt: null }] },
+  { include: [{ model: BeatPlanScheduleRevision, as: 'revisions' }] });
+  const repo = {
+    transaction: (work) => work({}),
+    findPlan: async () => plan,
+    listPlans: async () => ({ rows: [plan], count: 1 }),
+    listSchedules: async () => [schedule],
+    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    scheduleCounts: async () => [],
+  };
+  let timeZone = 'America/New_York';
+  let calls = 0;
+  const service = new BeatPlanService(repo, async (hostId) => {
+    assert.equal(hostId, 7);
+    calls++;
+    return { timeZone, dateTimeFormat: 'YYYY-MM-DD HH:mm', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' };
+  });
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const app = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
+  const list = await service.list(admin, {});
+  assert.equal(list.beatPlans[0].createdAt, '2024-12-31 19:00');
+  assert.equal(list.beatPlans[0].updatedAt, null);
+  const detail = (await service.detail(admin, { beatPlanId: 1 })).beatPlan;
+  assert.equal(detail.createdAt, '2024-12-31 19:00');
+  assert.equal(detail.schedules[0].createdAt, '2024-12-31 19:00');
+  assert.equal(detail.schedules[0].updatedAt, '2024-12-31 19:00');
+  assert.equal(detail.schedules[0].revisions[0].createdAt, '2024-12-31 19:00');
+  assert.equal(detail.schedules[0].revisions[0].updatedAt, null);
+  assert.equal(detail.schedules[0].startDate, timestamp);
+  assert.equal(detail.schedules[0].revisions[0].effectiveDate, timestamp);
+  timeZone = 'Asia/Kolkata';
+  assert.equal((await service.list(admin, {})).beatPlans[0].createdAt, '2025-01-01 05:30');
+  assert.equal((await service.list(app, {})).beatPlans[0].createdAt, timestamp);
+  assert.equal((await service.detail(app, { beatPlanId: 1 })).beatPlan.schedules[0].createdAt, String(timestamp));
+  assert.equal(calls, 3);
+  assert.equal(plan.createdAt, timestamp);
+});
+
+test('admin list batches schedule counts for the current page and returns zero when absent', async () => {
+  const plans = [1, 2, 3].map((id) => BeatPlan.build({ id, hostId: 7, name: 'Route',
+    assignedUserId: 2, createdBy: 1, timeZone: 'UTC', createdAt: 1 }));
+  let rows = plans;
+  const countCalls = [];
+  const repo = {
+    listPlans: async () => ({ rows, count: 8 }),
+    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    scheduleCounts: async (hostId, ids) => {
+      countCalls.push({ hostId, ids });
+      return [{ beatPlanId: '3', scheduleCount: '4' }, { beatPlanId: '1', scheduleCount: '2' }];
+    },
+  };
+  const service = new BeatPlanService(repo, async () => ({ timeZone: 'UTC' }));
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const result = await service.list(admin, { page: 2, limit: 3 });
+  assert.deepEqual(result.beatPlans.map((plan) => plan.scheduleCount), [2, 0, 4]);
+  assert.deepEqual(countCalls, [{ hostId: 7, ids: [1, 2, 3] }]);
+  assert.deepEqual(result.pagination, { page: 2, limit: 3, total: 8, totalPages: 3 });
+  rows = [];
+  assert.deepEqual((await service.list(admin, {})).beatPlans, []);
+  assert.equal(countCalls.length, 1);
 });
 
 test('both Postman collections document every authenticated POST endpoint', () => {

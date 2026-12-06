@@ -25,7 +25,7 @@ test('management reconciles generated visits atomically while preserving protect
     created = true;
     fixture = new Sequelize.Sequelize(database, 'root', '', options);
     await fixture.query('CREATE TABLE wd_hosts (id BIGINT PRIMARY KEY) ENGINE=InnoDB');
-    await fixture.query('CREATE TABLE wd_users (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL, isDeleted TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB');
+    await fixture.query('CREATE TABLE wd_users (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL, name VARCHAR(100), isDeleted TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB');
     await fixture.query(`CREATE TABLE wd_customers (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL,
       isDeleted TINYINT NOT NULL DEFAULT 0, customerName VARCHAR(255), localId VARCHAR(100)) ENGINE=InnoDB`);
     await fixture.query('CREATE TABLE wd_visits (id BIGINT PRIMARY KEY, hostId BIGINT NOT NULL) ENGINE=InnoDB');

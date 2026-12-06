@@ -32,11 +32,20 @@ without Sequelize instance metadata.
 | `/customers/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{schedule, customers, pagination}` |
 
 App exposes only `/list`, `/detail` and `/customers/list`, with the same
-request and response shapes. An app list's assignee is always the
+request shapes. Admin `/list` and `/detail` return the creator's name in
+`createdBy`, or null if unavailable; app responses and other admin operations
+retain the creator ID. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective
 date/ID order. Customer lists include the relevant `schedule` and membership
 records with a `customer` object. Plan lists do not include schedules.
+Each admin list item includes `scheduleCount`, the number of non-deleted
+schedules, including disabled schedules. Use `/detail` for the schedules.
+The app list is unchanged.
+In admin `/list` and `/detail`, `createdAt` and `updatedAt` are formatted
+using the host's current timezone and date-time format, including on nested
+schedules and revisions. Null timestamps remain null. App responses and other
+admin operations retain Unix timestamps.
 Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
 limit to 20, and limit is at most 100. IDs must be positive JSON integers.
 
@@ -48,7 +57,7 @@ Each schedule requires 1–500 distinct same-host customers; a create request
 requires 1–50 schedules. End date cannot precede start date. Date inputs are
 strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
 null. Stored dates and date fields in responses are Unix seconds at local
-midnight. `isEnabled` is a JSON boolean.
+midnight, except for the admin audit timestamps described above. `isEnabled` is a JSON boolean.
 
 Recurrence updates create a complete revision; they do not overwrite the
 original schedule configuration or immutable `startDate` anchor. Effective

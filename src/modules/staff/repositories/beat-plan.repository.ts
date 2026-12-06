@@ -28,6 +28,23 @@ export class BeatPlanRepository {
     });
   }
 
+  scheduleCounts(hostId: number, planIds: number[]) {
+    return sequelize.query<{ beatPlanId: number | string; scheduleCount: number | string }>(`
+      SELECT beatPlanId, COUNT(*) AS scheduleCount
+      FROM wd_beat_plan_schedules
+      WHERE hostId = :hostId AND beatPlanId IN (:planIds) AND isDeleted = 0
+      GROUP BY beatPlanId
+    `, { replacements: { hostId, planIds }, type: QueryTypes.SELECT });
+  }
+
+  creatorNames(hostId: number, ids: number[], transaction?: Transaction) {
+    return User.findAll({
+      attributes: ['id', 'name'],
+      where: { hostId, id: { [Op.in]: ids } },
+      transaction,
+    });
+  }
+
   createPlan(data: Omit<BeatPlanAttributes, 'id' | 'status' | 'isEnabled' | 'isDeleted'>, transaction: Transaction) {
     return BeatPlan.create(data, { transaction });
   }
