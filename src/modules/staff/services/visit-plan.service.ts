@@ -1300,7 +1300,9 @@ export class VisitPlanService {
     if (zones.length && (label || fromDate !== null || tillDate !== null)) {
       andConditions.push(this.zoneConditions(hostId, timeZone, zones, (zone, generated) => {
         const conditions: Record<string | symbol, unknown>[] = [];
-        if (label === 'TODAY' || label === 'UPCOMING' || label === 'OVERDUE') {
+        if (label === 'TODAY') {
+          conditions.push({ scheduledDate: moment.tz(now.unix() * 1000, zone).startOf('day').unix() });
+        } else if (label === 'UPCOMING' || label === 'OVERDUE') {
           conditions.push(this.localLabelCondition(label, zone, now.unix(), generated));
         }
         const scheduledDate: Record<symbol, number> = {};
@@ -1324,12 +1326,6 @@ export class VisitPlanService {
       }
     } else if (label === 'TODAY') {
       andConditions.push({ scheduledDate: today });
-      andConditions.push({
-        [Op.or]: [
-          { scheduledTime: null },
-          { scheduledTime: { [Op.gte]: nowTime } },
-        ],
-      });
     } else if (label === 'UPCOMING') {
       andConditions.push({ scheduledDate: { [Op.gt]: today } });
     } else if (label === 'OVERDUE') {

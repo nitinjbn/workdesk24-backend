@@ -116,7 +116,9 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     assert.ok(!(await repo.beatTimeZones(7)).some((zone) => zone.timeZone === 'Pacific/Kiritimati'));
     const list = async (label) => service.plans(user, { filters: { customerId: 10, label }, limit: 100 });
     const ids = (result) => result.visits.map((visit) => Number(visit.id)).sort((a, b) => a - b);
-    assert.deepEqual(ids(await list('TODAY')), [1, 4, 6, 8]);
+    const todayPlans = await list('TODAY');
+    assert.deepEqual(ids(todayPlans), [1, 2, 4, 5, 6, 8, 9]);
+    assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 2).label, 'OVERDUE');
     assert.deepEqual(ids(await list('OVERDUE')), [2, 5, 9]);
     assert.deepEqual(ids(await list('UPCOMING')), [3, 7]);
     const all = await service.plans(user, { filters: { customerId: 10 }, limit: 100 });
@@ -137,8 +139,17 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
       hostId: 7, filters: { customerId: 10, startDate: '2026-03-08', endDate: '2026-03-08' },
     });
     assert.equal(dashboard.todayPerformance.planned, 7);
+    assert.equal(todayPlans.pagination.total, dashboard.todayPerformance.planned);
     assert.equal(dashboard.overallStats.overdue, 3);
     assert.equal(dashboard.overallStats.upcoming, 1);
+    await addVisit(101, 10, '2026-03-08', '07:00', 'UTC');
+    await addVisit(102, 10, '2026-03-08', '07:00', 'UTC');
+    await fixture.query("UPDATE wd_customer_visit_plans SET status = 'COMPLETED' WHERE id = 101");
+    await fixture.query("UPDATE wd_customer_visit_plans SET status = 'CANCELLED' WHERE id = 102");
+    assert.deepEqual(ids(await list('TODAY')), [1, 2, 4, 5, 6, 8, 9, 101, 102]);
+    assert.deepEqual(ids(await list('OVERDUE')), [2, 5, 9]);
+    const filtered = await service.plans(user, { filters: { customerId: 10, label: 'TODAY', status: 'COMPLETED' }, limit: 100 });
+    assert.deepEqual(ids(filtered), [101]);
     const detail = await service.details(user, { visitId: 6 });
     assert.equal(detail.visit.timeZone, 'America/Los_Angeles');
     assert.equal(detail.visit.scheduledDateFormatted, '2026-03-07');
@@ -221,7 +232,7 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     const fallToday = ids(await list('TODAY'));
     const fallOverdue = ids(await list('OVERDUE'));
     assert.ok(fallToday.includes(15) && fallToday.includes(16));
-    assert.ok(!fallToday.includes(14) && !fallToday.includes(17));
+    assert.ok(fallToday.includes(14) && fallToday.includes(17));
     assert.ok(fallOverdue.includes(14) && fallOverdue.includes(17));
     assert.ok(!fallOverdue.includes(15) && !fallOverdue.includes(16));
     const fallDashboard = await service.dashboard(user, {

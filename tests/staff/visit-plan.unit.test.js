@@ -1851,6 +1851,21 @@ test('Admin plans reject invalid status and label filters before querying', asyn
   assert.equal(query.mock.callCount(), 0);
 });
 
+test('Admin plans TODAY filters the whole local day without restricting scheduled time', async (t) => {
+  const { Op } = require('sequelize');
+  const moment = require('moment-timezone');
+  const fixture = assignmentFixture(t, [42], [{ settingName: 'timezone', settingValue: 'Asia/Kolkata' }]);
+  const router = require('../../src/routes/v1/admin/visits.routes').default;
+  const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
+  t.mock.method(moment, 'now', () => Date.parse('2026-12-02T16:00:00+05:30'));
+  const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
+  await handler({ user: assignmentAdmin, body: { filters: { label: 'TODAY' } } },
+    { json() {} }, (error) => { throw error; });
+  assert.deepEqual(query.mock.calls[0].arguments[1][Op.and], [{
+    scheduledDate: moment.tz('2026-12-02', 'YYYY-MM-DD', 'Asia/Kolkata').unix(),
+  }]);
+});
+
 test('Admin plans ALL status applies no status filter and preserves overdue semantics', async (t) => {
   const { Op } = require('sequelize');
   const fixture = assignmentFixture(t);
