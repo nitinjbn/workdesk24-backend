@@ -236,7 +236,7 @@ export class VisitPlanRepository {
       {
         model: BeatPlan,
         as: 'beatPlan',
-        attributes: ['timeZone'],
+        attributes: includeCreator ? ['timeZone', 'name'] : ['timeZone'],
         required: false,
         where: { hostId },
       },

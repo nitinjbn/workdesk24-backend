@@ -611,7 +611,7 @@ test('Admin visit lists expose creator names without changing app creator IDs', 
     { beatPlanId: 11, toJSON: () => ({ id: 4, createdBy: null, creator: null,
       beatPlan: { timeZone: 'UTC' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
     { beatPlanId: 11, toJSON: () => ({ id: 5, createdBy: 7, creator: { name: 'Creator' },
-      beatPlan: { timeZone: 'UTC' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
+      beatPlan: { timeZone: 'UTC', name: 'North Route' }, scheduledDate: 1796178600, status: 'SCHEDULED' }) },
   ];
   const query = t.mock.method(fixture.plans, 'findAndCount', async (...args) => ({
     rows: args[6] ? rows : rows.map((row) => ({
@@ -627,7 +627,8 @@ test('Admin visit lists expose creator names without changing app creator IDs', 
     (actor) => visitPlanService.plans(actor, {}),
   ]) {
     const result = await action(admin);
-    assert.deepEqual(result.visits.map((visit) => visit.createdBy), ['Creator', 'SYSTEM', null, 'Beat Plan', 'Beat Plan']);
+    assert.deepEqual(result.visits.map((visit) => visit.createdBy),
+      ['Creator', 'SYSTEM', null, 'Beat Plan', 'Beat Plan: North Route']);
     assert.ok(result.visits.every((visit) => !Object.hasOwn(visit, 'creator')));
     assert.equal(query.mock.calls.at(-1).arguments[6], true);
   }

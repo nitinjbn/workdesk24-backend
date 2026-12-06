@@ -121,7 +121,7 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     assert.deepEqual(ids(todayPlans), [1, 2, 4, 5, 6, 8, 9]);
     assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 2).label, 'OVERDUE');
     assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 1).createdBy, 'Employee');
-    assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 4).createdBy, 'Beat Plan');
+    assert.equal(todayPlans.visits.find((visit) => Number(visit.id) === 4).createdBy, 'Beat Plan: Route');
     assert.ok(todayPlans.visits.every((visit) => !Object.hasOwn(visit, 'creator')));
     assert.deepEqual(ids(await list('OVERDUE')), [2, 5, 9]);
     assert.deepEqual(ids(await list('UPCOMING')), [3, 7]);
@@ -151,7 +151,7 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
       [await service.list(user, { limit: 100 }, 'upcoming'), 7],
       [await service.overdue(user, { limit: 100 }), 5],
     ]) {
-      assert.equal(result.visits.find((visit) => Number(visit.id) === visitId).createdBy, 'Beat Plan');
+      assert.equal(result.visits.find((visit) => Number(visit.id) === visitId).createdBy, 'Beat Plan: Route');
     }
     const appVisits = await service.list({ ...user, apiScope: 'app' }, { limit: 100 }, 'today');
     assert.equal(Number(appVisits.visits.find((visit) => Number(visit.id) === 1).createdBy), 1);

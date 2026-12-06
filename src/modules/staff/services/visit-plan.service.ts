@@ -279,13 +279,13 @@ export class VisitPlanService {
     creatorName = false
   ): { data: Record<string, unknown>; settings: HostDateTimeSettings } {
     const data: Record<string, unknown> = { ...row.toJSON() };
+    const beat = data.beatPlan as { timeZone?: string; name?: string | null } | null | undefined;
     if (creatorName) {
       const creator = data.creator as { name?: string | null } | null | undefined;
-      data.createdBy = row.beatPlanId != null ? 'Beat Plan'
+      data.createdBy = row.beatPlanId != null ? (beat?.name ? `Beat Plan: ${beat.name}` : 'Beat Plan')
         : data.createdBy === null ? 'SYSTEM' : creator?.name ?? null;
       delete data.creator;
     }
-    const beat = data.beatPlan as { timeZone?: string } | null | undefined;
     delete data.beatPlan;
     if (row.beatPlanId == null && !beat) return { data, settings };
     if (!beat?.timeZone) throw new Error('Beat Plan timezone not found for Visit Plan');
