@@ -142,10 +142,14 @@ export class BeatPlanService {
 
   private async presentPlans(actor: BeatActor, plans: BeatPlan[], transaction?: Transaction) {
     if (actor.scope !== 'admin' || !plans.length) return plans.map((plan) => plan.toJSON());
-    const ids = [...new Set(plans.map((plan) => Number(plan.createdBy)))];
-    const creators = await this.repo.creatorNames(actor.hostId, ids, transaction);
-    const names = new Map(creators.map((creator) => [Number(creator.id), creator.name ?? null]));
-    return plans.map((plan) => ({ ...plan.toJSON(), createdBy: names.get(Number(plan.createdBy)) ?? null }));
+    const ids = [...new Set(plans.flatMap((plan) => [Number(plan.createdBy), Number(plan.assignedUserId)]))];
+    const users = await this.repo.userNames(actor.hostId, ids, transaction);
+    const names = new Map(users.map((user) => [Number(user.id), user.name ?? null]));
+    return plans.map((plan) => ({
+      ...plan.toJSON(),
+      createdBy: names.get(Number(plan.createdBy)) ?? null,
+      assignedUserName: names.get(Number(plan.assignedUserId)) ?? null,
+    }));
   }
 
   private async schedule(actor: BeatActor, plan: BeatPlan, scheduleId: unknown, transaction?: Transaction) {

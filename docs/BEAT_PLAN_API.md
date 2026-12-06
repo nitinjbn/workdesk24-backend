@@ -34,7 +34,8 @@ without Sequelize instance metadata.
 App exposes only `/list`, `/detail` and `/customers/list`, with the same
 request shapes. Admin `/list` and `/detail` return the creator's name in
 `createdBy`, or null if unavailable; app responses and other admin operations
-retain the creator ID. An app list's assignee is always the
+retain the creator ID. They also return `assignedUserName` alongside
+`assignedUserId`; the name is null if unavailable. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective
 date/ID order. Customer lists include the relevant `schedule` and membership

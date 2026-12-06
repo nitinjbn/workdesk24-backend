@@ -159,6 +159,8 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const adminPlans = await service.list(admin, {});
     assert.equal(adminPlans.beatPlans.length, 1);
     assert.equal(adminPlans.beatPlans[0].createdBy, 'Admin');
+    assert.equal(Number(adminPlans.beatPlans[0].assignedUserId), 2);
+    assert.equal(adminPlans.beatPlans[0].assignedUserName, 'Employee');
     assert.equal(adminPlans.beatPlans[0].scheduleCount, 2);
     assert.deepEqual(await repo.scheduleCounts(8, [planId]), []);
     assert.equal(adminPlans.beatPlans[0].createdAt,
@@ -171,9 +173,12 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await assert.rejects(service.customersRemove(employee, { beatPlanId: planId, scheduleId, customerIds: [10] }), /Admin access required/);
     const detail = await service.detail(employee, { beatPlanId: planId });
     assert.equal(Number(detail.beatPlan.createdBy), 1);
+    assert.equal(Object.hasOwn(detail.beatPlan, 'assignedUserName'), false);
     assert.deepEqual(detail.beatPlan.schedules.map((item) => item.remarks), ['First instructions', 'Second instructions']);
     const adminDetail = await service.detail(admin, { beatPlanId: planId });
     assert.equal(adminDetail.beatPlan.createdBy, 'Admin');
+    assert.equal(Number(adminDetail.beatPlan.assignedUserId), 2);
+    assert.equal(adminDetail.beatPlan.assignedUserName, 'Employee');
     assert.equal(adminDetail.beatPlan.schedules[0].createdAt,
       moment.unix(Number(detail.beatPlan.schedules[0].createdAt)).tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss'));
     assert.equal(adminDetail.beatPlan.schedules[0].revisions[0].createdAt,
@@ -184,6 +189,13 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await fixture.query('UPDATE wd_users SET isDeleted = 1 WHERE id = 1');
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.createdBy, 'Admin');
     await fixture.query('UPDATE wd_users SET isDeleted = 0 WHERE id = 1');
+    await fixture.query('UPDATE wd_users SET isDeleted = 1 WHERE id = 2');
+    assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.assignedUserName, 'Employee');
+    await fixture.query('UPDATE wd_users SET isDeleted = 0 WHERE id = 2');
+    await fixture.query('UPDATE wd_beat_plans SET assignedUserId = 4 WHERE id = ?', { replacements: [planId] });
+    assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.assignedUserName, null);
+    assert.equal((await service.list(admin, {})).beatPlans[0].assignedUserName, null);
+    await fixture.query('UPDATE wd_beat_plans SET assignedUserId = 2 WHERE id = ?', { replacements: [planId] });
     await fixture.query('UPDATE wd_beat_plans SET createdBy = 4 WHERE id = ?', { replacements: [planId] });
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.createdBy, null);
     assert.equal((await service.list(admin, {})).beatPlans[0].createdBy, null);

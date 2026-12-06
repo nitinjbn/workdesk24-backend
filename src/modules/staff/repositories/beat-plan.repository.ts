@@ -37,7 +37,7 @@ export class BeatPlanRepository {
     `, { replacements: { hostId, planIds }, type: QueryTypes.SELECT });
   }
 
-  creatorNames(hostId: number, ids: number[], transaction?: Transaction) {
+  userNames(hostId: number, ids: number[], transaction?: Transaction) {
     return User.findAll({
       attributes: ['id', 'name'],
       where: { hostId, id: { [Op.in]: ids } },

@@ -104,7 +104,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
     transaction: (work) => work(transaction),
     findUser: async () => ({ id: 1 }),
     findCustomers: async (_host, ids) => ids.map((id) => ({ id })),
-    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    userNames: async () => [{ id: 1, name: 'Admin' }, { id: 2, name: 'Employee' }],
     scheduleCounts: async () => [{ beatPlanId: 1, scheduleCount: 1 }],
     findPlan: async () => plan,
     createPlan: async () => plan,
@@ -158,16 +158,22 @@ test('Beat Plan endpoints return plain records through the response serializer',
   const adminList = await request('list', {});
   assert.equal(adminList.beatPlans[0].id, 1);
   assert.equal(adminList.beatPlans[0].createdBy, 'Admin');
+  assert.equal(adminList.beatPlans[0].assignedUserId, 2);
+  assert.equal(adminList.beatPlans[0].assignedUserName, 'Employee');
   assert.equal(adminList.beatPlans[0].scheduleCount, 1);
   assert.equal(typeof adminList.beatPlans[0].createdAt, 'string');
   const adminDetail = (await request('detail', { beatPlanId: 1 })).beatPlan;
   assert.equal(adminDetail.createdBy, 'Admin');
+  assert.equal(adminDetail.assignedUserId, 2);
+  assert.equal(adminDetail.assignedUserName, 'Employee');
   assert.equal(typeof adminDetail.schedules[0].revisions[0].createdAt, 'string');
   const appList = (await request('list', {}, 'app')).beatPlans[0];
   assert.equal(appList.createdBy, 1);
   assert.equal(Object.hasOwn(appList, 'scheduleCount'), false);
+  assert.equal(Object.hasOwn(appList, 'assignedUserName'), false);
   const detail = await request('detail', { beatPlanId: 1 }, 'app');
   assert.equal(detail.beatPlan.createdBy, 1);
+  assert.equal(Object.hasOwn(detail.beatPlan, 'assignedUserName'), false);
   assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
   assert.equal(detail.beatPlan.schedules[0].remarks, 'Instructions');
   const customers = await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app');
@@ -203,7 +209,7 @@ test('admin list and detail format audit timestamps using current host settings 
     findPlan: async () => plan,
     listPlans: async () => ({ rows: [plan], count: 1 }),
     listSchedules: async () => [schedule],
-    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    userNames: async () => [{ id: 1, name: 'Admin' }],
     scheduleCounts: async () => [],
   };
   let timeZone = 'America/New_York';
@@ -219,6 +225,8 @@ test('admin list and detail format audit timestamps using current host settings 
   assert.equal(list.beatPlans[0].createdAt, '2024-12-31 19:00');
   assert.equal(list.beatPlans[0].updatedAt, null);
   const detail = (await service.detail(admin, { beatPlanId: 1 })).beatPlan;
+  assert.equal(list.beatPlans[0].assignedUserName, null);
+  assert.equal(detail.assignedUserName, null);
   assert.equal(detail.createdAt, '2024-12-31 19:00');
   assert.equal(detail.schedules[0].createdAt, '2024-12-31 19:00');
   assert.equal(detail.schedules[0].updatedAt, '2024-12-31 19:00');
@@ -235,13 +243,17 @@ test('admin list and detail format audit timestamps using current host settings 
 });
 
 test('admin list batches schedule counts for the current page and returns zero when absent', async () => {
-  const plans = [1, 2, 3].map((id) => BeatPlan.build({ id, hostId: 7, name: 'Route',
-    assignedUserId: 2, createdBy: 1, timeZone: 'UTC', createdAt: 1 }));
+  const plans = [2, 3, 1].map((assignedUserId, index) => BeatPlan.build({ id: index + 1, hostId: 7, name: 'Route',
+    assignedUserId, createdBy: 1, timeZone: 'UTC', createdAt: 1 }));
   let rows = plans;
   const countCalls = [];
+  const userCalls = [];
   const repo = {
     listPlans: async () => ({ rows, count: 8 }),
-    creatorNames: async () => [{ id: 1, name: 'Admin' }],
+    userNames: async (hostId, ids) => {
+      userCalls.push({ hostId, ids });
+      return [{ id: 1, name: 'Admin' }, { id: 2, name: 'Employee' }, { id: 3, name: 'Other' }];
+    },
     scheduleCounts: async (hostId, ids) => {
       countCalls.push({ hostId, ids });
       return [{ beatPlanId: '3', scheduleCount: '4' }, { beatPlanId: '1', scheduleCount: '2' }];
@@ -250,6 +262,8 @@ test('admin list batches schedule counts for the current page and returns zero w
   const service = new BeatPlanService(repo, async () => ({ timeZone: 'UTC' }));
   const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
   const result = await service.list(admin, { page: 2, limit: 3 });
+  assert.deepEqual(result.beatPlans.map((plan) => plan.assignedUserName), ['Employee', 'Other', 'Admin']);
+  assert.deepEqual(userCalls, [{ hostId: 7, ids: [1, 2, 3] }]);
   assert.deepEqual(result.beatPlans.map((plan) => plan.scheduleCount), [2, 0, 4]);
   assert.deepEqual(countCalls, [{ hostId: 7, ids: [1, 2, 3] }]);
   assert.deepEqual(result.pagination, { page: 2, limit: 3, total: 8, totalPages: 3 });
