@@ -73,9 +73,14 @@ created by later customer additions or daily generation. Existing Visit Plan
 remarks are never synchronized or overwritten.
 Resume also requires a non-past effective date. Pause preserves existing visits.
 The parent plan is locked for membership changes and activation checks. A
-customer cannot belong to multiple enabled schedules of an active plan;
-different plans remain independent. Reactivating a paused plan or enabling a
-schedule fails if that would violate the rule. Removing and re-adding a
+customer can belong to multiple enabled schedules in the same Beat Plan only
+when they do not generate visits on the same calendar date. This considers
+weekly and interval cycles, their anchors, date ranges and effective revisions,
+including dates beyond the generation window; scheduled times do not distinguish
+same-day visits. Validation starts today (or the plan's later generation floor).
+Different Beat Plans remain independent. Reactivating a paused plan, enabling a
+schedule, adding customers or changing recurrence fails if that would violate
+the rule. Removing and re-adding a
 customer creates a new membership and never reactivates a cancelled visit.
 
 ## Generation and reconciliation

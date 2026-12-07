@@ -114,7 +114,7 @@
                      "item":  [
 {
   "name": "Beat Plans",
-  "description": "Plan creation and active-plan schedule addition generate eligible visits immediately. Responses contain plain JSON records without Sequelize instance metadata. See docs/BEAT_PLAN_API.md for generation, reconciliation and eligibility rules.",
+  "description": "Plan creation and active-plan schedule addition generate eligible visits immediately. A customer may belong to multiple enabled schedules in a Beat Plan only when their recurrence cycles never generate on the same calendar date from today or the generation floor; scheduled times do not distinguish same-day visits. Different Beat Plans remain independent. Responses contain plain JSON records without Sequelize instance metadata. See docs/BEAT_PLAN_API.md for generation, reconciliation and eligibility rules.",
   "item": [
     {"name":"List Beat Plans","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/list","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","list"]}},"response":[]},
     {"name":"Beat Plan Detail","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/detail","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","detail"]}},"response":[]},

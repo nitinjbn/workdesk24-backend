@@ -2,6 +2,7 @@ import moment from 'moment-timezone';
 import { Op, Transaction, WhereOptions } from 'sequelize';
 import type BeatPlan from '../../../models/schemas/BeatPlan';
 import type BeatPlanSchedule from '../../../models/schemas/BeatPlanSchedule';
+import type BeatPlanScheduleRevision from '../../../models/schemas/BeatPlanScheduleRevision';
 import type { BeatPlanStatus } from '../../../models/schemas/BeatPlan';
 import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
@@ -9,6 +10,7 @@ import { createConfiguredError } from '../../../shared/utils/error.util';
 import beatPlanRepository, { BeatPlanRepository } from '../repositories/beat-plan.repository';
 import generationService, { BeatPlanGenerationService } from './beat-plan-generation.service';
 import reconciliationService, { BeatPlanReconciliationService } from './beat-plan-reconciliation.service';
+import { beatSchedulesOverlap } from './beat-plan-conflicts';
 
 export interface BeatActor {
   id: number;
@@ -171,15 +173,46 @@ export class BeatPlanService {
   private async checkCustomers(actor: BeatActor, plan: BeatPlan, schedule: BeatPlanSchedule, ids: number[], transaction: Transaction, enabling = false) {
     if (!ids.length) return;
     if ((await this.repo.findCustomers(actor.hostId, ids, transaction)).length !== ids.length) throw fail('One or more customers were not found', 404);
-    if (plan.status === 'ACTIVE' && (enabling || Number(schedule.isEnabled) === 1) &&
-      (await this.repo.conflictingMemberships(actor.hostId, Number(plan.id), ids, transaction, Number(schedule.id))).length) {
-      throw fail('Customer already belongs to another active schedule in this Beat Plan', 409);
+    if (plan.status === 'ACTIVE' && (enabling || Number(schedule.isEnabled) === 1)) {
+      await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id), ids, enabling);
     }
   }
 
-  private async checkAllMemberships(actor: BeatActor, plan: BeatPlan, transaction: Transaction) {
-    if (await this.repo.hasDuplicateActiveMemberships(actor.hostId, Number(plan.id), transaction)) {
-      throw fail('Customer belongs to multiple active schedules in this Beat Plan', 409);
+  private async checkScheduleConflicts(
+    actor: BeatActor, plan: BeatPlan, transaction: Transaction, targetId?: number,
+    addedIds: number[] = [], enabling = false, from?: number
+  ) {
+    const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
+    const members = await this.repo.activeMemberships(actor.hostId, Number(plan.id), transaction);
+    const customers = new Map<number, Set<number>>();
+    for (const member of members) {
+      const scheduleId = Number(member.scheduleId);
+      if (!customers.has(scheduleId)) customers.set(scheduleId, new Set());
+      customers.get(scheduleId)!.add(Number(member.customerId));
+    }
+    if (targetId !== undefined && addedIds.length) {
+      if (!customers.has(targetId)) customers.set(targetId, new Set());
+      for (const customerId of addedIds) customers.get(targetId)!.add(customerId);
+    }
+    const active = schedules.filter((schedule) =>
+      Number(schedule.isEnabled) === 1 || (enabling && Number(schedule.id) === targetId));
+    const today = moment.tz(plan.timeZone).startOf('day').unix();
+    const start = from ?? Math.max(today, Number(plan.generationNotBefore ?? today));
+    for (let i = 0; i < active.length; i++) {
+      for (let j = i + 1; j < active.length; j++) {
+        const first = active[i];
+        const second = active[j];
+        if (targetId !== undefined && Number(first.id) !== targetId && Number(second.id) !== targetId) continue;
+        const firstCustomers = customers.get(Number(first.id));
+        const secondCustomers = customers.get(Number(second.id));
+        if (!firstCustomers || !secondCustomers || ![...firstCustomers].some((id) => secondCustomers.has(id))) continue;
+        const firstRevisions = first.get('revisions') as BeatPlanScheduleRevision[] | undefined;
+        const secondRevisions = second.get('revisions') as BeatPlanScheduleRevision[] | undefined;
+        if (beatSchedulesOverlap(
+          { startDate: Number(first.startDate), revisions: firstRevisions ?? [] },
+          { startDate: Number(second.startDate), revisions: secondRevisions ?? [] }, plan.timeZone, start
+        )) throw fail('Customer has overlapping visit dates in another active schedule in this Beat Plan', 409);
+      }
     }
   }
 
@@ -298,7 +331,7 @@ export class BeatPlanService {
       if (plan.status !== 'PAUSED') throw fail('Only paused Beat Plans can be resumed', 409);
       const effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
       if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
-      await this.checkAllMemberships(actor, plan, transaction);
+      await this.checkScheduleConflicts(actor, plan, transaction, undefined, [], false, effectiveDate);
       await this.reconciliation.lockVisits(plan, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
       await plan.update({ status: 'ACTIVE', generationNotBefore: effectiveDate, updatedAt: nowSeconds() }, { transaction });
@@ -358,6 +391,9 @@ export class BeatPlanService {
       }, plan.timeZone, Number(schedule.startDate));
       const revision = await this.repo.createRevision({ hostId: actor.hostId, beatPlanId: Number(plan.id),
         scheduleId: Number(schedule.id), effectiveDate, ...config, createdBy: actor.id, createdAt: now, updatedAt: now }, transaction);
+      if (plan.status === 'ACTIVE' && Number(schedule.isEnabled) === 1) {
+        await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id));
+      }
       const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
       const reconciled = await this.reconciliation.schedule(plan, schedule, visits, effectiveDate, now, transaction);
       const created = await this.generation.generateSchedule(plan, schedule, now, transaction);

@@ -92,26 +92,11 @@ export class BeatPlanRepository {
     return BeatPlanScheduleRevision.create(data, { transaction });
   }
 
-  async conflictingMemberships(hostId: number, beatPlanId: number, customerIds: number[], transaction: Transaction, excludeScheduleId?: number) {
+  activeMemberships(hostId: number, beatPlanId: number, transaction: Transaction) {
     return BeatPlanCustomer.findAll({
-      where: { hostId, beatPlanId, customerId: { [Op.in]: customerIds }, isEnabled: 1, isDeleted: 0,
-        ...(excludeScheduleId === undefined ? {} : { scheduleId: { [Op.ne]: excludeScheduleId } }) },
-      include: [{ model: BeatPlanSchedule, as: 'schedule', required: true,
-        where: { hostId, beatPlanId, isEnabled: 1, isDeleted: 0 }, attributes: [] }],
+      where: { hostId, beatPlanId, isEnabled: 1, isDeleted: 0 },
       transaction, lock: transaction.LOCK.UPDATE,
     });
-  }
-
-  async hasDuplicateActiveMemberships(hostId: number, beatPlanId: number, transaction: Transaction) {
-    const rows = await sequelize.query<{ customerId: number }>(`
-      SELECT m.customerId FROM wd_beat_plan_customers m
-      INNER JOIN wd_beat_plan_schedules s
-        ON s.id = m.scheduleId AND s.hostId = m.hostId AND s.beatPlanId = m.beatPlanId
-      WHERE m.hostId = :hostId AND m.beatPlanId = :beatPlanId AND m.isEnabled = 1 AND m.isDeleted = 0
-        AND s.isEnabled = 1 AND s.isDeleted = 0
-      GROUP BY m.customerId HAVING COUNT(DISTINCT m.scheduleId) > 1 LIMIT 1
-    `, { replacements: { hostId, beatPlanId }, type: QueryTypes.SELECT, transaction });
-    return rows.length > 0;
   }
 
   memberships(hostId: number, beatPlanId: number, scheduleId: number, transaction: Transaction) {

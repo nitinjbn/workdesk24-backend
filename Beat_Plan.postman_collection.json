@@ -14,7 +14,7 @@
   "item": [
     {
       "name": "Admin",
-      "description": "Admin-only management. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie.",
+      "description": "Admin-only management. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie. A customer may belong to multiple enabled schedules in a Beat Plan only when their recurrence cycles never generate on the same calendar date from today or the generation floor; scheduled times do not distinguish same-day visits. Different Beat Plans remain independent.",
       "event": [{
         "listen": "prerequest",
         "script": {

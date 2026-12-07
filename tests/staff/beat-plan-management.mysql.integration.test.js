@@ -111,6 +111,9 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
       { ...schedule(10), remarks: '😀'.repeat(16384) },
     ] }), /65535 UTF-8 bytes/);
+    await assert.rejects(service.create(admin, { name: 'No', assignedUserId: 2, schedules: [
+      { ...schedule(10), customerIds: [10, 10] },
+    ] }), /customerIds must be unique/);
     await assert.rejects(service.create(admin, { name: 'Rollback', assignedUserId: 2, schedules: [schedule(10), schedule(10)] }), /another active schedule/);
     const [rolledBack] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plans');
     assert.equal(Number(rolledBack[0].count), 0);
@@ -257,7 +260,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await service.scheduleDelete(admin, { beatPlanId: planId, scheduleId: Number(pausedAdded.schedule.id) });
     assert.equal((await service.list(admin, {})).beatPlans[0].scheduleCount, 2);
     await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: true });
-    await assert.rejects(service.resume(admin, { beatPlanId: planId, effectiveDate }), /multiple active schedules/);
+    await assert.rejects(service.resume(admin, { beatPlanId: planId, effectiveDate }), /another active schedule/);
     await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: false });
     await service.resume(admin, { beatPlanId: planId, effectiveDate });
     const newSchedule = {
@@ -339,6 +342,66 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const [visits] = await fixture.query('SELECT id, status, beatPlanId FROM wd_customer_visit_plans WHERE id IN (900, 901) ORDER BY id');
     assert.deepEqual(visits.map((visit) => visit.status), ['CANCELLED', 'SCHEDULED']);
     assert.equal(visits[1].beatPlanId, null);
+
+    const weekly = (dayOfWeek, overrides = {}) => ({
+      recurrenceType: 'WEEKLY', dayOfWeek, startDate, customerIds: [13], ...overrides,
+    });
+    const multiDay = (await service.create(admin, {
+      name: 'Multiple weekdays', assignedUserId: 2, schedules: [weekly(1), weekly(3), weekly(5)],
+    })).beatPlan;
+    const multiId = Number(multiDay.id);
+    const mondayId = Number(multiDay.schedules[0].id);
+    const wednesdayId = Number(multiDay.schedules[1].id);
+    const [generated] = await fixture.query(`SELECT o.occurrenceDate FROM wd_customer_visit_plans p
+      JOIN wd_beat_plan_occurrences o ON o.id = p.beatPlanOccurrenceId
+      WHERE p.beatPlanId = ? AND p.customerId = 13`, { replacements: [multiId] });
+    assert.ok(generated.length > 3);
+    assert.equal(new Set(generated.map((row) => String(row.occurrenceDate))).size, generated.length);
+    await assert.rejects(service.scheduleAdd(admin, { beatPlanId: multiId, schedule: weekly(1) }), /overlapping visit dates/);
+    await assert.rejects(service.scheduleAdd(admin, {
+      beatPlanId: multiId, schedule: { ...schedule(13), intervalDays: 1 },
+    }), /overlapping visit dates/);
+    await assert.rejects(service.scheduleUpdate(admin, {
+      beatPlanId: multiId, scheduleId: wednesdayId, effectiveDate, dayOfWeek: 1,
+    }), /overlapping visit dates/);
+    assert.equal((await service.detail(admin, { beatPlanId: multiId })).beatPlan.schedules[1].revisions.length, 1);
+    await assert.rejects(service.customersAdd(admin, {
+      beatPlanId: multiId, scheduleId: mondayId, customerIds: [13, 13],
+    }), /customerIds must be unique/);
+    await assert.rejects(service.customersAdd(admin, {
+      beatPlanId: multiId, scheduleId: mondayId, customerIds: [13],
+    }), /already in this schedule/);
+    await service.customersAdd(admin, { beatPlanId: multiId, scheduleId: mondayId, customerIds: [10] });
+    await service.customersAdd(admin, { beatPlanId: multiId, scheduleId: wednesdayId, customerIds: [10] });
+    assert.equal((await service.customersList(admin, { beatPlanId: multiId, scheduleId: wednesdayId })).customers.length, 2);
+    const sameDay = await service.scheduleAdd(admin, { beatPlanId: multiId, schedule: weekly(1, { customerIds: [11] }) });
+    await assert.rejects(service.customersAdd(admin, {
+      beatPlanId: multiId, scheduleId: Number(sameDay.schedule.id), customerIds: [13],
+    }), /overlapping visit dates/);
+    await service.pause(admin, { beatPlanId: multiId });
+    const duplicate = await service.scheduleAdd(admin, { beatPlanId: multiId, schedule: weekly(1) });
+    await assert.rejects(service.resume(admin, { beatPlanId: multiId, effectiveDate }), /overlapping visit dates/);
+    await service.scheduleDelete(admin, { beatPlanId: multiId, scheduleId: Number(duplicate.schedule.id) });
+    await service.resume(admin, { beatPlanId: multiId, effectiveDate });
+
+    const nextDay = moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(1, 'day').format('YYYY-MM-DD');
+    const intervals = (await service.create(admin, {
+      name: 'Offset intervals', assignedUserId: 2,
+      schedules: [{ ...schedule(15), intervalDays: 7 }, { ...schedule(15), startDate: nextDay, intervalDays: 7 }],
+    })).beatPlan;
+    const intervalsId = Number(intervals.id);
+    await assert.rejects(service.scheduleAdd(admin, {
+      beatPlanId: intervalsId, schedule: { ...schedule(15), intervalDays: 14 },
+    }), /overlapping visit dates/);
+    await assert.rejects(service.scheduleUpdate(admin, {
+      beatPlanId: intervalsId, scheduleId: Number(intervals.schedules[1].id), effectiveDate, intervalDays: 1,
+    }), /overlapping visit dates/);
+    const endBeforeNext = moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(3, 'days').format('YYYY-MM-DD');
+    const startsLater = moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(4, 'days').format('YYYY-MM-DD');
+    await service.create(admin, {
+      name: 'Non-overlapping dates', assignedUserId: 2,
+      schedules: [weekly(1, { endDate: endBeforeNext }), weekly(1, { startDate: startsLater })],
+    });
   } finally {
     if (applicationDb) await applicationDb.close();
     if (fixture) await fixture.close();
