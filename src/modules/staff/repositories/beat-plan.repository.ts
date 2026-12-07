@@ -121,6 +121,18 @@ export class BeatPlanRepository {
       order: [['id', 'ASC']], limit, offset: (page - 1) * limit, transaction,
     });
   }
+
+  scheduleCustomers(hostId: number, beatPlanId: number, transaction: Transaction) {
+    return sequelize.query<{ scheduleId: number | string; id: number | string; customerName: string | null }>(`
+      SELECT membership.scheduleId, customer.id, customer.customerName
+      FROM wd_beat_plan_customers AS membership
+      INNER JOIN wd_customers AS customer
+        ON customer.id = membership.customerId AND customer.hostId = :hostId AND customer.isDeleted = 0
+      WHERE membership.hostId = :hostId AND membership.beatPlanId = :beatPlanId
+        AND membership.isEnabled = 1 AND membership.isDeleted = 0
+      ORDER BY membership.scheduleId, membership.id
+    `, { replacements: { hostId, beatPlanId }, type: QueryTypes.SELECT, transaction });
+  }
 }
 
 export default new BeatPlanRepository();

@@ -187,8 +187,27 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(adminDetail.beatPlan.schedules[0].revisions[0].createdAt,
       moment.unix(Number(detail.beatPlan.schedules[0].revisions[0].createdAt)).tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss'));
     assert.equal(adminDetail.beatPlan.schedules[0].startDate, detail.beatPlan.schedules[0].startDate);
+    assert.deepEqual(adminDetail.beatPlan.schedules.map((schedule) =>
+      schedule.customers.map((customer) => ({ ...customer, id: Number(customer.id) }))),
+    [[{ id: 10, customerName: 'A' }], [{ id: 11, customerName: 'B' }]]);
+    assert.equal(Object.hasOwn(detail.beatPlan.schedules[0], 'customers'), false);
     assert.deepEqual(adminDetail.beatPlan.schedules.map((item) => item.remarks),
       ['First instructions', 'Second instructions']);
+    await fixture.query('UPDATE wd_customers SET isDeleted = 1 WHERE id = 10');
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].customers, []);
+    await fixture.query('UPDATE wd_customers SET isDeleted = 0 WHERE id = 10');
+    await fixture.query('UPDATE wd_beat_plan_customers SET isEnabled = 0 WHERE scheduleId = ? AND customerId = 10', { replacements: [scheduleId] });
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].customers, []);
+    await fixture.query('UPDATE wd_beat_plan_customers SET isEnabled = 1 WHERE scheduleId = ? AND customerId = 10', { replacements: [scheduleId] });
+    await fixture.query('UPDATE wd_beat_plan_customers SET isDeleted = 1 WHERE scheduleId = ? AND customerId = 10', { replacements: [scheduleId] });
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].customers, []);
+    await fixture.query('UPDATE wd_beat_plan_customers SET isDeleted = 0 WHERE scheduleId = ? AND customerId = 10', { replacements: [scheduleId] });
+    await fixture.query('INSERT INTO wd_beat_plan_customers (hostId, beatPlanId, scheduleId, customerId, createdAt) VALUES (7, ?, ?, 14, 1)',
+      { replacements: [planId, scheduleId] });
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].customers
+      .map((customer) => Number(customer.id)), [10]);
+    await fixture.query('DELETE FROM wd_beat_plan_customers WHERE beatPlanId = ? AND scheduleId = ? AND customerId = 14',
+      { replacements: [planId, scheduleId] });
     await fixture.query('UPDATE wd_users SET isDeleted = 1 WHERE id = 1');
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.createdBy, 'Admin');
     await fixture.query('UPDATE wd_users SET isDeleted = 0 WHERE id = 1');
@@ -224,6 +243,8 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(revisions.length, 2);
     assert.equal(Number(revisions[0].intervalDays), 15);
     assert.equal(Number(revisions[1].intervalDays), 21);
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[0].customers
+      .map((customer) => Number(customer.id)), [10]);
     const [anchor] = await fixture.query('SELECT startDate FROM wd_beat_plan_schedules WHERE id = ?', { replacements: [scheduleId] });
     assert.equal(Number(anchor[0].startDate), moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
 
@@ -239,6 +260,8 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await service.customersAdd(admin, { beatPlanId: planId, scheduleId: secondId, customerIds: [12] });
     await service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: false });
     assert.equal((await service.list(admin, {})).beatPlans[0].scheduleCount, 2);
+    assert.deepEqual((await service.detail(admin, { beatPlanId: planId })).beatPlan.schedules[1].customers
+      .map((customer) => Number(customer.id)), [11, 12]);
     await service.customersAdd(admin, { beatPlanId: planId, scheduleId, customerIds: [12] });
     await assert.rejects(service.scheduleEnabled(admin, { beatPlanId: planId, scheduleId: secondId, isEnabled: true }), /another active schedule/);
     await service.pause(admin, { beatPlanId: planId });

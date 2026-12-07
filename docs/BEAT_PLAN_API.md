@@ -38,7 +38,10 @@ retain the creator ID. They also return `assignedUserName` alongside
 `assignedUserId`; the name is null if unavailable. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective
-date/ID order. Customer lists include the relevant `schedule` and membership
+date/ID order. Admin detail includes a `customers` array on each schedule,
+containing `{id, customerName}` for enabled, non-deleted memberships whose
+same-host customer is not deleted; schedules without customers have an empty
+array. App detail is unchanged. Customer lists include the relevant `schedule` and membership
 records with a `customer` object. Plan lists do not include schedules.
 Each admin list item includes `scheduleCount`, the number of non-deleted
 schedules, including disabled schedules. Use `/detail` for the schedules.

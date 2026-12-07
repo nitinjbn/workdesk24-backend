@@ -113,6 +113,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
     listPlans: async () => ({ rows: [plan], count: 1 }),
     listSchedules: async () => [schedule],
     listCustomers: async () => ({ rows: [customer], count: 1 }),
+    scheduleCustomers: async () => [{ scheduleId: 2, id: 10, customerName: 'Customer' }],
     memberships: async () => members,
     createMemberships: async () => [customer],
     activeMemberships: async () => [],
@@ -165,6 +166,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
   assert.equal(adminDetail.createdBy, 'Admin');
   assert.equal(adminDetail.assignedUserId, 2);
   assert.equal(adminDetail.assignedUserName, 'Employee');
+  assert.deepEqual(adminDetail.schedules[0].customers, [{ id: 10, customerName: 'Customer' }]);
   assert.equal(typeof adminDetail.schedules[0].revisions[0].createdAt, 'string');
   const appList = (await request('list', {}, 'app')).beatPlans[0];
   assert.equal(appList.createdBy, 1);
@@ -175,6 +177,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
   assert.equal(Object.hasOwn(detail.beatPlan, 'assignedUserName'), false);
   assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
   assert.equal(detail.beatPlan.schedules[0].remarks, 'Instructions');
+  assert.equal(Object.hasOwn(detail.beatPlan.schedules[0], 'customers'), false);
   const customers = await request('customersList', { beatPlanId: 1, scheduleId: 2 }, 'app');
   assert.equal(customers.customers[0].customer.id, 10);
   assert.equal(customers.schedule.remarks, 'Instructions');
@@ -208,6 +211,7 @@ test('admin list and detail format audit timestamps using current host settings 
     findPlan: async () => plan,
     listPlans: async () => ({ rows: [plan], count: 1 }),
     listSchedules: async () => [schedule],
+    scheduleCustomers: async () => [],
     userNames: async () => [{ id: 1, name: 'Admin' }],
     scheduleCounts: async () => [],
   };
@@ -239,6 +243,42 @@ test('admin list and detail format audit timestamps using current host settings 
   assert.equal((await service.detail(app, { beatPlanId: 1 })).beatPlan.schedules[0].createdAt, String(timestamp));
   assert.equal(calls, 3);
   assert.equal(plan.createdAt, timestamp);
+});
+
+test('admin detail batches customers by schedule and preserves empty schedules', async () => {
+  const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
+    createdBy: 1, timeZone: 'UTC', createdAt: 1 });
+  const schedules = [2, 3, 4].map((id) => BeatPlanSchedule.build({ id, hostId: 7, beatPlanId: 1,
+    startDate: 1, recurrenceType: 'INTERVAL', intervalDays: 15, createdAt: 1 }));
+  const transaction = {};
+  const calls = [];
+  const repo = {
+    transaction: (work) => work(transaction),
+    findPlan: async () => plan,
+    listSchedules: async () => schedules,
+    userNames: async () => [{ id: 1, name: 'Admin' }],
+    scheduleCustomers: async (hostId, planId, tx) => {
+      calls.push({ hostId, planId, tx });
+      return [{ scheduleId: '2', id: 10, customerName: 'A' },
+        { scheduleId: '2', id: 11, customerName: 'B' },
+        { scheduleId: '3', id: 10, customerName: 'A' }];
+    },
+  };
+  const service = new BeatPlanService(repo, async () => ({ timeZone: 'UTC' }));
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const app = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
+  const detail = (await service.detail(admin, { beatPlanId: 1 })).beatPlan;
+  assert.deepEqual(detail.schedules.map((schedule) => schedule.customers), [
+    [{ id: 10, customerName: 'A' }, { id: 11, customerName: 'B' }],
+    [{ id: 10, customerName: 'A' }], [],
+  ]);
+  assert.deepEqual(calls, [{ hostId: 7, planId: 1, tx: transaction }]);
+  const appDetail = (await service.detail(app, { beatPlanId: 1 })).beatPlan;
+  assert.equal(Object.hasOwn(appDetail.schedules[0], 'customers'), false);
+  assert.equal(calls.length, 1);
+  schedules.length = 0;
+  assert.deepEqual((await service.detail(admin, { beatPlanId: 1 })).beatPlan.schedules, []);
+  assert.equal(calls.length, 1);
 });
 
 test('admin list batches schedule counts for the current page and returns zero when absent', async () => {

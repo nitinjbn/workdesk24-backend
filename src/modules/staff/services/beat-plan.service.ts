@@ -291,7 +291,21 @@ export class BeatPlanService {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
       const [presented] = await this.presentPlans(actor, [plan], transaction);
-      return { ...presented, schedules: schedules.map((schedule) => schedule.toJSON()) };
+      if (actor.scope !== 'admin') {
+        return { ...presented, schedules: schedules.map((schedule) => schedule.toJSON()) };
+      }
+      const customers = schedules.length
+        ? await this.repo.scheduleCustomers(actor.hostId, Number(plan.id), transaction) : [];
+      const customersBySchedule = new Map<string, { id: number | string; customerName: string | null }[]>();
+      for (const customer of customers) {
+        const key = String(customer.scheduleId);
+        const items = customersBySchedule.get(key) ?? [];
+        items.push({ id: customer.id, customerName: customer.customerName });
+        customersBySchedule.set(key, items);
+      }
+      return { ...presented, schedules: schedules.map((schedule) => ({
+        ...schedule.toJSON(), customers: customersBySchedule.get(String(schedule.id)) ?? [],
+      })) };
     });
     return { beatPlan: actor.scope === 'admin'
       ? formatAuditTimestamps(beatPlan, await this.settings(actor.hostId)) : beatPlan };
