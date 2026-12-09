@@ -1,0 +1,168 @@
+{
+  "info": {
+    "name": "WorkDesk24 Area Management APIs",
+    "description": "Set BASE_URL, ADMIN_TOKEN, ADMIN_CSRF_TOKEN, and optionally ADMIN_CSRF_COOKIE_NAME. Admin requests require the matching CSRF cookie and header. hostId and createdBy are derived from the authenticated user.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "BASE_URL", "value": "http://localhost:3000", "type": "string" },
+    { "key": "ADMIN_TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_COOKIE_NAME", "value": "wd24_admin_csrf", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Area Management",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const token = pm.collectionVariables.get('ADMIN_TOKEN');",
+              "if (!token) throw new Error('Set ADMIN_TOKEN in the collection variables');",
+              "pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });",
+              "const csrf = pm.collectionVariables.get('ADMIN_CSRF_TOKEN');",
+              "if (!csrf) throw new Error('Set ADMIN_CSRF_TOKEN in the collection variables');",
+              "const cookieName = pm.collectionVariables.get('ADMIN_CSRF_COOKIE_NAME') || 'wd24_admin_csrf';",
+              "pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+              "pm.request.headers.upsert({ key: 'Cookie', value: cookieName + '=' + csrf });"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Create Area",
+          "request": {
+            "description": "Area names must be unique among non-deleted areas in the authenticated host, including disabled areas. Duplicate names return HTTP 409 with code AREA_NAME_EXISTS.",
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Indirapuram\",\n  \"description\": \"Indirapuram sales territory\",\n  \"polygons\": [\n    {\n      \"sequence\": 1,\n      \"coordinates\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/create",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "create"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Area",
+          "request": {
+            "description": "The current area's name can be retained; names matching another non-deleted area in the same host return HTTP 409 with code AREA_NAME_EXISTS.",
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"areaId\": 1,\n  \"name\": \"Indirapuram North\",\n  \"polygons\": [\n    {\n      \"id\": 1,\n      \"sequence\": 1,\n      \"coordinates\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/update",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "update"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Areas",
+          "request": {
+            "description": "Area createdAt and updatedAt are formatted using the authenticated host's timezone and date-time settings.",
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"search\": \"Indirapuram\",\n    \"isEnabled\": 1\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/list",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "list"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Area Details",
+          "request": {
+            "description": "Area and polygon createdAt and updatedAt are formatted using the authenticated host's timezone and date-time settings.",
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"areaId\": 1\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/details",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "details"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change Area Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"areaId\": 1,\n  \"isEnabled\": 0\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/changeStatus",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "changeStatus"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Area",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"areaId\": 1\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/delete",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "delete"]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

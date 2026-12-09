@@ -88,6 +88,8 @@ import { initBeatPlanSchedule } from './schemas/BeatPlanSchedule';
 import { initBeatPlanCustomer } from './schemas/BeatPlanCustomer';
 import { initBeatPlanOccurrence } from './schemas/BeatPlanOccurrence';
 import { initBeatPlanScheduleRevision } from './schemas/BeatPlanScheduleRevision';
+import { initArea } from './schemas/Area';
+import { initAreaPolygon } from './schemas/AreaPolygon';
 
 dotenv.config();
 
@@ -161,6 +163,8 @@ const BeatPlanSchedule = initBeatPlanSchedule(sequelize);
 const BeatPlanCustomer = initBeatPlanCustomer(sequelize);
 const BeatPlanOccurrence = initBeatPlanOccurrence(sequelize);
 const BeatPlanScheduleRevision = initBeatPlanScheduleRevision(sequelize);
+const Area = initArea(sequelize);
+const AreaPolygon = initAreaPolygon(sequelize);
 const RolePermission = initRolePermission(sequelize);
 const UserPermission = initUserPermission(sequelize);
 const User = initUser(sequelize);
@@ -314,6 +318,8 @@ const db: any = {
   BeatPlanCustomer,
   BeatPlanOccurrence,
   BeatPlanScheduleRevision,
+  Area,
+  AreaPolygon,
 };
 
 // Setup associations
@@ -448,6 +454,8 @@ export {
   BeatPlanCustomer,
   BeatPlanOccurrence,
   BeatPlanScheduleRevision,
+  Area,
+  AreaPolygon,
 };
 
 export default db;

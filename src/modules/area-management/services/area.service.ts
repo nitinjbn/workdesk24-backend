@@ -1,0 +1,402 @@
+import { Transaction, UniqueConstraintError } from 'sequelize';
+import type Area from '../../../models/schemas/Area';
+import type AreaPolygon from '../../../models/schemas/AreaPolygon';
+import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
+import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import { createConfiguredError } from '../../../shared/utils/error.util';
+import areaRepository, { AreaRepository } from '../repositories/area.repository';
+import { validatePolygonCollection } from '../helpers/geojson.validator';
+import type {
+  AreaActor,
+  AreaListQuery,
+} from '../types/area.types';
+
+type Body = Record<string, unknown>;
+
+const fail = (message: string, status = 400) =>
+  createConfiguredError(
+    'AREA_ERROR',
+    message,
+    status,
+    status === 404 ? 'NOT_FOUND' : status === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR'
+  );
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+function duplicateAreaName() {
+  return createConfiguredError(
+    'AREA_NAME_EXISTS',
+    'An area with this name already exists for this host',
+    409,
+    'AREA_NAME_EXISTS'
+  );
+}
+
+function rethrowNameConflict(error: unknown): never {
+  if (
+    error instanceof UniqueConstraintError &&
+    (Object.prototype.hasOwnProperty.call(error.fields, 'uq_areas_host_active_name') ||
+      error.errors.some((item) => item.path === 'activeName'))
+  ) {
+    throw duplicateAreaName();
+  }
+  throw error;
+}
+
+function isRecord(value: unknown): value is Body {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function positiveInteger(value: unknown, fieldName: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw fail(`${fieldName} must be a positive integer`);
+  }
+  return value;
+}
+
+function areaName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || Array.from(value.trim()).length > 150) {
+    throw fail('name must contain 1 to 150 characters');
+  }
+  return value.trim();
+}
+
+function areaDescription(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string' || Array.from(value).length > 500) {
+    throw fail('description must not exceed 500 characters');
+  }
+  return value.trim() || null;
+}
+
+function toPlain<T extends { toJSON?: () => unknown }>(value: T): Record<string, unknown> {
+  const plain = typeof value.toJSON === 'function' ? value.toJSON() : value;
+  if (!isRecord(plain)) throw new Error('Area repository returned an invalid record');
+  return plain;
+}
+
+function pagination(page: number, limit: number, total: number) {
+  return { page, limit, total, totalPages: Math.ceil(total / limit) };
+}
+
+function formatAuditFields(
+  record: Record<string, unknown>,
+  settings: HostDateTimeSettings
+): Record<string, unknown> {
+  const timestamps: Record<string, unknown> = {};
+  for (const key of ['createdAt', 'updatedAt']) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) timestamps[key] = record[key];
+  }
+  return { ...record, ...formatDateTimeFieldsBySettings(timestamps, settings) };
+}
+
+export class AreaService {
+  constructor(
+    private readonly repo: AreaRepository = areaRepository,
+    private readonly settings = getHostDateTimeSettings
+  ) {}
+
+  private requireAdmin(actor: AreaActor): void {
+    positiveInteger(actor.hostId, 'hostId');
+    positiveInteger(actor.id, 'userId');
+    if (!actor.isAdmin) throw fail('Admin access required', 403);
+  }
+
+  private async requireActorExists(
+    actor: AreaActor,
+    transaction: Transaction
+  ): Promise<void> {
+    if (!(await this.repo.findActor(actor.hostId, actor.id, transaction))) {
+      throw fail('Authenticated admin not found for this host', 403);
+    }
+  }
+
+  private async findArea(actor: AreaActor, areaId: unknown, transaction?: Transaction): Promise<Area> {
+    const area = await this.repo.findArea(
+      actor.hostId,
+      positiveInteger(areaId, 'areaId'),
+      transaction
+    );
+    if (!area) throw fail('Area not found', 404);
+    return area;
+  }
+
+  private async ensureUniqueName(
+    hostId: number,
+    name: string,
+    transaction: Transaction,
+    excludeId?: number
+  ): Promise<void> {
+    if (await this.repo.findAreaByName(hostId, name, transaction, excludeId)) {
+      throw duplicateAreaName();
+    }
+  }
+
+  private areaWithPolygons(
+    area: Area,
+    polygons: AreaPolygon[]
+  ): { area: Record<string, unknown> } {
+    return {
+      area: {
+        ...toPlain(area),
+        polygons: polygons.map((polygon) => toPlain(polygon)),
+      },
+    };
+  }
+
+  async create(actor: AreaActor, body: Body): Promise<{ area: Record<string, unknown> }> {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+
+    const name = areaName(body.name);
+    const description = areaDescription(body.description);
+    const polygons = validatePolygonCollection(body.polygons);
+    const now = nowSeconds();
+
+    return this.repo.transaction(async (transaction) => {
+      await this.requireActorExists(actor, transaction);
+      await this.ensureUniqueName(actor.hostId, name, transaction);
+      let area: Area;
+      try {
+        area = await this.repo.createArea(
+          {
+            hostId: actor.hostId,
+            name,
+            description,
+            createdBy: actor.id,
+            createdAt: now,
+          },
+          transaction
+        );
+      } catch (error) {
+        rethrowNameConflict(error);
+      }
+      const createdPolygons: AreaPolygon[] = [];
+      for (const polygon of polygons) {
+        createdPolygons.push(
+          await this.repo.createPolygon(
+            {
+              hostId: actor.hostId,
+              areaId: Number(area.id),
+              coordinates: polygon.coordinates,
+              sequence: polygon.sequence,
+              createdAt: now,
+              updatedAt: now,
+            },
+            transaction
+          )
+        );
+      }
+      return this.areaWithPolygons(area, createdPolygons);
+    });
+  }
+
+  async update(actor: AreaActor, body: Body): Promise<{ area: Record<string, unknown> }> {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const areaId = positiveInteger(body.areaId, 'areaId');
+    const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
+    const hasDescription = Object.prototype.hasOwnProperty.call(body, 'description');
+    const hasPolygons = Object.prototype.hasOwnProperty.call(body, 'polygons');
+    if (!hasName && !hasDescription && !hasPolygons) {
+      throw fail('At least one area field or polygons collection must be supplied');
+    }
+
+    const name = hasName ? areaName(body.name) : undefined;
+    const description = hasDescription ? areaDescription(body.description) : undefined;
+    const polygons = hasPolygons ? validatePolygonCollection(body.polygons) : undefined;
+    const now = nowSeconds();
+
+    return this.repo.transaction(async (transaction) => {
+      await this.requireActorExists(actor, transaction);
+      const area = await this.findArea(actor, areaId, transaction);
+      if (name !== undefined) await this.ensureUniqueName(actor.hostId, name, transaction, areaId);
+      try {
+        await this.repo.updateArea(
+          area,
+          {
+            ...(name === undefined ? {} : { name }),
+            ...(hasDescription ? { description: description ?? null } : {}),
+            updatedAt: now,
+          },
+          transaction
+        );
+      } catch (error) {
+        rethrowNameConflict(error);
+      }
+
+      const currentPolygons = await this.repo.findPolygons(
+        actor.hostId,
+        areaId,
+        transaction
+      );
+      if (!polygons) return this.areaWithPolygons(area, currentPolygons);
+
+      const currentById = new Map(currentPolygons.map((polygon) => [Number(polygon.id), polygon]));
+      for (const polygon of polygons) {
+        if (polygon.id !== undefined && !currentById.has(polygon.id)) {
+          throw fail('One or more polygon IDs do not belong to this active area', 404);
+        }
+      }
+
+      const retainedIds: number[] = [];
+      const updatedPolygons: AreaPolygon[] = [];
+      for (const polygon of polygons) {
+        if (polygon.id !== undefined) {
+          const current = currentById.get(polygon.id);
+          if (!current) throw fail('Polygon not found', 404);
+          retainedIds.push(polygon.id);
+          updatedPolygons.push(
+            await this.repo.updatePolygon(
+              current,
+              {
+                coordinates: polygon.coordinates,
+                sequence: polygon.sequence,
+                updatedAt: now,
+              },
+              transaction
+            )
+          );
+        } else {
+          const created = await this.repo.createPolygon(
+            {
+              hostId: actor.hostId,
+              areaId,
+              coordinates: polygon.coordinates,
+              sequence: polygon.sequence,
+              createdAt: now,
+              updatedAt: now,
+            },
+            transaction
+          );
+          retainedIds.push(Number(created.id));
+          updatedPolygons.push(created);
+        }
+      }
+      await this.repo.softDeleteOmittedPolygons(
+        actor.hostId,
+        areaId,
+        retainedIds,
+        now,
+        transaction
+      );
+      updatedPolygons.sort(
+        (left, right) =>
+          Number(left.sequence) - Number(right.sequence) || Number(left.id) - Number(right.id)
+      );
+      return this.areaWithPolygons(area, updatedPolygons);
+    });
+  }
+
+  async list(actor: AreaActor, body: Body) {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+
+    const page =
+      body.page === undefined ? 1 : positiveInteger(body.page, 'page');
+    const limit =
+      body.limit === undefined ? 20 : positiveInteger(body.limit, 'limit');
+    if (limit > 100) throw fail('limit must not exceed 100');
+    if (!Number.isSafeInteger((page - 1) * limit)) throw fail('page and limit exceed the supported range');
+    if (body.search !== undefined || body.isEnabled !== undefined) {
+      throw fail('search and isEnabled must be provided inside filters');
+    }
+    const filters = body.filters === undefined ? {} : body.filters;
+    if (!isRecord(filters)) throw fail('filters must be an object');
+    const search = filters.search === undefined ? '' : filters.search;
+    if (typeof search !== 'string') throw fail('filters.search must be a string');
+    let enabledFilter: number | undefined;
+    if (filters.isEnabled === 0 || filters.isEnabled === 1) {
+      enabledFilter = filters.isEnabled;
+    } else if (filters.isEnabled !== undefined) {
+      throw fail('filters.isEnabled must be 0 or 1');
+    }
+    const query: AreaListQuery = {
+      page,
+      limit,
+      search: search.trim(),
+      ...(enabledFilter === undefined ? {} : { isEnabled: enabledFilter }),
+    };
+
+    const result = await this.repo.listAreas(actor.hostId, query);
+    const rows = result.rows.map((area) => toPlain(area));
+    const counts = rows.length
+      ? await this.repo.polygonCounts(
+          actor.hostId,
+          rows.map((area) => Number(area.id))
+        )
+      : [];
+    const countByAreaId = new Map(
+      counts.map((item) => [Number(item.areaId), Number(item.polygonCount)])
+    );
+    const areas = rows.map((area) => ({
+      ...area,
+      polygonCount: countByAreaId.get(Number(area.id)) ?? 0,
+    }));
+    if (areas.length) {
+      const settings = await this.settings(actor.hostId);
+      return {
+        areas: areas.map((area) => formatAuditFields(area, settings)),
+        pagination: pagination(page, limit, result.count),
+      };
+    }
+    return {
+      areas,
+      pagination: pagination(page, limit, result.count),
+    };
+  }
+
+  async details(actor: AreaActor, body: Body): Promise<{ area: Record<string, unknown> }> {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const area = await this.findArea(actor, body.areaId);
+    const polygons = await this.repo.findPolygons(actor.hostId, Number(area.id));
+    const settings = await this.settings(actor.hostId);
+    return {
+      area: {
+        ...formatAuditFields(toPlain(area), settings),
+        polygons: polygons.map((polygon) => formatAuditFields(toPlain(polygon), settings)),
+      },
+    };
+  }
+
+  async changeStatus(actor: AreaActor, body: Body) {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const areaId = positiveInteger(body.areaId, 'areaId');
+    let isEnabled: number;
+    if (body.isEnabled === 0 || body.isEnabled === 1) {
+      isEnabled = body.isEnabled;
+    } else {
+      throw fail('isEnabled must be 0 or 1');
+    }
+    const now = nowSeconds();
+
+    return this.repo.transaction(async (transaction) => {
+      await this.requireActorExists(actor, transaction);
+      const area = await this.findArea(actor, areaId, transaction);
+      await this.repo.updateArea(area, { isEnabled, updatedAt: now }, transaction);
+      return { area: toPlain(area) };
+    });
+  }
+
+  async delete(actor: AreaActor, body: Body) {
+    this.requireAdmin(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const areaId = positiveInteger(body.areaId, 'areaId');
+    const now = nowSeconds();
+
+    return this.repo.transaction(async (transaction) => {
+      await this.requireActorExists(actor, transaction);
+      const area = await this.findArea(actor, areaId, transaction);
+      await this.repo.updateArea(
+        area,
+        { isDeleted: 1, deletedAt: now, updatedAt: now },
+        transaction
+      );
+      await this.repo.softDeleteAreaPolygons(actor.hostId, areaId, now, transaction);
+      return { areaId, isDeleted: true };
+    });
+  }
+}
+
+export default new AreaService();
