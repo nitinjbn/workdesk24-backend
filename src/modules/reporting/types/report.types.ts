@@ -378,3 +378,51 @@ export interface GetImagesReportPayload extends ReportPaginationParams, ReportSo
   };
   download?: boolean;
 }
+
+export interface EmployeePerformanceFilters {
+  startDate: string;
+  endDate: string;
+  teamId?: number | null;
+  userId?: number | null;
+}
+
+export interface EmployeePerformanceReportPayload {
+  hostId?: number;
+  filters: EmployeePerformanceFilters;
+  download?: boolean;
+}
+
+export interface EmployeePerformanceEmployee {
+  userId: number;
+  employeeName: string;
+  employeeCode: string;
+  customersCreated: number;
+  totalVisits: number;
+  totalOrders: number;
+  orderAmount: number;
+  totalPayments: number;
+  paymentAmount: number;
+  totalFeedbacks: number;
+  totalImages: number;
+  workingMinutes: number;
+  travelDistance: number;
+}
+
+export interface EmployeePerformanceSummary {
+  totalEmployees: number;
+  customersCreated: number;
+  totalOrders: number;
+  orderAmount: number;
+  totalVisits: number;
+  totalPayments: number;
+  paymentAmount: number;
+  totalFeedbacks: number;
+  totalImages: number;
+  workingMinutes: number;
+  travelDistance: number;
+}
+
+export interface EmployeePerformanceReportResponse {
+  summary: EmployeePerformanceSummary;
+  employees: EmployeePerformanceEmployee[];
+}

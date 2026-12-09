@@ -7,7 +7,9 @@ import {
   AdminGpsHistoryPayload,
   AttendanceReportPayload,
   GpsHistoryReportPayload,
+  EmployeePerformanceReportPayload,
 } from '../types/report.types';
+import { buildEmployeePerformanceExcel } from '../helpers/employee-performance-excel.helper';
 
 export class ReportController {
   async getAdminGpsHistoryJourney(
@@ -234,6 +236,41 @@ export class ReportController {
         success: true,
         message: 'Monthly attendance report retrieved successfully',
         data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEmployeePerformance(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const payload = req.body as EmployeePerformanceReportPayload;
+      const result = await reportService.getEmployeePerformanceReport(payload, {
+        hostId: req.user!.hostId,
+      });
+
+      if (payload.download === true) {
+        const { dateRange, ...report } = result;
+        const buffer = buildEmployeePerformanceExcel(report, dateRange.startDate, dateRange.endDate);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.ms-excel; charset=utf-8'
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="employee-performance-${dateRange.startDate}-to-${dateRange.endDate}.xls"`
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Length', buffer.length.toString());
+        res.send(buffer);
+        return;
+      }
+
+      const { dateRange: _dateRange, ...report } = result;
+      res.json({
+        success: true,
+        message: 'Employee performance report retrieved successfully',
+        data: report,
       } as ApiResponse);
     } catch (error) {
       next(error);

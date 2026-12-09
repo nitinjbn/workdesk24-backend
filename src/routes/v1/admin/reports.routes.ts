@@ -24,5 +24,9 @@ router.post(
   '/reports/getMonthlyAttendance',
   reportController.getMonthlyAttendance.bind(reportController)
 );
+router.post(
+  '/reports/getEmployeePerformance',
+  reportController.getEmployeePerformance.bind(reportController)
+);
 
 export default router;

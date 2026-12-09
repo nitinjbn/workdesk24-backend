@@ -2337,6 +2337,46 @@
           ]
         },
         {
+          "name": "Reports",
+          "description": "Admin reporting APIs",
+          "item": [
+            {
+              "name": "Employee Performance Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{TOKEN}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "x-csrf-token",
+                    "value": "{{ADMIN_CSRF_TOKEN}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-09\",\n    \"teamId\": null,\n    \"userId\": null\n  },\n  \"download\": false\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/reports/employee-performance",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "reports", "employee-performance"]
+                },
+                "description": "Returns employee performance totals. Set download to true for an Excel-compatible .xls attachment."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Dashboard",
           "description": "Dashboard statistics",
           "item": [

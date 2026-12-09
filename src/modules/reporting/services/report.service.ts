@@ -46,6 +46,13 @@ import activityLogsReportRepository from '../repositories/activity-logs-report.r
 import { resolveActivityEnrichment } from '../helpers/activity-log.helper';
 import moment from 'moment-timezone';
 import activityTrendReportRepository from '../repositories/activity-trend-report.repository';
+import employeePerformanceReportRepository from '../repositories/employee-performance-report.repository';
+import {
+  EmployeePerformanceReportPayload,
+  EmployeePerformanceReportResponse,
+  EmployeePerformanceEmployee,
+  EmployeePerformanceSummary,
+} from '../types/report.types';
 
 type GpsHistoryInstance = typeof GpsHistory.prototype;
 type AttendanceInstance = typeof Attendance.prototype;
@@ -598,6 +605,154 @@ export class ReportService {
   private toTrendCount(value: unknown): number {
     const numericValue = Number(value ?? 0);
     return Number.isFinite(numericValue) ? numericValue : 0;
+  }
+
+  async getEmployeePerformanceReport(
+    payload: EmployeePerformanceReportPayload,
+    scope: ReportScope
+  ): Promise<EmployeePerformanceReportResponse & { dateRange: { startDate: string; endDate: string } }> {
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope.hostId);
+    if (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters)) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters must be an object',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const startDate = payload.filters.startDate;
+    const endDate = payload.filters.endDate;
+    if (typeof startDate !== 'string' || typeof endDate !== 'string') {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate and filters.endDate are required',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const dateTimeSettings = await getHostDateTimeSettings(hostId);
+    const timeZone = dateTimeSettings.timeZone || CONFIG.REPORTING.TIMEZONE;
+    const start = moment.tz(startDate, 'YYYY-MM-DD', true, timeZone).startOf('day');
+    const end = moment.tz(endDate, 'YYYY-MM-DD', true, timeZone).endOf('day');
+    if (!start.isValid() || !end.isValid()) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate and filters.endDate must be valid YYYY-MM-DD dates',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (start.isAfter(end, 'day')) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate must be less than or equal to filters.endDate',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const teamId = this.normalizeOptionalPositiveInteger(payload.filters.teamId, 'filters.teamId');
+    const userId = this.normalizeOptionalPositiveInteger(payload.filters.userId, 'filters.userId');
+    if (teamId !== undefined && !(await employeePerformanceReportRepository.teamExists(hostId, teamId))) {
+      throw createConfiguredError('TEAM_NOT_FOUND', 'Team not found', 404, 'TEAM_NOT_FOUND');
+    }
+
+    const employeeRows = await employeePerformanceReportRepository.getEmployees(
+      hostId,
+      teamId,
+      userId
+    );
+    const userIds = employeeRows.map((employee) => Number(employee.id));
+    const [activityRows, customerRows] = await Promise.all([
+      employeePerformanceReportRepository.getDailyActivity(hostId, start.unix(), end.unix(), userIds),
+      employeePerformanceReportRepository.getCustomerCreations(hostId, start.unix(), end.unix(), userIds),
+    ]);
+
+    const activityByUser = new Map(
+      activityRows.map((row) => [Number(row.userId), row])
+    );
+    const customerByUser = new Map(
+      customerRows.map((row) => [Number(row.userId), Number(row.customersCreated)])
+    );
+
+    const employees: EmployeePerformanceEmployee[] = employeeRows.map((employee) => {
+      const id = Number(employee.id);
+      const activity = activityByUser.get(id);
+      return {
+        userId: id,
+        employeeName: employee.name || '',
+        employeeCode: employee.employeeCode || '',
+        customersCreated: customerByUser.get(id) || 0,
+        totalVisits: this.toReportCount(activity?.totalVisits),
+        totalOrders: this.toReportCount(activity?.totalOrders),
+        orderAmount: this.toReportDecimal(activity?.orderAmount),
+        totalPayments: this.toReportCount(activity?.totalPayments),
+        paymentAmount: this.toReportDecimal(activity?.paymentAmount),
+        totalFeedbacks: this.toReportCount(activity?.totalFeedbacks),
+        totalImages: this.toReportCount(activity?.totalImages),
+        workingMinutes: this.toReportCount(activity?.workingMinutes),
+        travelDistance: this.toReportDecimal(activity?.travelDistance),
+      };
+    });
+
+    const summary: EmployeePerformanceSummary = {
+      totalEmployees: employees.length,
+      customersCreated: employees.reduce((sum, employee) => sum + employee.customersCreated, 0),
+      totalOrders: employees.reduce((sum, employee) => sum + employee.totalOrders, 0),
+      orderAmount: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.orderAmount, 0)
+      ),
+      totalVisits: employees.reduce((sum, employee) => sum + employee.totalVisits, 0),
+      totalPayments: employees.reduce((sum, employee) => sum + employee.totalPayments, 0),
+      paymentAmount: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.paymentAmount, 0)
+      ),
+      totalFeedbacks: employees.reduce((sum, employee) => sum + employee.totalFeedbacks, 0),
+      totalImages: employees.reduce((sum, employee) => sum + employee.totalImages, 0),
+      workingMinutes: employees.reduce((sum, employee) => sum + employee.workingMinutes, 0),
+      travelDistance: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.travelDistance, 0)
+      ),
+    };
+
+    return {
+      summary,
+      employees,
+      dateRange: { startDate, endDate },
+    };
+  }
+
+  private normalizeOptionalPositiveInteger(
+    value: number | string | null | undefined,
+    field: string
+  ): number | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (
+      (typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) ||
+      !Number.isSafeInteger(Number(value)) ||
+      Number(value) <= 0
+    ) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        `${field} must be a positive integer`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    return Number(value);
+  }
+
+  private toReportCount(value: unknown): number {
+    const numericValue = Number(value ?? 0);
+    return Number.isFinite(numericValue) ? numericValue : 0;
+  }
+
+  private toReportDecimal(value: unknown): number {
+    const numericValue = Number(value ?? 0);
+    return Number.isFinite(numericValue) ? Number(numericValue.toFixed(2)) : 0;
   }
 
   async getMonthlyAttendanceReport(
