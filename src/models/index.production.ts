@@ -86,6 +86,7 @@ import { initVisitPlanRescheduleOperation } from './schemas/VisitPlanRescheduleO
 import { initBeatPlan } from './schemas/BeatPlan';
 import { initBeatPlanSchedule } from './schemas/BeatPlanSchedule';
 import { initBeatPlanCustomer } from './schemas/BeatPlanCustomer';
+import { initBeatPlanArea } from './schemas/BeatPlanArea';
 import { initBeatPlanOccurrence } from './schemas/BeatPlanOccurrence';
 import { initBeatPlanScheduleRevision } from './schemas/BeatPlanScheduleRevision';
 import { initArea } from './schemas/Area';
@@ -161,6 +162,7 @@ const VisitPlanRescheduleOperation = initVisitPlanRescheduleOperation(sequelize)
 const BeatPlan = initBeatPlan(sequelize);
 const BeatPlanSchedule = initBeatPlanSchedule(sequelize);
 const BeatPlanCustomer = initBeatPlanCustomer(sequelize);
+const BeatPlanArea = initBeatPlanArea(sequelize);
 const BeatPlanOccurrence = initBeatPlanOccurrence(sequelize);
 const BeatPlanScheduleRevision = initBeatPlanScheduleRevision(sequelize);
 const Area = initArea(sequelize);
@@ -316,6 +318,7 @@ const db: any = {
   BeatPlan,
   BeatPlanSchedule,
   BeatPlanCustomer,
+  BeatPlanArea,
   BeatPlanOccurrence,
   BeatPlanScheduleRevision,
   Area,
@@ -452,6 +455,7 @@ export {
   BeatPlan,
   BeatPlanSchedule,
   BeatPlanCustomer,
+  BeatPlanArea,
   BeatPlanOccurrence,
   BeatPlanScheduleRevision,
   Area,

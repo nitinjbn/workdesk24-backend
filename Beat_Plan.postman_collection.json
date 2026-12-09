@@ -14,7 +14,7 @@
   "item": [
     {
       "name": "Admin",
-      "description": "Admin-only management. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie. A customer may belong to multiple enabled schedules in a Beat Plan only when their recurrence cycles never generate on the same calendar date from today or the generation floor; scheduled times do not distinguish same-day visits. Different Beat Plans remain independent.",
+      "description": "Admin-only management. CUSTOMER plans generate visits; AREA plans save schedule-level areas and never generate visits. Modes are immutable. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie. Customer and area schedule conflicts are checked within the same Beat Plan.",
       "event": [{
         "listen": "prerequest",
         "script": {
@@ -39,7 +39,18 @@
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [125]\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "create"] },
-            "description": "Creates the plan and eligible visits in one transaction. Replace the sample employee, customer and date."
+            "description": "Creates the plan and eligible visits in one transaction. If selectionType is omitted, schedule customerIds select CUSTOMER. Replace the sample employee, customer and date."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Area Beat Plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Area Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [{\n    \"recurrenceType\": \"WEEKLY\",\n    \"dayOfWeek\": 1,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"areaIds\": [1, 2],\n    \"remarks\": \"Territory coverage\"\n  }]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "create"] },
+            "description": "If selectionType is omitted, schedule areaIds select AREA. Explicit selectionType takes priority and must match the IDs. Areas must be enabled and belong to the authenticated host. No Visit Plans are generated."
           },
           "response": []
         },
@@ -71,7 +82,19 @@
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42\n}", "options": { "raw": { "language": "json" } } },
-            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "update"] }
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "update"] },
+            "description": "Omitting selectionType retains the existing mode. An explicit selectionType must match the saved mode; use schedule membership endpoints to change areas or customers."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Schedule Areas",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"areaIds\": [1, 2]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/areas/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "areas", "add"] },
+            "description": "Adds area associations to one AREA schedule."
           },
           "response": []
         },
@@ -113,6 +136,17 @@
             "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"WEEKLY\",\n    \"dayOfWeek\": 1,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"remarks\": \"Follow up on orders\",\n    \"customerIds\": [126]\n  }\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "add"] },
             "description": "For an active plan, eligible visits are generated immediately. WEEKLY uses ISO weekdays 1-7."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Area Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"INTERVAL\",\n    \"intervalDays\": 7,\n    \"startDate\": \"2030-01-15\",\n    \"areaIds\": [1, 2],\n    \"remarks\": \"Territory coverage\"\n  }\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/schedules/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "schedules", "add"] },
+            "description": "AREA schedules require areaIds, do not include customerIds and never generate Visit Plans."
           },
           "response": []
         },
@@ -186,6 +220,26 @@
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/customers/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "customers", "list"] }
           },
           "response": []
+        },
+        {
+          "name": "Remove Schedule Areas",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"areaIds\": [1]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/areas/remove", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "areas", "remove"] }
+          },
+          "response": []
+        },
+        {
+          "name": "List Schedule Areas",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/areas/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "areas", "list"] }
+          },
+          "response": []
         }
       ]
     },
@@ -231,6 +285,16 @@
             "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/customers/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "customers", "list"] }
+          },
+          "response": []
+        },
+        {
+          "name": "List Schedule Areas",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/areas/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "areas", "list"] }
           },
           "response": []
         }

@@ -43,7 +43,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Indirapuram\",\n  \"description\": \"Indirapuram sales territory\",\n  \"polygons\": [\n    {\n      \"sequence\": 1,\n      \"coordinates\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
+              "raw": "{\n  \"name\": \"Indirapuram\",\n  \"description\": \"Indirapuram sales territory\",\n  \"polygons\": [\n    {\n      \"sequence\": 1,\n      \"boundary\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": {
@@ -65,7 +65,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"areaId\": 1,\n  \"name\": \"Indirapuram North\",\n  \"polygons\": [\n    {\n      \"id\": 1,\n      \"sequence\": 1,\n      \"coordinates\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
+              "raw": "{\n  \"areaId\": 1,\n  \"name\": \"Indirapuram North\",\n  \"polygons\": [\n    {\n      \"id\": 1,\n      \"sequence\": 1,\n      \"boundary\": {\n        \"type\": \"Polygon\",\n        \"coordinates\": [[[77.3651, 28.6412], [77.3721, 28.6412], [77.3721, 28.6472], [77.3651, 28.6472], [77.3651, 28.6412]]]\n      }\n    }\n  ]\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": {
@@ -101,7 +101,7 @@
         {
           "name": "Area Details",
           "request": {
-            "description": "Area and polygon createdAt and updatedAt are formatted using the authenticated host's timezone and date-time settings.",
+            "description": "Polygons return GeoJSON under boundary. Area and polygon createdAt and updatedAt are formatted using the authenticated host's timezone and date-time settings.",
             "method": "POST",
             "header": [
               { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },

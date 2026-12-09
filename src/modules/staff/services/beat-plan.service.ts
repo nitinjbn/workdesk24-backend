@@ -3,7 +3,7 @@ import { Op, Transaction, WhereOptions } from 'sequelize';
 import type BeatPlan from '../../../models/schemas/BeatPlan';
 import type BeatPlanSchedule from '../../../models/schemas/BeatPlanSchedule';
 import type BeatPlanScheduleRevision from '../../../models/schemas/BeatPlanScheduleRevision';
-import type { BeatPlanStatus } from '../../../models/schemas/BeatPlan';
+import type { BeatPlanSelectionType, BeatPlanStatus } from '../../../models/schemas/BeatPlan';
 import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
@@ -48,6 +48,19 @@ function customerIds(value: unknown): number[] {
   const ids = value.map((item) => id(item, 'customerId'));
   if (new Set(ids).size !== ids.length) throw fail('customerIds must be unique');
   return ids;
+}
+
+function areaIds(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || value.length > 500) throw fail('areaIds must contain 1 to 500 IDs');
+  const ids = value.map((item) => id(item, 'areaId'));
+  if (new Set(ids).size !== ids.length) throw fail('areaIds must be unique');
+  return ids;
+}
+
+function selectionType(value: unknown, hasAreas: boolean): BeatPlanSelectionType {
+  if (value === undefined) return hasAreas ? 'AREA' : 'CUSTOMER';
+  if (value !== 'CUSTOMER' && value !== 'AREA') throw fail('Invalid selectionType');
+  return value;
 }
 
 function date(value: unknown, name: string, zone: string): number {
@@ -154,6 +167,40 @@ export class BeatPlanService {
     }));
   }
 
+  private async presentSelections(actor: BeatActor, plans: BeatPlan[], transaction?: Transaction) {
+    const areaPlanIds = plans.filter((plan) => plan.selectionType === 'AREA').map((plan) => Number(plan.id));
+    const customerPlanIds = plans.filter((plan) => plan.selectionType === 'CUSTOMER').map((plan) => Number(plan.id));
+    const [areas, customers] = await Promise.all([
+      areaPlanIds.length ? this.repo.planAreas(actor.hostId, areaPlanIds, transaction) : [],
+      customerPlanIds.length ? this.repo.planCustomers(actor.hostId, customerPlanIds, transaction) : [],
+    ]);
+    const areasByPlan = new Map<number, { id: number | string; name: string; isEnabled: number }[]>();
+    const customersByPlan = new Map<number, { id: number | string; customerName: string | null }[]>();
+    for (const area of areas) {
+      const items = areasByPlan.get(Number(area.beatPlanId)) ?? [];
+      items.push({ id: area.id, name: area.name, isEnabled: area.isEnabled });
+      areasByPlan.set(Number(area.beatPlanId), items);
+    }
+    for (const customer of customers) {
+      const items = customersByPlan.get(Number(customer.beatPlanId)) ?? [];
+      items.push({ id: customer.id, customerName: customer.customerName });
+      customersByPlan.set(Number(customer.beatPlanId), items);
+    }
+    return plans.map((plan) => ({
+      areas: areasByPlan.get(Number(plan.id)) ?? [],
+      customers: customersByPlan.get(Number(plan.id)) ?? [],
+    }));
+  }
+
+  private async checkAreas(actor: BeatActor, plan: BeatPlan, schedule: BeatPlanSchedule, ids: number[], transaction: Transaction, enabling = false) {
+    if ((await this.repo.findAreas(actor.hostId, ids, transaction)).length !== ids.length) {
+      throw fail('One or more areas were not found or are disabled', 404);
+    }
+    if (plan.status === 'ACTIVE' && (enabling || Number(schedule.isEnabled) === 1)) {
+      await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id), ids, enabling);
+    }
+  }
+
   private async schedule(actor: BeatActor, plan: BeatPlan, scheduleId: unknown, transaction?: Transaction) {
     const schedule = await this.repo.findSchedule(actor.hostId, Number(plan.id), id(scheduleId, 'scheduleId'), transaction);
     if (!schedule) throw fail('Beat Plan schedule not found', 404);
@@ -183,16 +230,20 @@ export class BeatPlanService {
     addedIds: number[] = [], enabling = false, from?: number
   ) {
     const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
-    const members = await this.repo.activeMemberships(actor.hostId, Number(plan.id), transaction);
-    const customers = new Map<number, Set<number>>();
+    const members = plan.selectionType === 'AREA'
+      ? (await this.repo.activeAreaMemberships(actor.hostId, Number(plan.id), transaction))
+        .map((member) => ({ scheduleId: member.scheduleId, selectionId: member.areaId }))
+      : (await this.repo.activeMemberships(actor.hostId, Number(plan.id), transaction))
+        .map((member) => ({ scheduleId: member.scheduleId, selectionId: member.customerId }));
+    const selections = new Map<number, Set<number>>();
     for (const member of members) {
       const scheduleId = Number(member.scheduleId);
-      if (!customers.has(scheduleId)) customers.set(scheduleId, new Set());
-      customers.get(scheduleId)!.add(Number(member.customerId));
+      if (!selections.has(scheduleId)) selections.set(scheduleId, new Set());
+      selections.get(scheduleId)!.add(Number(member.selectionId));
     }
     if (targetId !== undefined && addedIds.length) {
-      if (!customers.has(targetId)) customers.set(targetId, new Set());
-      for (const customerId of addedIds) customers.get(targetId)!.add(customerId);
+      if (!selections.has(targetId)) selections.set(targetId, new Set());
+      for (const selectionId of addedIds) selections.get(targetId)!.add(selectionId);
     }
     const active = schedules.filter((schedule) =>
       Number(schedule.isEnabled) === 1 || (enabling && Number(schedule.id) === targetId));
@@ -203,15 +254,17 @@ export class BeatPlanService {
         const first = active[i];
         const second = active[j];
         if (targetId !== undefined && Number(first.id) !== targetId && Number(second.id) !== targetId) continue;
-        const firstCustomers = customers.get(Number(first.id));
-        const secondCustomers = customers.get(Number(second.id));
-        if (!firstCustomers || !secondCustomers || ![...firstCustomers].some((id) => secondCustomers.has(id))) continue;
+        const firstSelections = selections.get(Number(first.id));
+        const secondSelections = selections.get(Number(second.id));
+        if (!firstSelections || !secondSelections || ![...firstSelections].some((id) => secondSelections.has(id))) continue;
         const firstRevisions = first.get('revisions') as BeatPlanScheduleRevision[] | undefined;
         const secondRevisions = second.get('revisions') as BeatPlanScheduleRevision[] | undefined;
         if (beatSchedulesOverlap(
           { startDate: Number(first.startDate), revisions: firstRevisions ?? [] },
           { startDate: Number(second.startDate), revisions: secondRevisions ?? [] }, plan.timeZone, start
-        )) throw fail('Customer has overlapping visit dates in another active schedule in this Beat Plan', 409);
+        )) throw fail(`${plan.selectionType === 'AREA' ? 'Area' : 'Customer'} has overlapping ${
+          plan.selectionType === 'AREA' ? 'coverage' : 'visit'
+        } dates in another active schedule in this Beat Plan`, 409);
       }
     }
   }
@@ -220,14 +273,21 @@ export class BeatPlanService {
     const body = object(input, 'schedule');
     const startDate = date(body.startDate, 'startDate', plan.timeZone);
     const config = recurrence(body, plan.timeZone, startDate);
-    const ids = customerIds(body.customerIds);
+    if (plan.selectionType === 'AREA' && 'customerIds' in body) throw fail('AREA Beat Plans cannot contain customers');
+    if (plan.selectionType === 'CUSTOMER' && 'areaIds' in body) throw fail('CUSTOMER Beat Plans cannot contain areas');
+    const ids = plan.selectionType === 'CUSTOMER' ? customerIds(body.customerIds) : areaIds(body.areaIds);
     const now = nowSeconds();
     const schedule = await this.repo.createSchedule({
       hostId: actor.hostId, beatPlanId: Number(plan.id), startDate, ...config,
       remarks: scheduleRemarks(body.remarks), createdAt: now, updatedAt: now,
     }, transaction);
-    await this.checkCustomers(actor, plan, schedule, ids, transaction);
-    await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, now, transaction);
+    if (plan.selectionType === 'CUSTOMER') {
+      await this.checkCustomers(actor, plan, schedule, ids, transaction);
+      await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, now, transaction);
+    } else {
+      await this.checkAreas(actor, plan, schedule, ids, transaction);
+      await this.repo.createAreaMemberships(actor.hostId, Number(plan.id), Number(schedule.id), ids, now, transaction);
+    }
     return schedule;
   }
 
@@ -236,6 +296,9 @@ export class BeatPlanService {
     const planName = name(body.name);
     const assignedUserId = id(body.assignedUserId, 'assignedUserId');
     if (!Array.isArray(body.schedules) || !body.schedules.length || body.schedules.length > 50) throw fail('schedules must contain 1 to 50 schedules');
+    const mode = selectionType(body.selectionType, body.schedules.some((item) => 'areaIds' in object(item, 'schedule')));
+    if ('customerIds' in body) throw fail('customerIds must be selected per schedule');
+    if ('areaIds' in body) throw fail('areaIds must be selected per schedule');
     const timeZone = (await this.settings(actor.hostId)).timeZone;
     if (!moment.tz.zone(timeZone)) throw fail('Host timezone is invalid');
     return this.repo.transaction(async (transaction) => {
@@ -243,14 +306,16 @@ export class BeatPlanService {
       if (!await this.repo.findUser(actor.hostId, assignedUserId, transaction)) throw fail('Employee not found', 404);
       const now = nowSeconds();
       const beatPlan = await this.repo.createPlan({ hostId: actor.hostId, name: planName, assignedUserId,
-        createdBy: actor.id, timeZone, createdAt: now, updatedAt: now }, transaction);
+        selectionType: mode, createdBy: actor.id, timeZone, createdAt: now, updatedAt: now }, transaction);
       const schedules = [];
       for (const item of body.schedules as unknown[]) schedules.push(await this.addSchedule(actor, beatPlan, item, transaction));
       const created = [];
-      for (const schedule of schedules) {
-        created.push(...await this.generation.generateSchedule(beatPlan, schedule, now, transaction));
+      if (mode === 'CUSTOMER') {
+        for (const schedule of schedules) {
+          created.push(...await this.generation.generateSchedule(beatPlan, schedule, now, transaction));
+        }
+        transaction.afterCommit(() => this.generation.notify(created));
       }
-      transaction.afterCommit(() => this.generation.notify(created));
       return { beatPlan: { ...beatPlan.toJSON(), schedules: schedules.map((schedule) => schedule.toJSON()) } };
     });
   }
@@ -272,6 +337,8 @@ export class BeatPlanService {
     }
     const result = await this.repo.listPlans(actor.hostId, where, page, limit);
     let beatPlans = await this.presentPlans(actor, result.rows);
+    const selections = await this.presentSelections(actor, result.rows);
+    beatPlans = beatPlans.map((plan, index) => ({ ...plan, ...selections[index] }));
     if (actor.scope === 'admin' && result.rows.length) {
       const counts = await this.repo.scheduleCounts(actor.hostId, result.rows.map((plan) => Number(plan.id)));
       const countsByPlan = new Map(counts.map((row) => [Number(row.beatPlanId), Number(row.scheduleCount)]));
@@ -291,10 +358,23 @@ export class BeatPlanService {
       const plan = await this.plan(actor, body.beatPlanId, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
       const [presented] = await this.presentPlans(actor, [plan], transaction);
-      if (actor.scope !== 'admin') {
-        return { ...presented, schedules: schedules.map((schedule) => schedule.toJSON()) };
+      const [selection] = await this.presentSelections(actor, [plan], transaction);
+      const areas = plan.selectionType === 'AREA' && schedules.length
+        ? await this.repo.scheduleAreas(actor.hostId, Number(plan.id), transaction) : [];
+      const areasBySchedule = new Map<string, { id: number | string; name: string; isEnabled: number }[]>();
+      for (const area of areas) {
+        const key = String(area.scheduleId);
+        const items = areasBySchedule.get(key) ?? [];
+        items.push({ id: area.id, name: area.name, isEnabled: area.isEnabled });
+        areasBySchedule.set(key, items);
       }
-      const customers = schedules.length
+      if (actor.scope !== 'admin') {
+        return { ...presented, ...selection, schedules: schedules.map((schedule) => ({
+          ...schedule.toJSON(), ...(plan.selectionType === 'AREA'
+            ? { areas: areasBySchedule.get(String(schedule.id)) ?? [] } : {}),
+        })) };
+      }
+      const customers = plan.selectionType === 'CUSTOMER' && schedules.length
         ? await this.repo.scheduleCustomers(actor.hostId, Number(plan.id), transaction) : [];
       const customersBySchedule = new Map<string, { id: number | string; customerName: string | null }[]>();
       for (const customer of customers) {
@@ -303,8 +383,9 @@ export class BeatPlanService {
         items.push({ id: customer.id, customerName: customer.customerName });
         customersBySchedule.set(key, items);
       }
-      return { ...presented, schedules: schedules.map((schedule) => ({
+      return { ...presented, ...selection, schedules: schedules.map((schedule) => ({
         ...schedule.toJSON(), customers: customersBySchedule.get(String(schedule.id)) ?? [],
+        ...(plan.selectionType === 'AREA' ? { areas: areasBySchedule.get(String(schedule.id)) ?? [] } : {}),
       })) };
     });
     return { beatPlan: actor.scope === 'admin'
@@ -312,15 +393,24 @@ export class BeatPlanService {
   }
 
   async update(actor: BeatActor, body: Body) {
-    if (body.name === undefined && body.assignedUserId === undefined) throw fail('name or assignedUserId is required');
+    if (body.name === undefined && body.assignedUserId === undefined) {
+      throw fail('name or assignedUserId is required');
+    }
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (body.selectionType !== undefined && selectionType(body.selectionType, false) !== plan.selectionType) {
+        throw fail('Beat Plan selectionType cannot be changed', 409);
+      }
+      if ('customerIds' in body || 'schedules' in body) {
+        throw fail('Use schedule and customer endpoints to update schedules and customers');
+      }
+      if ('areaIds' in body) throw fail('areaIds must be managed per schedule');
       const update: { name?: string; assignedUserId?: number; updatedAt: number } = { updatedAt: nowSeconds() };
       let affectedVisitCount = 0;
       if (body.name !== undefined) update.name = name(body.name);
       if (body.assignedUserId !== undefined) {
         update.assignedUserId = id(body.assignedUserId, 'assignedUserId');
         if (!await this.repo.findUser(actor.hostId, update.assignedUserId, transaction)) throw fail('Employee not found', 404);
-        if (update.assignedUserId !== Number(plan.assignedUserId)) {
+        if (plan.selectionType === 'CUSTOMER' && update.assignedUserId !== Number(plan.assignedUserId)) {
           const visits = await this.reconciliation.lockVisits(plan, transaction);
           const result = await this.reconciliation.reassign(plan, visits, update.assignedUserId, update.updatedAt, transaction);
           affectedVisitCount = result.count;
@@ -346,6 +436,10 @@ export class BeatPlanService {
       const effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
       if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
       await this.checkScheduleConflicts(actor, plan, transaction, undefined, [], false, effectiveDate);
+      if (plan.selectionType === 'AREA') {
+        await plan.update({ status: 'ACTIVE', generationNotBefore: effectiveDate, updatedAt: nowSeconds() }, { transaction });
+        return { beatPlan: plan.toJSON(), generationNotBefore: effectiveDate };
+      }
       await this.reconciliation.lockVisits(plan, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
       await plan.update({ status: 'ACTIVE', generationNotBefore: effectiveDate, updatedAt: nowSeconds() }, { transaction });
@@ -362,6 +456,10 @@ export class BeatPlanService {
     if (body.remarks !== undefined && (typeof body.remarks !== 'string' || body.remarks.length > 1000)) throw fail('Invalid remarks');
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const now = nowSeconds();
+      if (plan.selectionType === 'AREA') {
+        await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
+        return { beatPlan: plan.toJSON(), affectedVisitCount: 0 };
+      }
       const visits = await this.reconciliation.lockVisits(plan, transaction);
       const remarks = typeof body.remarks === 'string' && body.remarks.trim()
         ? body.remarks.trim() : 'Beat Plan cancelled';
@@ -374,8 +472,10 @@ export class BeatPlanService {
   async scheduleAdd(actor: BeatActor, body: Body) {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const schedule = await this.addSchedule(actor, plan, body.schedule, transaction);
-      const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
-      transaction.afterCommit(() => this.generation.notify(created));
+      if (plan.selectionType === 'CUSTOMER') {
+        const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
+        transaction.afterCommit(() => this.generation.notify(created));
+      }
       return { schedule: schedule.toJSON() };
     });
   }
@@ -383,6 +483,7 @@ export class BeatPlanService {
   async scheduleUpdate(actor: BeatActor, body: Body) {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      if ('customerIds' in body || 'areaIds' in body) throw fail('Selections cannot be changed through schedule update');
       const recurrenceChanged = ['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime']
         .some((key) => key in body);
       if (!recurrenceChanged && body.remarks === undefined) throw fail('At least one schedule field is required');
@@ -408,6 +509,9 @@ export class BeatPlanService {
       if (plan.status === 'ACTIVE' && Number(schedule.isEnabled) === 1) {
         await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id));
       }
+      if (plan.selectionType === 'AREA') {
+        return { schedule: schedule.toJSON(), revision: revision.toJSON(), affectedVisitCount: 0 };
+      }
       const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
       const reconciled = await this.reconciliation.schedule(plan, schedule, visits, effectiveDate, now, transaction);
       const created = await this.generation.generateSchedule(plan, schedule, now, transaction);
@@ -425,6 +529,14 @@ export class BeatPlanService {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       let affectedVisitCount = 0;
       if (Number(schedule.isEnabled) !== Number(body.isEnabled)) {
+        if (plan.selectionType === 'AREA') {
+          if (body.isEnabled && plan.status === 'ACTIVE') {
+            const members = await this.repo.areaMemberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+            if (members.length) await this.checkAreas(actor, plan, schedule, members.map((member) => Number(member.areaId)), transaction, true);
+          }
+          await schedule.update({ isEnabled: body.isEnabled ? 1 : 0, updatedAt: nowSeconds() }, { transaction });
+          return { schedule: schedule.toJSON(), affectedVisitCount };
+        }
         const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
         if (body.isEnabled && plan.status === 'ACTIVE') {
           const members = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
@@ -450,6 +562,10 @@ export class BeatPlanService {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       const now = nowSeconds();
+      if (plan.selectionType === 'AREA') {
+        await schedule.update({ isDeleted: 1, isEnabled: 0, deletedAt: now, updatedAt: now }, { transaction });
+        return { schedule: schedule.toJSON(), affectedVisitCount: 0 };
+      }
       const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
       const affectedVisitCount = await this.reconciliation.cancel(
         plan, visits, now, transaction, 'Beat Plan schedule deleted', true
@@ -462,6 +578,7 @@ export class BeatPlanService {
   async customersAdd(actor: BeatActor, body: Body) {
     const ids = customerIds(body.customerIds);
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.selectionType !== 'CUSTOMER') throw fail('AREA Beat Plans cannot contain customers');
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
       await this.checkCustomers(actor, plan, schedule, ids, transaction);
@@ -477,6 +594,7 @@ export class BeatPlanService {
   async customersRemove(actor: BeatActor, body: Body) {
     const ids = customerIds(body.customerIds);
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.selectionType !== 'CUSTOMER') throw fail('AREA Beat Plans cannot contain customers');
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       const members = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
       const selected = members.filter((member) => ids.includes(Number(member.customerId)));
@@ -499,6 +617,47 @@ export class BeatPlanService {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       const result = await this.repo.listCustomers(actor.hostId, Number(plan.id), Number(schedule.id), page, limit, transaction);
       return { schedule: schedule.toJSON(), customers: result.rows.map((customer) => customer.toJSON()),
+        pagination: pagination(page, limit, result.count) };
+    });
+  }
+
+  async areasAdd(actor: BeatActor, body: Body) {
+    const ids = areaIds(body.areaIds);
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.selectionType !== 'AREA') throw fail('CUSTOMER Beat Plans cannot contain areas');
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      await this.checkAreas(actor, plan, schedule, ids, transaction);
+      const existing = await this.repo.areaMemberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      if (existing.some((member) => ids.includes(Number(member.areaId)))) throw fail('Area is already in this schedule', 409);
+      const areas = await this.repo.createAreaMemberships(
+        actor.hostId, Number(plan.id), Number(schedule.id), ids, nowSeconds(), transaction
+      );
+      return { areas: areas.map((area) => area.toJSON()) };
+    });
+  }
+
+  async areasRemove(actor: BeatActor, body: Body) {
+    const ids = areaIds(body.areaIds);
+    return this.write(actor, body.beatPlanId, async (plan, transaction) => {
+      if (plan.selectionType !== 'AREA') throw fail('CUSTOMER Beat Plans cannot contain areas');
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const members = await this.repo.areaMemberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      const selected = members.filter((member) => ids.includes(Number(member.areaId)));
+      if (selected.length !== ids.length) throw fail('Area membership not found', 404);
+      const now = nowSeconds();
+      for (const member of selected) await member.update({ isDeleted: 1, deletedAt: now, updatedAt: now }, { transaction });
+      return { areas: selected.map((area) => area.toJSON()), affectedVisitCount: 0 };
+    });
+  }
+
+  async areasList(actor: BeatActor, body: Body) {
+    this.requireActor(actor);
+    const { page, limit } = pageOptions(body);
+    return this.repo.transaction(async (transaction) => {
+      const plan = await this.plan(actor, body.beatPlanId, transaction);
+      const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
+      const result = await this.repo.listAreas(actor.hostId, Number(plan.id), Number(schedule.id), page, limit, transaction);
+      return { schedule: schedule.toJSON(), areas: result.rows.map((area) => area.toJSON()),
         pagination: pagination(page, limit, result.count) };
     });
   }

@@ -23,8 +23,9 @@ const adminPaths = [
   '/create', '/list', '/detail', '/update', '/pause', '/resume', '/cancel',
   '/schedules/add', '/schedules/update', '/schedules/set-enabled', '/schedules/delete',
   '/customers/add', '/customers/remove', '/customers/list',
+  '/areas/add', '/areas/remove', '/areas/list',
 ];
-const appPaths = ['/list', '/detail', '/customers/list'];
+const appPaths = ['/list', '/detail', '/customers/list', '/areas/list'];
 
 test('only admin routes expose management actions', () => {
   for (const [router, paths] of [[adminRoutes, adminPaths], [appRoutes, appPaths]]) {
@@ -52,7 +53,7 @@ test('existing admin middleware rejects non-admin users', async () => {
 });
 
 test('read-only support may read Beat Plans but cannot mutate them', () => {
-  for (const path of ['/beat-plans/list', '/beat-plans/detail', '/beat-plans/customers/list']) {
+  for (const path of ['/beat-plans/list', '/beat-plans/detail', '/beat-plans/customers/list', '/beat-plans/areas/list']) {
     let allowed = false;
     requireSupportReadOnlyPolicy({ path, authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' } },
       {}, () => { allowed = true; });
@@ -114,6 +115,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
     listSchedules: async () => [schedule],
     listCustomers: async () => ({ rows: [customer], count: 1 }),
     scheduleCustomers: async () => [{ scheduleId: 2, id: 10, customerName: 'Customer' }],
+    planCustomers: async () => [{ beatPlanId: 1, id: 10, customerName: 'Customer' }],
     memberships: async () => members,
     createMemberships: async () => [customer],
     activeMemberships: async () => [],
@@ -212,6 +214,7 @@ test('admin list and detail format audit timestamps using current host settings 
     listPlans: async () => ({ rows: [plan], count: 1 }),
     listSchedules: async () => [schedule],
     scheduleCustomers: async () => [],
+    planCustomers: async () => [],
     userNames: async () => [{ id: 1, name: 'Admin' }],
     scheduleCounts: async () => [],
   };
@@ -257,6 +260,7 @@ test('admin detail batches customers by schedule and preserves empty schedules',
     findPlan: async () => plan,
     listSchedules: async () => schedules,
     userNames: async () => [{ id: 1, name: 'Admin' }],
+    planCustomers: async () => [],
     scheduleCustomers: async (hostId, planId, tx) => {
       calls.push({ hostId, planId, tx });
       return [{ scheduleId: '2', id: 10, customerName: 'A' },
@@ -289,6 +293,7 @@ test('admin list batches schedule counts for the current page and returns zero w
   const userCalls = [];
   const repo = {
     listPlans: async () => ({ rows, count: 8 }),
+    planCustomers: async () => [],
     userNames: async (hostId, ids) => {
       userCalls.push({ hostId, ids });
       return [{ id: 1, name: 'Admin' }, { id: 2, name: 'Employee' }, { id: 3, name: 'Other' }];

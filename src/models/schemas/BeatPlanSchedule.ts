@@ -48,6 +48,7 @@ class BeatPlanSchedule extends Model<BeatPlanScheduleAttributes, BeatPlanSchedul
     BeatPlanSchedule.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     BeatPlanSchedule.belongsTo(models.BeatPlan, { foreignKey: 'beatPlanId', as: 'beatPlan', constraints: false });
     BeatPlanSchedule.hasMany(models.BeatPlanCustomer, { foreignKey: 'scheduleId', as: 'customers', constraints: false });
+    BeatPlanSchedule.hasMany(models.BeatPlanArea, { foreignKey: 'scheduleId', as: 'areas', constraints: false });
     BeatPlanSchedule.hasMany(models.BeatPlanOccurrence, { foreignKey: 'scheduleId', as: 'occurrences', constraints: false });
     BeatPlanSchedule.hasMany(models.BeatPlanScheduleRevision, { foreignKey: 'scheduleId', as: 'revisions', constraints: false });
   }

@@ -152,20 +152,20 @@ test('validates closed GeoJSON polygons with holes and rejects malformed geometr
 
 test('assigns missing polygon sequences and rejects repeated ids or sequence values', () => {
   assert.deepEqual(
-    validatePolygonCollection([{ coordinates: polygon() }, { coordinates: polygon(1) }])
+    validatePolygonCollection([{ boundary: polygon() }, { boundary: polygon(1) }])
       .map((item) => item.sequence),
     [1, 2]
   );
   assert.throws(() =>
     validatePolygonCollection([
-      { id: 4, sequence: 1, coordinates: polygon() },
-      { id: 4, sequence: 2, coordinates: polygon(1) },
+      { id: 4, sequence: 1, boundary: polygon() },
+      { id: 4, sequence: 2, boundary: polygon(1) },
     ])
   );
   assert.throws(() =>
     validatePolygonCollection([
-      { sequence: 1, coordinates: polygon() },
-      { sequence: 1, coordinates: polygon(1) },
+      { sequence: 1, boundary: polygon() },
+      { sequence: 1, boundary: polygon(1) },
     ])
   );
 });
@@ -179,7 +179,7 @@ test('creates an area and multiple polygons using only the authenticated tenant 
     createdBy: 999,
     name: ' North ',
     description: ' Territory ',
-    polygons: [{ coordinates: polygon() }, { coordinates: polygon(1) }],
+    polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
   });
 
   assert.equal(result.area.name, 'North');
@@ -187,14 +187,40 @@ test('creates an area and multiple polygons using only the authenticated tenant 
   assert.equal(result.area.hostId, actor.hostId);
   assert.equal(result.area.createdBy, actor.id);
   assert.deepEqual(result.area.polygons.map((item) => item.sequence), [1, 2]);
+  assert.deepEqual(result.area.polygons.map((item) => item.boundary), [polygon(), polygon(1)]);
+  assert.ok(result.area.polygons.every((item) => !Object.hasOwn(item, 'coordinates')));
+  assert.deepEqual(repo.polygons.map((item) => item.coordinates), [polygon(), polygon(1)]);
   assert.equal(repo.areas.length, 1);
   assert.equal(repo.polygons.length, 2);
+});
+
+test('requires boundary and rejects the old polygon-level coordinates key', async () => {
+  const repo = repository();
+  const service = new AreaService(repo);
+  for (const shape of [
+    { coordinates: polygon() },
+    { boundary: polygon(), coordinates: polygon(1) },
+    {},
+    { boundary: { type: 'Polygon', coordinates: [] } },
+  ]) {
+    await assert.rejects(() => service.create(actor, { name: 'North', polygons: [shape] }), { statusCode: 400 });
+  }
+  assert.equal(repo.areas.length, 0);
+
+  const created = await service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] });
+  await assert.rejects(() => service.update(actor, {
+    areaId: created.area.id, polygons: [{ id: created.area.polygons[0].id, coordinates: polygon(1) }],
+  }), /use boundary/);
+  assert.deepEqual(repo.polygons[0].coordinates, polygon());
+  const updated = await service.update(actor, { areaId: created.area.id, description: 'Unchanged polygon' });
+  assert.deepEqual(updated.area.polygons[0].boundary, polygon());
+  assert.equal(Object.hasOwn(updated.area.polygons[0], 'coordinates'), false);
 });
 
 test('area names are unique per host, excluding deleted areas and the record being edited', async () => {
   const repo = repository();
   const service = new AreaService(repo);
-  const create = (name) => service.create(actor, { name, polygons: [{ coordinates: polygon() }] });
+  const create = (name) => service.create(actor, { name, polygons: [{ boundary: polygon() }] });
   const north = (await create(' North ')).area;
   const south = (await create('South')).area;
   repo.areas.find((area) => area.id === north.id).isEnabled = 0;
@@ -217,13 +243,13 @@ test('duplicate-name constraint violations return a conflict, while unrelated er
   const repo = repository({ createArea: async () => { throw conflict; } });
   const service = new AreaService(repo);
   await assert.rejects(
-    () => service.create(actor, { name: 'North', polygons: [{ coordinates: polygon() }] }),
+    () => service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] }),
     { code: 'AREA_NAME_EXISTS', statusCode: 409 }
   );
   const otherError = new UniqueConstraintError({ fields: { other_index: 'value' } });
   repo.createArea = async () => { throw otherError; };
   await assert.rejects(
-    () => service.create(actor, { name: 'North', polygons: [{ coordinates: polygon() }] }),
+    () => service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] }),
     (error) => error === otherError
   );
   repo.areas.push(model({ id: 1, hostId: actor.hostId, name: 'South', isDeleted: 0 }));
@@ -260,7 +286,7 @@ test('rolls back a create operation when a polygon insert fails', async () => {
   await assert.rejects(() =>
     service.create(actor, {
       name: 'North',
-      polygons: [{ coordinates: polygon() }, { coordinates: polygon(1) }],
+      polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
     })
   );
   assert.equal(repo.rollbackObserved, true);
@@ -271,7 +297,7 @@ test('replaces polygon collections while preserving submitted IDs and soft-delet
   const service = new AreaService(repo);
   const created = await service.create(actor, {
     name: 'North',
-    polygons: [{ coordinates: polygon() }, { coordinates: polygon(1) }],
+    polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
   });
   const areaId = created.area.id;
   const existing = created.area.polygons;
@@ -280,8 +306,8 @@ test('replaces polygon collections while preserving submitted IDs and soft-delet
     areaId,
     name: 'North East',
     polygons: [
-      { id: existing[0].id, sequence: 2, coordinates: polygon(2) },
-      { sequence: 1, coordinates: polygon(3) },
+      { id: existing[0].id, sequence: 2, boundary: polygon(2) },
+      { sequence: 1, boundary: polygon(3) },
     ],
   });
 
@@ -289,6 +315,9 @@ test('replaces polygon collections while preserving submitted IDs and soft-delet
   assert.equal(result.area.polygons.length, 2);
   assert.equal(result.area.polygons[0].sequence, 1);
   assert.equal(result.area.polygons[1].id, existing[0].id);
+  assert.deepEqual(result.area.polygons.map((item) => item.boundary), [polygon(3), polygon(2)]);
+  assert.ok(result.area.polygons.every((item) => !Object.hasOwn(item, 'coordinates')));
+  assert.deepEqual(repo.polygons.find((item) => item.id === existing[0].id).coordinates, polygon(2));
   assert.equal(repo.polygons.find((item) => item.id === existing[1].id).isDeleted, 1);
   assert.equal(
     repo.polygons.find((item) => item.id === result.area.polygons[0].id).isDeleted,
@@ -301,7 +330,7 @@ test('rejects polygon IDs outside the active area collection without applying th
   const service = new AreaService(repo);
   const created = await service.create(actor, {
     name: 'North',
-    polygons: [{ coordinates: polygon() }],
+    polygons: [{ boundary: polygon() }],
   });
   repo.polygons.push(
     model({
@@ -318,7 +347,7 @@ test('rejects polygon IDs outside the active area collection without applying th
     () =>
       service.update(actor, {
         areaId: created.area.id,
-        polygons: [{ id: 500, coordinates: polygon() }],
+        polygons: [{ id: 500, boundary: polygon() }],
       }),
     /polygon IDs do not belong/
   );
@@ -413,7 +442,8 @@ test('list and details format area and polygon audit timestamps using host setti
   assert.equal(details.area.deletedAt, null);
   assert.equal(details.area.polygons[0].createdAt, '01/01/2024 05:30');
   assert.equal(details.area.polygons[0].updatedAt, null);
-  assert.deepEqual(details.area.polygons[0].coordinates, polygon());
+  assert.deepEqual(details.area.polygons[0].boundary, polygon());
+  assert.equal(Object.hasOwn(details.area.polygons[0], 'coordinates'), false);
   assert.deepEqual(settingsHosts, [actor.hostId, actor.hostId]);
   assert.equal(area.createdAt, 1704067200);
   assert.equal(shape.createdAt, '1704067200');
@@ -450,7 +480,7 @@ test('changes status and soft-deletes areas and their polygons', async () => {
   const service = new AreaService(repo);
   const created = await service.create(actor, {
     name: 'North',
-    polygons: [{ coordinates: polygon() }],
+    polygons: [{ boundary: polygon() }],
   });
   const areaId = created.area.id;
 

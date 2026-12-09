@@ -74,6 +74,11 @@ function toPlain<T extends { toJSON?: () => unknown }>(value: T): Record<string,
   return plain;
 }
 
+function polygonToPlain(polygon: AreaPolygon): Record<string, unknown> {
+  const { coordinates, ...polygonFields } = toPlain(polygon);
+  return { ...polygonFields, boundary: coordinates };
+}
+
 function pagination(page: number, limit: number, total: number) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
 }
@@ -138,7 +143,7 @@ export class AreaService {
     return {
       area: {
         ...toPlain(area),
-        polygons: polygons.map((polygon) => toPlain(polygon)),
+        polygons: polygons.map(polygonToPlain),
       },
     };
   }
@@ -177,7 +182,7 @@ export class AreaService {
             {
               hostId: actor.hostId,
               areaId: Number(area.id),
-              coordinates: polygon.coordinates,
+              coordinates: polygon.boundary,
               sequence: polygon.sequence,
               createdAt: now,
               updatedAt: now,
@@ -249,7 +254,7 @@ export class AreaService {
             await this.repo.updatePolygon(
               current,
               {
-                coordinates: polygon.coordinates,
+                coordinates: polygon.boundary,
                 sequence: polygon.sequence,
                 updatedAt: now,
               },
@@ -261,7 +266,7 @@ export class AreaService {
             {
               hostId: actor.hostId,
               areaId,
-              coordinates: polygon.coordinates,
+              coordinates: polygon.boundary,
               sequence: polygon.sequence,
               createdAt: now,
               updatedAt: now,
@@ -354,7 +359,7 @@ export class AreaService {
     return {
       area: {
         ...formatAuditFields(toPlain(area), settings),
-        polygons: polygons.map((polygon) => formatAuditFields(toPlain(polygon), settings)),
+        polygons: polygons.map((polygon) => formatAuditFields(polygonToPlain(polygon), settings)),
       },
     };
   }

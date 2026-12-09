@@ -1,11 +1,13 @@
 import { DataTypes, Model, ModelStatic, Optional, Sequelize } from 'sequelize';
 
 export type BeatPlanStatus = 'ACTIVE' | 'PAUSED' | 'CANCELLED';
+export type BeatPlanSelectionType = 'CUSTOMER' | 'AREA';
 
 export interface BeatPlanAttributes {
   id: number;
   hostId: number;
   name: string;
+  selectionType: BeatPlanSelectionType;
   assignedUserId: number;
   createdBy: number;
   timeZone: string;
@@ -19,12 +21,13 @@ export interface BeatPlanAttributes {
 }
 
 type BeatPlanCreationAttributes = Optional<BeatPlanAttributes,
-  'id' | 'generationNotBefore' | 'status' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>;
+  'id' | 'selectionType' | 'generationNotBefore' | 'status' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>;
 
 class BeatPlan extends Model<BeatPlanAttributes, BeatPlanCreationAttributes> implements BeatPlanAttributes {
   public id!: number;
   public hostId!: number;
   public name!: string;
+  public selectionType!: BeatPlanSelectionType;
   public assignedUserId!: number;
   public createdBy!: number;
   public timeZone!: string;
@@ -42,6 +45,7 @@ class BeatPlan extends Model<BeatPlanAttributes, BeatPlanCreationAttributes> imp
     BeatPlan.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     BeatPlan.hasMany(models.BeatPlanSchedule, { foreignKey: 'beatPlanId', as: 'schedules', constraints: false });
     BeatPlan.hasMany(models.BeatPlanCustomer, { foreignKey: 'beatPlanId', as: 'customers', constraints: false });
+    BeatPlan.hasMany(models.BeatPlanArea, { foreignKey: 'beatPlanId', as: 'areas', constraints: false });
     BeatPlan.hasMany(models.BeatPlanOccurrence, { foreignKey: 'beatPlanId', as: 'occurrences', constraints: false });
     BeatPlan.hasMany(models.VisitPlan, { foreignKey: 'beatPlanId', as: 'visits', constraints: false });
   }
@@ -52,6 +56,7 @@ export function initBeatPlan(sequelize: Sequelize): typeof BeatPlan {
     id: { type: DataTypes.BIGINT, autoIncrement: true, primaryKey: true },
     hostId: { type: DataTypes.BIGINT, allowNull: false },
     name: { type: DataTypes.STRING(100), allowNull: false },
+    selectionType: { type: DataTypes.ENUM('CUSTOMER', 'AREA'), allowNull: false, defaultValue: 'CUSTOMER' },
     assignedUserId: { type: DataTypes.BIGINT, allowNull: false },
     createdBy: { type: DataTypes.BIGINT, allowNull: false },
     timeZone: { type: DataTypes.STRING(100), allowNull: false },

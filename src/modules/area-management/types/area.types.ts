@@ -5,7 +5,7 @@ export type { GeoJSONPolygon };
 export interface AreaPolygonInput {
   id?: number;
   sequence?: number;
-  coordinates: GeoJSONPolygon;
+  boundary: GeoJSONPolygon;
 }
 
 export interface ValidatedAreaPolygonInput extends AreaPolygonInput {

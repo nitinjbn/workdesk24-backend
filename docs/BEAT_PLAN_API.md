@@ -16,10 +16,10 @@ without Sequelize instance metadata.
 
 | Admin endpoint | Body | Data |
 | --- | --- | --- |
-| `/create` | `{name, assignedUserId, schedules}` | `{beatPlan}` |
+| `/create` | `{name, assignedUserId, selectionType?, schedules}` | `{beatPlan}` |
 | `/list` | `{page?, limit?, filters?: {status?, assignedUserId?, search?}}` | `{beatPlans, pagination}` |
 | `/detail` | `{beatPlanId}` | `{beatPlan}` |
-| `/update` | `{beatPlanId, name?, assignedUserId?}` | `{beatPlan, affectedVisitCount}` |
+| `/update` | `{beatPlanId, name?, assignedUserId?, selectionType?}` | `{beatPlan, affectedVisitCount}` |
 | `/pause` | `{beatPlanId}` | `{beatPlan}` |
 | `/resume` | `{beatPlanId, effectiveDate}` | `{beatPlan, generationNotBefore}` |
 | `/cancel` | `{beatPlanId, remarks?}` | `{beatPlan, affectedVisitCount}` |
@@ -30,8 +30,11 @@ without Sequelize instance metadata.
 | `/customers/add` | `{beatPlanId, scheduleId, customerIds}` | `{customers}` |
 | `/customers/remove` | `{beatPlanId, scheduleId, customerIds}` | `{customers, affectedVisitCount}` |
 | `/customers/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{schedule, customers, pagination}` |
+| `/areas/add` | `{beatPlanId, scheduleId, areaIds}` | `{areas}` |
+| `/areas/remove` | `{beatPlanId, scheduleId, areaIds}` | `{areas, affectedVisitCount}` |
+| `/areas/list` | `{beatPlanId, scheduleId, page?, limit?}` | `{schedule, areas, pagination}` |
 
-App exposes only `/list`, `/detail` and `/customers/list`, with the same
+App exposes only `/list`, `/detail`, `/customers/list` and `/areas/list`, with the same
 request shapes. Admin `/list` and `/detail` return the creator's name in
 `createdBy`, or null if unavailable; app responses and other admin operations
 retain the creator ID. They also return `assignedUserName` alongside
@@ -41,11 +44,18 @@ includes non-deleted schedules and their non-deleted revisions in effective
 date/ID order. Admin detail includes a `customers` array on each schedule,
 containing `{id, customerName}` for enabled, non-deleted memberships whose
 same-host customer is not deleted; schedules without customers have an empty
-array. App detail is unchanged. Customer lists include the relevant `schedule` and membership
-records with a `customer` object. Plan lists do not include schedules.
+array. AREA detail includes each schedule's `areas` array for both admin and app.
+Customer lists include the relevant `schedule` and membership
+records with a `customer` object. List and detail items include `selectionType`,
+`customers` and `areas`: customers are distinct `{id, customerName}` records
+across non-deleted schedules, and areas are distinct `{id, name, isEnabled}` records
+across non-deleted schedules without
+polygon data. The array for the other selection mode is empty. Area associations
+remain visible even if an area is later disabled or soft-deleted. Plan lists do
+not include schedules.
 Each admin list item includes `scheduleCount`, the number of non-deleted
 schedules, including disabled schedules. Use `/detail` for the schedules.
-The app list is unchanged.
+The app list retains its existing fields and adds the selection arrays.
 In admin `/list` and `/detail`, `createdAt` and `updatedAt` are formatted
 using the host's current timezone and date-time format, including on nested
 schedules and revisions. Null timestamps remain null. App responses and other
@@ -54,14 +64,50 @@ Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
 limit to 20, and limit is at most 100. IDs must be positive JSON integers.
 
 A schedule is `{recurrenceType, dayOfWeek?, intervalDays?, startDate,
-endDate?, scheduledTime?, remarks?, customerIds}`. WEEKLY requires ISO weekday 1–7 and
+endDate?, scheduledTime?, remarks?, customerIds?, areaIds?}`. WEEKLY requires ISO weekday 1–7 and
 no interval; INTERVAL requires a positive integer interval and no weekday.
 Changing recurrence type requires clearing the old type's field with `null`.
-Each schedule requires 1–500 distinct same-host customers; a create request
+Each CUSTOMER schedule requires 1–500 distinct same-host customers on creation;
+a create request
 requires 1–50 schedules. End date cannot precede start date. Date inputs are
 strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
 null. Stored dates and date fields in responses are Unix seconds at local
 midnight, except for the admin audit timestamps described above. `isEnabled` is a JSON boolean.
+
+Selection mode is immutable. On create, an explicitly supplied `selectionType` takes
+priority; otherwise, schedule `areaIds` select AREA and schedule `customerIds`
+select CUSTOMER. The selected mode must match every schedule's IDs. On update,
+omitting `selectionType` retains the saved mode; a different mode is rejected.
+Each AREA schedule
+requires 1–500 unique, enabled, non-deleted same-host area IDs and forbids schedule
+`customerIds`. CUSTOMER forbids `areaIds` and retains schedule-level customers.
+The existing customer-remove and schedule-delete behavior can leave a CUSTOMER
+plan with no active customer memberships; this remains unchanged for backward
+compatibility. Use the schedule/customer/area endpoints for changes; plan-level
+`areaIds` are not accepted. Area removal can also leave a schedule empty, like
+customer removal.
+
+Example AREA create:
+
+```json
+{
+  "name": "Indirapuram Area Beat",
+  "assignedUserId": 47,
+  "selectionType": "AREA",
+  "schedules": [{
+    "recurrenceType": "WEEKLY",
+    "dayOfWeek": 1,
+    "startDate": "2030-01-15",
+    "areaIds": [1, 2],
+    "scheduledTime": "10:00",
+    "remarks": "Territory coverage"
+  }]
+}
+```
+
+Add or remove areas using `{ "beatPlanId": 10, "scheduleId": 20, "areaIds": [2, 3] }`
+with `/areas/add` or `/areas/remove`. Use a separate WEEKLY schedule per
+weekday; `WEEKDAY` and arrays of weekdays are not supported.
 
 Recurrence updates create a complete revision; they do not overwrite the
 original schedule configuration or immutable `startDate` anchor. Effective
@@ -85,10 +131,16 @@ Different Beat Plans remain independent. Reactivating a paused plan, enabling a
 schedule, adding customers or changing recurrence fails if that would violate
 the rule. Removing and re-adding a
 customer creates a new membership and never reactivates a cancelled visit.
+The same overlap rule applies to areas; area membership additions, schedule
+enabling, resuming and recurrence changes reject overlapping coverage dates.
+The schedule-area migration copies each prior plan-level area association to
+every existing schedule, including deleted schedules for history. Existing
+overlapping schedules must be resolved before operations that check conflicts.
+Stop Beat Plan writes while running the migration; MySQL DDL is not transactional.
 
 ## Generation and reconciliation
 
-Creating an active Beat Plan or adding an enabled schedule to one immediately
+Creating an active CUSTOMER Beat Plan or adding an enabled schedule to one immediately
 generates eligible visits for the rolling window in the same transaction.
 Adding a schedule while the plan is paused defers generation until resume.
 
@@ -96,6 +148,8 @@ The maintenance scheduler registers `generate-beat-plans` daily at 04:00
 Asia/Kolkata. A running scheduler, maintenance worker and Redis are required.
 It generates today and the next 29 calendar days in each plan's timezone;
 missed past dates are not backfilled. Failures are retried by BullMQ.
+AREA plans persist schedules and area associations but never create occurrences
+or Visit Plans, including through lifecycle operations and the daily job.
 
 Schedule changes apply from their effective date. Eligible generated visits
 are reconciled, except individually rescheduled visits, whose dates and times

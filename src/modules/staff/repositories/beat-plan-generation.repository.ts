@@ -11,7 +11,7 @@ export class BeatPlanGenerationRepository {
 
   activePlans(afterId: number, limit: number) {
     return BeatPlan.findAll({
-      attributes: ['id', 'hostId'],
+      attributes: ['id', 'hostId', 'selectionType'],
       where: { id: { [Op.gt]: afterId }, status: 'ACTIVE', isEnabled: 1, isDeleted: 0 },
       order: [['id', 'ASC']], limit,
     });
@@ -19,7 +19,7 @@ export class BeatPlanGenerationRepository {
 
   lockPlan(hostId: number, id: number, transaction: Transaction) {
     return BeatPlan.findOne({
-      where: { id, hostId, status: 'ACTIVE', isEnabled: 1, isDeleted: 0 },
+      where: { id, hostId, selectionType: 'CUSTOMER', status: 'ACTIVE', isEnabled: 1, isDeleted: 0 },
       transaction, lock: transaction.LOCK.UPDATE,
     });
   }

@@ -27,6 +27,7 @@ export class BeatPlanGenerationService {
       if (!plans.length) break;
       for (const plan of plans) {
         afterId = Number(plan.id);
+        if (plan.selectionType === 'AREA') continue;
         try {
           await this.generatePlan(Number(plan.hostId), Number(plan.id));
         } catch (error) {
@@ -54,7 +55,7 @@ export class BeatPlanGenerationService {
   private async generateOffset(hostId: number, beatPlanId: number, scheduleId: number, offset: number): Promise<CreatedVisit[]> {
     return this.repo.transaction(async (transaction) => {
       const plan = await this.repo.lockPlan(hostId, beatPlanId, transaction);
-      if (!plan) return [];
+      if (!plan || plan.selectionType !== 'CUSTOMER') return [];
       const schedule = await this.repo.lockSchedule(hostId, beatPlanId, scheduleId, transaction);
       if (!schedule) return [];
       const now = Math.floor(Date.now() / 1000);
@@ -67,7 +68,7 @@ export class BeatPlanGenerationService {
   async generateSchedule(
     plan: BeatPlan, schedule: BeatPlanSchedule, now: number, transaction: Transaction
   ): Promise<CreatedVisit[]> {
-    if (plan.status !== 'ACTIVE' || Number(plan.isEnabled) !== 1 ||
+    if (plan.selectionType !== 'CUSTOMER' || plan.status !== 'ACTIVE' || Number(plan.isEnabled) !== 1 ||
         Number(schedule.isEnabled) !== 1 || Number(schedule.isDeleted) !== 0) return [];
     const created: CreatedVisit[] = [];
     const window = rollingBeatDays(now, plan.timeZone);

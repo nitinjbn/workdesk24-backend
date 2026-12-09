@@ -9,6 +9,9 @@ const revisionMigration = require('../../src/migrations/20261127090000-add-visit
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
 const remarksMigration = require('../../src/migrations/20261206120000-add-beat-schedule-remarks');
+const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
+const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
+const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 
 test('generation is atomic, retryable and idempotent on an isolated database', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -40,6 +43,9 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
     await remarksMigration.up(qi, Sequelize);
+    await areaMigration.up(qi, Sequelize);
+    await beatAreaMigration.up(qi, Sequelize);
+    await scheduleAreaMigration.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7)');
     await fixture.query("INSERT INTO wd_customers (id, hostId, customerName) VALUES (10, 7, 'A'), (11, 7, 'B'), (12, 7, 'C'), (13, 7, 'D')");

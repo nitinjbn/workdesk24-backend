@@ -18,5 +18,8 @@ router.post('/schedules/delete', controller.handle('scheduleDelete'));
 router.post('/customers/add', controller.handle('customersAdd'));
 router.post('/customers/remove', controller.handle('customersRemove'));
 router.post('/customers/list', controller.handle('customersList'));
+router.post('/areas/add', controller.handle('areasAdd'));
+router.post('/areas/remove', controller.handle('areasRemove'));
+router.post('/areas/list', controller.handle('areasList'));
 
 export default router;

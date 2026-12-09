@@ -9,6 +9,9 @@ const revisionMigration = require('../../src/migrations/20261127090000-add-visit
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
 const remarksMigration = require('../../src/migrations/20261206120000-add-beat-schedule-remarks');
+const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
+const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
+const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -39,6 +42,9 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await phase1.up(qi, Sequelize);
     await phase2a.up(qi, Sequelize);
     await remarksMigration.up(qi, Sequelize);
+    await areaMigration.up(qi, Sequelize);
+    await beatAreaMigration.up(qi, Sequelize);
+    await scheduleAreaMigration.up(qi, Sequelize);
     assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks.type.toUpperCase(), 'TEXT');
     await remarksMigration.down(qi);
     assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks, undefined);
@@ -425,6 +431,85 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       name: 'Non-overlapping dates', assignedUserId: 2,
       schedules: [weekly(1, { endDate: endBeforeNext }), weekly(1, { startDate: startsLater })],
     });
+
+    await fixture.query(`INSERT INTO wd_areas (id, hostId, name, createdBy, isEnabled, isDeleted, createdAt) VALUES
+      (1, 7, 'A', 1, 1, 0, 1), (2, 7, 'B', 1, 1, 0, 1), (3, 7, 'Disabled', 1, 0, 0, 1),
+      (4, 7, 'Deleted', 1, 1, 1, 1), (5, 8, 'Other tenant', 4, 1, 0, 1)`);
+    const areaRequest = {
+      name: 'Area route', assignedUserId: 2, selectionType: 'AREA',
+      schedules: [{ recurrenceType: 'INTERVAL', intervalDays: 7, startDate, areaIds: [1, 2] }],
+    };
+    for (const invalid of [[3], [4], [5], [999]]) {
+      await assert.rejects(service.create(admin, {
+        ...areaRequest, schedules: [{ ...areaRequest.schedules[0], areaIds: invalid }],
+      }), /not found or are disabled/);
+    }
+    await assert.rejects(service.create(admin, {
+      ...areaRequest, schedules: [{ ...areaRequest.schedules[0], areaIds: [1, 1] }],
+    }), /must be unique/);
+    await assert.rejects(service.create(admin, {
+      ...areaRequest, schedules: [{ ...areaRequest.schedules[0], customerIds: [10] }],
+    }), /cannot contain customers/);
+    const [beforeAreaFailure] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plans');
+    await fixture.query(`CREATE TRIGGER test_beat_area_failure BEFORE INSERT ON wd_beat_plan_areas FOR EACH ROW
+      BEGIN IF NEW.areaId = 2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected area failure'; END IF; END`);
+    try {
+      await assert.rejects(service.create(admin, areaRequest), /injected area failure/);
+    } finally {
+      await fixture.query('DROP TRIGGER test_beat_area_failure');
+    }
+    const [afterAreaFailure] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plans');
+    const [failedMappings] = await fixture.query('SELECT COUNT(*) AS count FROM wd_beat_plan_areas');
+    assert.equal(Number(afterAreaFailure[0].count), Number(beforeAreaFailure[0].count));
+    assert.equal(Number(failedMappings[0].count), 0);
+
+    const areaPlan = (await service.create(admin, areaRequest)).beatPlan;
+    const areaPlanId = Number(areaPlan.id);
+    const areaScheduleId = Number(areaPlan.schedules[0].id);
+    await assert.rejects(service.areasAdd(otherTenant, {
+      beatPlanId: areaPlanId, scheduleId: areaScheduleId, areaIds: [5],
+    }), /Beat Plan not found/);
+    await service.areasRemove(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, areaIds: [1] });
+    await service.areasAdd(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, areaIds: [1] });
+    await assert.rejects(service.areasAdd(admin, {
+      beatPlanId: areaPlanId, scheduleId: areaScheduleId, areaIds: [1],
+    }), /already in this schedule/);
+    await assert.rejects(service.scheduleAdd(admin, {
+      beatPlanId: areaPlanId, schedule: { ...areaRequest.schedules[0], areaIds: [1] },
+    }), /overlapping coverage dates/);
+    const secondAreaSchedule = await service.scheduleAdd(admin, {
+      beatPlanId: areaPlanId,
+      schedule: { ...areaRequest.schedules[0], startDate: nextDay, areaIds: [1] },
+    });
+    const secondAreaScheduleId = Number(secondAreaSchedule.schedule.id);
+    assert.equal((await service.areasList(admin, {
+      beatPlanId: areaPlanId, scheduleId: areaScheduleId,
+    })).areas.length, 2);
+    await assert.rejects(service.scheduleUpdate(admin, {
+      beatPlanId: areaPlanId, scheduleId: secondAreaScheduleId, effectiveDate, intervalDays: 1,
+    }), /overlapping coverage dates/);
+    const areaDetails = (await service.detail(admin, { beatPlanId: areaPlanId })).beatPlan;
+    assert.deepEqual(areaDetails.areas.map((area) => Number(area.id)).sort(), [1, 2]);
+    assert.deepEqual(areaDetails.schedules[0].areas.map((area) => Number(area.id)).sort(), [1, 2]);
+    assert.deepEqual(areaDetails.schedules[1].areas.map((area) => Number(area.id)), [1]);
+    assert.deepEqual(areaDetails.customers, []);
+    assert.deepEqual((await service.detail(employee, { beatPlanId: areaPlanId })).beatPlan.schedules[1].areas
+      .map((area) => Number(area.id)), [1]);
+    assert.deepEqual((await service.list(employee, { filters: { search: 'Area route' } })).beatPlans[0].customers, []);
+    await service.scheduleUpdate(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, effectiveDate, intervalDays: 14 });
+    await service.scheduleEnabled(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, isEnabled: false });
+    await service.scheduleEnabled(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, isEnabled: true });
+    await service.pause(admin, { beatPlanId: areaPlanId });
+    await service.resume(admin, { beatPlanId: areaPlanId, effectiveDate });
+    await generation.generatePlan(7, areaPlanId);
+    await generation.generateAll();
+    await service.cancel(admin, { beatPlanId: areaPlanId });
+    for (const table of ['wd_beat_plan_customers', 'wd_beat_plan_occurrences', 'wd_customer_visit_plans']) {
+      const [rows] = await fixture.query(`SELECT COUNT(*) AS count FROM \`${table}\` WHERE beatPlanId = ?`,
+        { replacements: [areaPlanId] });
+      assert.equal(Number(rows[0].count), 0, table);
+    }
+    assert.equal((await service.detail(admin, { beatPlanId: areaPlanId })).beatPlan.areas.length, 2);
   } finally {
     if (applicationDb) await applicationDb.close();
     if (fixture) await fixture.close();

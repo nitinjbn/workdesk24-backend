@@ -143,7 +143,7 @@ function validateRing(value: unknown, ringName: string): Position[] {
 
 export function validateGeoJSONPolygon(value: unknown): GeoJSONPolygon {
   if (!isRecord(value) || value.type !== 'Polygon' || !Array.isArray(value.coordinates)) {
-    invalid('coordinates must be a GeoJSON Polygon');
+    invalid('boundary must be a GeoJSON Polygon');
   }
   if (value.coordinates.length === 0) invalid('Polygon must contain an exterior ring');
 
@@ -196,6 +196,9 @@ export function validatePolygonCollection(value: unknown): ValidatedAreaPolygonI
   const sequences = new Set<number>();
   return value.map((item, index): ValidatedAreaPolygonInput => {
     if (!isRecord(item)) invalid(`polygons[${index}] must be an object`);
+    if (Object.prototype.hasOwnProperty.call(item, 'coordinates')) {
+      invalid(`polygons[${index}].coordinates is not supported; use boundary`);
+    }
 
     let polygonId: number | undefined;
     if (item.id !== undefined) {
@@ -214,7 +217,7 @@ export function validatePolygonCollection(value: unknown): ValidatedAreaPolygonI
     return {
       ...(polygonId === undefined ? {} : { id: polygonId }),
       sequence,
-      coordinates: validateGeoJSONPolygon(item.coordinates),
+      boundary: validateGeoJSONPolygon(item.boundary),
     };
   });
 }

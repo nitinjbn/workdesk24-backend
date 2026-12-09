@@ -38,6 +38,7 @@ class Area extends Model<AreaAttributes, AreaCreationAttributes> implements Area
       as: 'polygons',
       constraints: false,
     });
+    Area.hasMany(models.BeatPlanArea, { foreignKey: 'areaId', as: 'beatPlans', constraints: false });
   }
 }
 

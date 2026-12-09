@@ -11,6 +11,7 @@ const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/beat-plans/list',
   '/beat-plans/detail',
   '/beat-plans/customers/list',
+  '/beat-plans/areas/list',
   '/users/getDesignations',
   '/users/getRoles',
   '/users/getUsers',
