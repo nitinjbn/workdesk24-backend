@@ -386,11 +386,28 @@ export interface EmployeePerformanceFilters {
   userId?: number | null;
 }
 
-export interface EmployeePerformanceReportPayload {
+export interface EmployeePerformanceReportPayload extends ReportPaginationParams {
   hostId?: number;
   filters: EmployeePerformanceFilters;
   download?: boolean;
+  sortBy?: EmployeePerformanceSortBy;
+  sortOrder?: ReportSortDirectionInput;
+  sort?: {
+    by?: EmployeePerformanceSortBy;
+    order?: ReportSortDirectionInput;
+  };
 }
+
+export type EmployeePerformanceSortBy =
+  | 'totalVisits'
+  | 'totalOrders'
+  | 'orderAmount'
+  | 'totalPayments'
+  | 'paymentAmount'
+  | 'totalFeedbacks'
+  | 'totalImages'
+  | 'workingMinutes'
+  | 'travelDistance';
 
 export interface EmployeePerformanceEmployee {
   userId: number;
@@ -425,4 +442,5 @@ export interface EmployeePerformanceSummary {
 export interface EmployeePerformanceReportResponse {
   summary: EmployeePerformanceSummary;
   employees: EmployeePerformanceEmployee[];
+  pagination?: ReportPaginationMeta;
 }

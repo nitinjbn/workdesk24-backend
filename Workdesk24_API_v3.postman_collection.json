@@ -2363,14 +2363,14 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-09\",\n    \"teamId\": null,\n    \"userId\": null\n  },\n  \"download\": false\n}"
+                  "raw": "{\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-09\",\n    \"teamId\": null,\n    \"userId\": null\n  },\n  \"sortBy\": \"totalVisits\",\n  \"sortOrder\": \"DESC\",\n  \"download\": false\n}"
                 },
                 "url": {
-                  "raw": "{{BASE_URL}}/api/v1/admin/reports/employee-performance",
+                  "raw": "{{BASE_URL}}/api/v1/admin/reports/getEmployeePerformance",
                   "host": ["{{BASE_URL}}"],
-                  "path": ["api", "v1", "admin", "reports", "employee-performance"]
+                  "path": ["api", "v1", "admin", "reports", "getEmployeePerformance"]
                 },
-                "description": "Returns employee performance totals. Set download to true for an Excel-compatible .xls attachment."
+                "description": "Returns employee performance totals as JSON. Sort by totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
               },
               "response": []
             }

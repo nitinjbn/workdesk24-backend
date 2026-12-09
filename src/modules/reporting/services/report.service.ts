@@ -51,6 +51,7 @@ import {
   EmployeePerformanceReportPayload,
   EmployeePerformanceReportResponse,
   EmployeePerformanceEmployee,
+  EmployeePerformanceSortBy,
   EmployeePerformanceSummary,
 } from '../types/report.types';
 
@@ -610,7 +611,7 @@ export class ReportService {
   async getEmployeePerformanceReport(
     payload: EmployeePerformanceReportPayload,
     scope: ReportScope
-  ): Promise<EmployeePerformanceReportResponse & { dateRange: { startDate: string; endDate: string } }> {
+  ): Promise<EmployeePerformanceReportResponse> {
     const hostId = this.resolveRequiredHostId(payload.hostId, scope.hostId);
     if (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters)) {
       throw createConfiguredError(
@@ -697,6 +698,37 @@ export class ReportService {
       };
     });
 
+    const sortBy = payload.sort?.by ?? payload.sortBy;
+    const sortOrder = payload.sort?.order ?? payload.sortOrder;
+    if (sortBy !== undefined && !this.isEmployeePerformanceSortBy(sortBy)) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'sortBy must be one of the supported employee performance metrics',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (
+      sortOrder !== undefined &&
+      (typeof sortOrder !== 'string' || !['ASC', 'DESC'].includes(sortOrder.toUpperCase()))
+    ) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'sortOrder must be ASC or DESC',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (sortBy) {
+      const direction = (sortOrder || 'DESC').toUpperCase() === 'ASC' ? 1 : -1;
+      employees.sort((left, right) => {
+        const difference = left[sortBy] - right[sortBy];
+        return difference === 0
+          ? left.employeeName.localeCompare(right.employeeName) || left.userId - right.userId
+          : difference * direction;
+      });
+    }
+
     const summary: EmployeePerformanceSummary = {
       totalEmployees: employees.length,
       customersCreated: employees.reduce((sum, employee) => sum + employee.customersCreated, 0),
@@ -717,10 +749,13 @@ export class ReportService {
       ),
     };
 
+    const { page, limit, offset } = baseReportHelper.normalizePagination(payload);
     return {
       summary,
-      employees,
-      dateRange: { startDate, endDate },
+      employees: payload.download === true ? employees : employees.slice(offset, offset + limit),
+      ...(payload.download === true
+        ? {}
+        : { pagination: baseReportHelper.buildPagination(employees.length, page, limit) }),
     };
   }
 
@@ -743,6 +778,20 @@ export class ReportService {
       );
     }
     return Number(value);
+  }
+
+  private isEmployeePerformanceSortBy(value: string): value is EmployeePerformanceSortBy {
+    return [
+      'totalVisits',
+      'totalOrders',
+      'orderAmount',
+      'totalPayments',
+      'paymentAmount',
+      'totalFeedbacks',
+      'totalImages',
+      'workingMinutes',
+      'travelDistance',
+    ].includes(value);
   }
 
   private toReportCount(value: unknown): number {
