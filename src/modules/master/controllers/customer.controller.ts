@@ -117,6 +117,7 @@ export class CustomerController {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,
@@ -138,6 +139,9 @@ export class CustomerController {
       assignedUserIds = [],
     } = req.body;
     try {
+      if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
       // Check duplicate customer by localId
       if (localId) {
         const existingCustomer = await customerService.getCustomerByLocalId(localId);
@@ -155,6 +159,7 @@ export class CustomerController {
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,
@@ -192,6 +197,7 @@ export class CustomerController {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,
@@ -213,12 +219,16 @@ export class CustomerController {
       assignedUserIds = [],
     } = req.body;
     try {
+      if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
       const result = await customerService.updateCustomer({
         hostId,
         customerId,
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,

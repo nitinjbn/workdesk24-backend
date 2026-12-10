@@ -50,7 +50,7 @@ test('visit assignment leaves an open customer unassigned', async (t) => {
   assert.equal(assignmentWrite.mock.callCount(), 0);
 });
 
-test('paginated customers select customer type from an available join', async () => {
+test('paginated customers select customer type and area with host-scoped left joins', async () => {
   const originalCount = Customer.count;
   const originalQuery = Customer.sequelize.query;
   let selectSql;
@@ -70,6 +70,9 @@ test('paginated customers select customer type from an available join', async ()
 
   assert.match(selectSql, /JOIN `wd_customer_types` AS `customerTypeDetails`/);
   assert.match(selectSql, /`customerTypeDetails`\.`customerTypeName`/);
+  assert.match(selectSql, /`Customer`\.`areaId`/);
+  assert.match(selectSql, /`areaDetails`\.`name` AS `areaName`/);
+  assert.match(selectSql, /LEFT OUTER JOIN `wd_areas` AS `areaDetails` ON `Customer`\.`areaId` = `areaDetails`\.`id` AND `areaDetails`\.`hostId` = 1/);
   assert.match(
     selectSql,
     /ORDER BY `Customer`\.`createdAt` DESC, `Customer`\.`updatedAt` DESC/
@@ -79,11 +82,14 @@ test('paginated customers select customer type from an available join', async ()
 
 test('customer list serializes assigned users', async () => {
   const originalFindAll = Customer.findAll;
-  const customer = Customer.build({ id: 1, hostId: 1, customerName: 'Test customer' });
+  const customer = Customer.build({ id: 1, hostId: 1, customerName: 'Test customer', areaId: 9 });
+  customer.setDataValue('areaName', 'Central');
+  const noArea = Customer.build({ id: 2, hostId: 1, customerName: 'No area', areaId: null });
+  noArea.setDataValue('areaName', null);
   customer.setDataValue('customerUserAssignments', [
     { userId: 7, user: { id: 7, name: 'Test user', employeeCode: 'E007' } },
   ]);
-  Customer.findAll = async () => [customer];
+  Customer.findAll = async () => [customer, noArea];
 
   let result;
   try {
@@ -92,7 +98,11 @@ test('customer list serializes assigned users', async () => {
     Customer.findAll = originalFindAll;
   }
 
-  const [serializedCustomer] = JSON.parse(JSON.stringify(result.data));
+  const [serializedCustomer, serializedNoArea] = JSON.parse(JSON.stringify(result.data));
+  assert.equal(serializedCustomer.areaId, 9);
+  assert.equal(serializedCustomer.areaName, 'Central');
+  assert.equal(serializedNoArea.areaId, null);
+  assert.equal(serializedNoArea.areaName, null);
   assert.deepEqual(serializedCustomer.assignedUsers, [
     { userId: 7, employeeName: 'Test user', employeeCode: 'E007' },
   ]);
@@ -123,6 +133,7 @@ test('report filter selects only the customer lookup fields without a count or l
   const [sql] = select.mock.calls[0].arguments;
   assert.match(sql, /^SELECT `Customer`\.`id`, `Customer`\.`customerName`, `Customer`\.`customerCode`, `customerTypeDetails`\.`customerTypeName` AS `customerType` FROM /);
   assert.match(sql, /LEFT OUTER JOIN `wd_customer_types` AS `customerTypeDetails`/);
+  assert.doesNotMatch(sql, /`wd_areas`/);
   assert.match(sql, /WHERE `Customer`\.`hostId` = 7 AND `Customer`\.`isDeleted` = 0/);
   assert.match(sql, /ORDER BY `Customer`\.`customerName` ASC, `Customer`\.`id` ASC/);
   assert.doesNotMatch(sql, /\bLIMIT\b/);
@@ -144,6 +155,31 @@ test('report filter applies limit and offset only when pagination is requested',
   });
   assert.equal(count.mock.callCount(), 1);
   assert.match(select.mock.calls[0].arguments[0], /LIMIT 2, 2/);
+});
+
+test('customer details select area with a tenant-scoped left join', async (t) => {
+  const customer = Customer.build({ id: 8, hostId: 7, customerName: 'Acme', areaId: 9 });
+  customer.setDataValue('areaName', 'Central');
+  const noArea = Customer.build({ id: 10, hostId: 7, customerName: 'Beta', areaId: null });
+  noArea.setDataValue('areaName', null);
+  const find = t.mock.method(Customer, 'findOne', async ({ where }) =>
+    where.id === 8 ? customer : noArea);
+
+  const result = await customerRepository.getCustomerById({ hostId: 7, customerId: 8 });
+  assert.equal(result.data.areaId, 9);
+  assert.equal(result.data.areaName, 'Central');
+  const options = find.mock.calls[0].arguments[0];
+  assert.deepEqual(options.where, { id: 8, hostId: 7, isDeleted: 0 });
+  Customer._expandAttributes(options);
+  Customer._validateIncludedElements(options);
+  const sql = Customer.sequelize.getQueryInterface().queryGenerator.selectQuery(
+    Customer.getTableName(), options, Customer
+  );
+  assert.match(sql, /`areaDetails`\.`name` AS `areaName`/);
+  assert.match(sql, /LEFT OUTER JOIN `wd_areas` AS `areaDetails` ON `Customer`\.`areaId` = `areaDetails`\.`id` AND `areaDetails`\.`hostId` = 7/);
+  const withoutArea = await customerRepository.getCustomerById({ hostId: 7, customerId: 10 });
+  assert.equal(withoutArea.data.areaId, null);
+  assert.equal(withoutArea.data.areaName, null);
 });
 
 test('getAllCustomers filters by a single approval status or a list of statuses', async (t) => {

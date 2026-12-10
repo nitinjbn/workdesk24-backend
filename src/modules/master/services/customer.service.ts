@@ -24,6 +24,7 @@ import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-
 import { CONFIG } from '../../../config/constants';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import { deleteMediaFromStorage } from '../../../shared/utils/media-storage.util';
+import areaService from '../../area-management/services/area.service';
 
 type ProductInstance = typeof Product.prototype;
 
@@ -402,6 +403,14 @@ export class CustomerService {
     }
   }
 
+  private async validateArea(hostId: number, areaId: unknown): Promise<void> {
+    if (areaId === undefined || areaId === null) return;
+    if (typeof areaId !== 'number' || !Number.isSafeInteger(areaId) || areaId <= 0) {
+      throw createConfiguredError('VALIDATION_ERROR', 'areaId must be a positive integer or null');
+    }
+    await areaService.assertCustomerArea(hostId, areaId);
+  }
+
   async getCustomerByLocalId(localId: string): Promise<any> {
     return customerRepository.getCustomerByLocalId(localId);
   }
@@ -412,6 +421,7 @@ export class CustomerService {
 
     // Validate required fields
     this.validateCustomer(payload);
+    await this.validateArea(otherPayload.hostId, otherPayload.areaId);
 
     const createCustomerResult = await customerRepository.createCustomer({
       localId: otherPayload.localId,
@@ -419,6 +429,7 @@ export class CustomerService {
       customerCode: otherPayload.customerCode,
       customerName: otherPayload.customerName,
       customerTypeId: otherPayload.customerTypeId,
+      areaId: otherPayload.areaId,
       contactPerson: otherPayload.contactPerson,
       email: otherPayload.email,
       mobile: otherPayload.mobile,
@@ -539,12 +550,14 @@ export class CustomerService {
     if (!existingCustomer || !existingCustomer.data) {
       throw createConfiguredError('CUSTOMER_NOT_FOUND', 'Customer not found.');
     }
+    await this.validateArea(otherPayload.hostId, otherPayload.areaId);
 
     const updateCustomerResult = await customerRepository.updateCustomer({
       updatePayload: {
         customerCode: otherPayload.customerCode,
         customerName: otherPayload.customerName,
         customerTypeId: otherPayload.customerTypeId,
+        ...(otherPayload.areaId !== undefined ? { areaId: otherPayload.areaId } : {}),
         contactPerson: otherPayload.contactPerson,
         email: otherPayload.email,
         mobile: otherPayload.mobile,

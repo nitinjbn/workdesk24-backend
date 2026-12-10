@@ -8,6 +8,7 @@ import db, {
   UOM,
   CustomerType,
   Customer,
+  Area,
   CustomerMedia,
   CustomerAttribute,
 } from '../../../models';
@@ -262,11 +263,19 @@ export class customerRepository {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerTypeName'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
         ],
         exclude: ['id', 'hostId', 'isDeleted', 'deletedAt'],
       },
       where,
       include: [
+        {
+          model: Area,
+          as: 'areaDetails',
+          attributes: [],
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -396,10 +405,18 @@ export class customerRepository {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerTypeName'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
         ],
       },
       where,
       include: [
+        {
+          model: Area,
+          as: 'areaDetails',
+          attributes: [],
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -571,6 +588,7 @@ export class customerRepository {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,
@@ -599,6 +617,7 @@ export class customerRepository {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,

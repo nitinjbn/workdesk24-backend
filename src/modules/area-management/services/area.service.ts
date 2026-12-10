@@ -100,6 +100,12 @@ export class AreaService {
     private readonly settings = getHostDateTimeSettings
   ) {}
 
+  async assertCustomerArea(hostId: number, areaId: number): Promise<void> {
+    if (!(await this.repo.findArea(hostId, areaId))) {
+      throw createConfiguredError('VALIDATION_ERROR', 'areaId must reference an area in this host');
+    }
+  }
+
   private requireAdmin(actor: AreaActor): void {
     positiveInteger(actor.hostId, 'hostId');
     positiveInteger(actor.id, 'userId');

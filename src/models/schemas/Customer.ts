@@ -9,6 +9,7 @@ interface CustomerCreationAttributes extends Optional<
   | 'customerCode'
   | 'customerName'
   | 'customerTypeId'
+  | 'areaId'
   | 'contactPerson'
   | 'mobile'
   | 'alternateMobile'
@@ -45,6 +46,7 @@ class Customer
   public customerCode?: string;
   public customerName!: string;
   public customerTypeId?: number;
+  public areaId?: number | null;
   public contactPerson?: string;
   public mobile?: string;
   public alternateMobile?: string;
@@ -81,6 +83,12 @@ class Customer
     Customer.belongsTo(models.CustomerType, {
       foreignKey: 'customerTypeId',
       as: 'customerTypeDetails',
+    });
+
+    Customer.belongsTo(models.Area, {
+      foreignKey: 'areaId',
+      as: 'areaDetails',
+      constraints: false,
     });
 
     Customer.hasMany(models.CustomerMedia, {
@@ -131,6 +139,11 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       customerTypeId: {
         type: DataTypes.BIGINT,
         allowNull: true,
+      },
+      areaId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
+        defaultValue: null,
       },
       contactPerson: {
         type: DataTypes.STRING(100),
@@ -256,6 +269,7 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       timestamps: false,
       indexes: [
         { fields: ['hostId'] },
+        { name: 'idx_customers_host_area', fields: ['hostId', 'areaId'] },
         { fields: ['parentCustomerId'] },
         { fields: ['customerCode'] },
         { fields: ['customerName'] },

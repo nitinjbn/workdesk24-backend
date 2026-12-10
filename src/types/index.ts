@@ -610,6 +610,7 @@ export interface CustomerAttributes {
   customerCode?: string;
   customerName: string;
   customerTypeId?: number;
+  areaId?: number | null;
   contactPerson?: string;
   mobile?: string;
   alternateMobile?: string;

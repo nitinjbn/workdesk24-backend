@@ -510,6 +510,7 @@ export class SyncController {
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,
@@ -533,12 +534,16 @@ export class SyncController {
         longitude,
       } = req.body;
 
+      if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
       const result = await customerService.createCustomer({
         hostId,
         localId,
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,
