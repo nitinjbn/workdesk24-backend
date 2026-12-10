@@ -1,7 +1,7 @@
 import { Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
 import {
   Area, BeatPlan, BeatPlanArea, BeatPlanCustomer, BeatPlanSchedule,
-  BeatPlanScheduleRevision, Customer, User, UserLastLocation, sequelize,
+  BeatPlanScheduleRevision, Customer, User, sequelize,
 } from '../../../models';
 import type { BeatPlanAttributes } from '../../../models/schemas/BeatPlan';
 import type BeatPlanModel from '../../../models/schemas/BeatPlan';
@@ -11,7 +11,6 @@ import type {
   ApplicableBeatPlanRow,
   AreaPolygonRow,
   CustomerRow,
-  EmployeeLocationRow,
   LastOrderRow,
   LastVisitRow,
   ScheduleMembershipRow,
@@ -342,7 +341,23 @@ export class BeatPlanRepository {
   eligibleCustomers(hostId: number, userId: number, customerIds: number[], areaIds: number[]) {
     if (customerIds.length === 0 && areaIds.length === 0) return Promise.resolve([] as CustomerRow[]);
     return sequelize.query<CustomerRow>(`
-      SELECT customer.id, customer.customerName, customer.areaId, customer.latitude, customer.longitude
+      SELECT
+        customer.id,
+        customer.customerName,
+        customer.customerCode,
+        customer.contactPerson,
+        customer.mobile,
+        customer.alternateMobile,
+        customer.email,
+        customer.addressLine1,
+        customer.addressLine2,
+        customer.city,
+        customer.stateName,
+        customer.postalCode,
+        customer.countryName,
+        customer.areaId,
+        customer.latitude,
+        customer.longitude
       FROM wd_customers AS customer
       WHERE customer.hostId = :hostId
         AND customer.isEnabled = 1
@@ -479,14 +494,6 @@ export class BeatPlanRepository {
       WHERE rowNumber = 1
       ORDER BY visitId ASC
     `, { replacements: { hostId, visitIds }, type: QueryTypes.SELECT });
-  }
-
-  employeeLocation(hostId: number, userId: number) {
-    return UserLastLocation.findOne({
-      where: { hostId, userId },
-      attributes: ['latitude', 'longitude', 'locationTime'],
-      order: [['locationTime', 'DESC']],
-    }).then((row) => row ? row.get({ plain: true }) as unknown as EmployeeLocationRow : null);
   }
 
   async userTimeZone(hostId: number, userId: number): Promise<string | null> {

@@ -19,7 +19,6 @@ import type {
   ApplicableBeatPlanRow,
   AreaPolygonRow,
   CustomerRow,
-  EmployeeLocationRow,
   LastOrderRow,
   LastVisitRow,
   ScheduleMembershipRow,
@@ -839,6 +838,13 @@ export class BeatPlanService {
   async applicableCustomers(actor: BeatActor, body: Body) {
     this.requireActor(actor);
     const requestBody = object(body, 'Request body');
+    const latitude = requestBody.latitude;
+    const longitude = requestBody.longitude;
+    if (typeof latitude !== 'number' || typeof longitude !== 'number' ||
+      !validCoordinate(latitude, longitude)) {
+      throw fail('latitude and longitude are required valid coordinates');
+    }
+
     let reportDate: string | null = null;
     if (requestBody.reportDate !== undefined) {
       if (typeof requestBody.reportDate !== 'string' ||
@@ -869,6 +875,7 @@ export class BeatPlanService {
       hostId: actor.hostId,
       userId: actor.id,
       date: normalizedDate,
+      identifier: `lat-${latitude}-lng-${longitude}`,
     });
     const cached = force ? null : await this.cacheService.get<{
       reportDate: string;
@@ -1061,10 +1068,9 @@ export class BeatPlanService {
       [...scheduleCustomers.values()].flatMap((customers) => [...customers.keys()])
     )].sort((first, second) => first - second);
 
-    const [latestOrders, latestVisits, employeeLocation, userTimeZone] = await Promise.all([
+    const [latestOrders, latestVisits, userTimeZone] = await Promise.all([
       this.repo.latestOrders(actor.hostId, uniqueCustomerIds),
       this.repo.latestVisits(actor.hostId, uniqueCustomerIds),
-      this.repo.employeeLocation(actor.hostId, actor.id),
       this.repo.userTimeZone(actor.hostId, actor.id),
     ]);
     const visitIds = [...new Set(latestVisits.map((row) => Number(row.visitId)))];
@@ -1082,7 +1088,7 @@ export class BeatPlanService {
     const beatPlans = applicableSchedules.map((plan) => {
       const scheduleId = Number(plan.scheduleId);
       const customers = [...(scheduleCustomers.get(scheduleId)?.values() ?? [])];
-      const ordered = this.orderApplicableCustomers(customers, employeeLocation);
+      const ordered = this.orderApplicableCustomers(customers, { latitude, longitude });
       return {
         beatPlanId: Number(plan.beatPlanId),
         beatPlanName: plan.beatPlanName,
@@ -1098,6 +1104,17 @@ export class BeatPlanService {
           return {
             customerId,
             customerName: customer.customerName,
+            customerCode: customer.customerCode ?? null,
+            contactPerson: customer.contactPerson ?? null,
+            mobile: customer.mobile ?? null,
+            alternateMobile: customer.alternateMobile ?? null,
+            email: customer.email ?? null,
+            addressLine1: customer.addressLine1 ?? null,
+            addressLine2: customer.addressLine2 ?? null,
+            city: customer.city ?? null,
+            stateName: customer.stateName ?? null,
+            postalCode: customer.postalCode ?? null,
+            countryName: customer.countryName ?? null,
             areaId: customer.areaId == null ? null : Number(customer.areaId),
             latitude: validCoordinate(latitude, longitude) ? latitude : null,
             longitude: validCoordinate(latitude, longitude) ? longitude : null,
@@ -1139,7 +1156,7 @@ export class BeatPlanService {
 
   private orderApplicableCustomers(
     customers: CustomerRow[],
-    employeeLocation: EmployeeLocationRow | null,
+    startingLocation: { latitude: number; longitude: number },
   ): CustomerRow[] {
     const valid = customers.filter((customer) =>
       validCoordinate(Number(customer.latitude), Number(customer.longitude))
@@ -1149,46 +1166,9 @@ export class BeatPlanService {
     ).sort((first, second) => Number(first.id) - Number(second.id));
     if (valid.length === 0) return invalid;
 
-    const locationLatitude = employeeLocation ? Number(employeeLocation.latitude) : null;
-    const locationLongitude = employeeLocation ? Number(employeeLocation.longitude) : null;
-    let current: { latitude: number; longitude: number } | null =
-      validCoordinate(locationLatitude, locationLongitude)
-        ? { latitude: locationLatitude as number, longitude: locationLongitude as number }
-        : null;
-    if (!current) {
-      const first = valid[0];
-      const remaining = valid.slice(1);
-      const ordered = [first];
-      current = {
-        latitude: Number(first.latitude),
-        longitude: Number(first.longitude),
-      };
-      while (remaining.length > 0) {
-        let nearestIndex = 0;
-        let nearestDistance = haversineDistance(current, {
-          latitude: Number(remaining[0].latitude),
-          longitude: Number(remaining[0].longitude),
-        });
-        for (let index = 1; index < remaining.length; index += 1) {
-          const distance = haversineDistance(current, {
-            latitude: Number(remaining[index].latitude),
-            longitude: Number(remaining[index].longitude),
-          });
-          if (distance < nearestDistance ||
-            (distance === nearestDistance && Number(remaining[index].id) < Number(remaining[nearestIndex].id))) {
-            nearestDistance = distance;
-            nearestIndex = index;
-          }
-        }
-        const nearest = remaining.splice(nearestIndex, 1)[0];
-        ordered.push(nearest);
-        current = { latitude: Number(nearest.latitude), longitude: Number(nearest.longitude) };
-      }
-      return [...ordered, ...invalid];
-    }
-
     const remaining = [...valid];
     const ordered: CustomerRow[] = [];
+    let current = startingLocation;
     while (remaining.length > 0) {
       let nearestIndex = 0;
       let nearestDistance = haversineDistance(current, {

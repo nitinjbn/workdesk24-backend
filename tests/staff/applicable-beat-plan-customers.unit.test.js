@@ -52,7 +52,7 @@ test('Haversine distance is finite and symmetric', () => {
   assert.ok(Math.abs(distanceForward - distanceReverse) < 0.000001);
 });
 
-test('nearest-neighbour ordering uses employee location and appends invalid coordinates', () => {
+test('nearest-neighbour ordering uses supplied location and appends invalid coordinates', () => {
   const service = new BeatPlanService(
     {},
     async () => ({ timeZone: 'Asia/Kolkata', dateTimeFormat: 'DD-MM-YYYY', dateFormat: 'DD-MM-YYYY', timeFormat: 'HH:mm' }),
@@ -95,8 +95,27 @@ test('cache key separates host employee and report date', () => {
     userId: 42,
     date: '2026-12-11',
   });
+  const differentStartingLocation = buildTenantCacheKey({
+    version: 'v1',
+    module: 'staff',
+    resource: 'beat-plan-customers',
+    hostId: 7,
+    userId: 42,
+    date: '2026-12-10',
+    identifier: 'lat-28.6-lng-77.2',
+  });
+  const anotherStartingLocation = buildTenantCacheKey({
+    version: 'v1',
+    module: 'staff',
+    resource: 'beat-plan-customers',
+    hostId: 7,
+    userId: 42,
+    date: '2026-12-10',
+    identifier: 'lat-28.7-lng-77.3',
+  });
   assert.notEqual(first, second);
   assert.notEqual(first, third);
+  assert.notEqual(differentStartingLocation, anotherStartingLocation);
   assert.match(first, /beat-plan-customers:7:/);
   assert.match(first, /user-42/);
   assert.match(first, /date-2026-12-10/);
@@ -116,7 +135,7 @@ test('applicableCustomers rejects invalid reportDate strictly', async () => {
   await assert.rejects(
     service.applicableCustomers(
       { id: 42, hostId: 7, scope: 'app', isAdmin: false },
-      { reportDate: '2026-02-30' },
+      { reportDate: '2026-02-30', latitude: 28.6, longitude: 77.2 },
     ),
     /Invalid reportDate/,
   );
@@ -142,7 +161,7 @@ test('force skips cache reads and returns cache false after fresh calculation', 
   );
   const result = await service.applicableCustomers(
     { id: 42, hostId: 7, scope: 'app', isAdmin: false },
-    { reportDate: '2026-12-10', force: true },
+    { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2, force: true },
   );
   assert.equal(cacheGetCalls, 0);
   assert.equal(result.cache, false);
@@ -162,7 +181,7 @@ test('cache hit returns cache true', async () => {
   );
   const result = await service.applicableCustomers(
     { id: 42, hostId: 7, scope: 'app', isAdmin: false },
-    { reportDate: '2026-12-10', force: false },
+    { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2, force: false },
   );
   assert.equal(result.cache, true);
 });
@@ -175,7 +194,7 @@ test('force must be boolean when provided', async () => {
   await assert.rejects(
     service.applicableCustomers(
       { id: 42, hostId: 7, scope: 'app', isAdmin: false },
-      { force: 'true' },
+      { latitude: 28.6, longitude: 77.2, force: 'true' },
     ),
     /force must be a boolean/,
   );
@@ -207,7 +226,22 @@ test('last order and visit times use employee timezone and include responsible u
       scheduleCustomerMemberships: async () => [{ scheduleId: 50, customerId: 100 }],
       scheduleAreaMemberships: async () => [],
       eligibleCustomers: async () => [{
-        id: 100, customerName: 'Corner Shop', areaId: null, latitude: 28.6, longitude: 77.2,
+        id: 100,
+        customerName: 'Corner Shop',
+        customerCode: 'CS-100',
+        contactPerson: 'Alex',
+        mobile: '1234567890',
+        alternateMobile: '0987654321',
+        email: 'alex@example.test',
+        addressLine1: '10 Main Street',
+        addressLine2: 'Suite 2',
+        city: 'Springfield',
+        stateName: 'State',
+        postalCode: '12345',
+        countryName: 'Country',
+        areaId: null,
+        latitude: 28.6,
+        longitude: 77.2,
       }],
       scheduleAreasWithPolygons: async () => [],
       latestOrders: async () => [{
@@ -218,7 +252,6 @@ test('last order and visit times use employee timezone and include responsible u
         customerId: 100, visitId: 701, checkInTime, remarks: 'Visited',
         status: 'COMPLETED', userId: 56, userName: 'Field Visitor',
       }],
-      employeeLocation: async () => null,
       userTimeZone: async () => 'America/Los_Angeles',
       latestVisitFeedbacks: async () => [],
     },
@@ -235,9 +268,14 @@ test('last order and visit times use employee timezone and include responsible u
 
   const result = await service.applicableCustomers(
     { id: 42, hostId: 7, scope: 'app', isAdmin: false },
-    { reportDate },
+    { reportDate, latitude: 28.61, longitude: 77.21 },
   );
   const customer = result.beatPlans[0].customers[0];
+  assert.equal(customer.contactPerson, 'Alex');
+  assert.equal(customer.mobile, '1234567890');
+  assert.equal(customer.email, 'alex@example.test');
+  assert.equal(customer.addressLine1, '10 Main Street');
+  assert.equal(customer.city, 'Springfield');
   assert.equal(customer.lastOrder.orderTime,
     moment.tz(orderTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
   assert.equal(customer.lastOrder.userId, 55);
@@ -246,4 +284,14 @@ test('last order and visit times use employee timezone and include responsible u
     moment.tz(checkInTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
   assert.equal(customer.lastVisit.userId, 56);
   assert.equal(customer.lastVisit.userName, 'Field Visitor');
+});
+
+test('applicableCustomers requires valid latitude and longitude', async () => {
+  const service = new BeatPlanService({});
+  const actor = { id: 42, hostId: 7, scope: 'app', isAdmin: false };
+  await assert.rejects(service.applicableCustomers(actor, {}), /latitude and longitude are required/);
+  await assert.rejects(
+    service.applicableCustomers(actor, { latitude: 91, longitude: 77.2 }),
+    /latitude and longitude are required/,
+  );
 });

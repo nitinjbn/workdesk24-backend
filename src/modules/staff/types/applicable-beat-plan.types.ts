@@ -24,6 +24,17 @@ export interface ScheduleMembershipRow {
 export interface CustomerRow {
   id: number | string;
   customerName: string;
+  customerCode: string | null;
+  contactPerson: string | null;
+  mobile: string | null;
+  alternateMobile: string | null;
+  email: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  stateName: string | null;
+  postalCode: string | null;
+  countryName: string | null;
   areaId: number | string | null;
   latitude: number | string | null;
   longitude: number | string | null;
@@ -62,8 +73,3 @@ export interface VisitFeedbackRow {
   remarks: string | null;
 }
 
-export interface EmployeeLocationRow {
-  latitude: number | string;
-  longitude: number | string;
-  locationTime: number | string;
-}
