@@ -10,6 +10,7 @@ process.env.DB_NAME_TEST = 'wd_beat_plan_customers_unit_test';
 const {
   pointInPolygon,
   haversineDistance,
+  distanceToPolygonKm,
   validCoordinate,
 } = require('../../src/modules/staff/services/applicable-beat-plan-geo');
 const { BeatPlanService } = require('../../src/modules/staff/services/beat-plan.service');
@@ -50,6 +51,29 @@ test('Haversine distance is finite and symmetric', () => {
   assert.ok(Number.isFinite(distanceForward));
   assert.ok(distanceForward > 0);
   assert.ok(Math.abs(distanceForward - distanceReverse) < 0.000001);
+});
+
+test('customers without coordinates are ordered by distance to their area polygons', () => {
+  const service = new BeatPlanService({});
+  const origin = { latitude: 28.6, longitude: 77.2 };
+  const nearPolygon = {
+    type: 'Polygon',
+    coordinates: [[[77.19, 28.59], [77.21, 28.59], [77.21, 28.61], [77.19, 28.61], [77.19, 28.59]]],
+  };
+  const farPolygon = {
+    type: 'Polygon',
+    coordinates: [[[77.5, 28.5], [77.52, 28.5], [77.52, 28.52], [77.5, 28.52], [77.5, 28.5]]],
+  };
+  assert.equal(distanceToPolygonKm(origin.latitude, origin.longitude, nearPolygon), 0);
+
+  const ordered = service.orderApplicableCustomers([
+    { id: 1, customerName: 'Far area', areaId: 10, latitude: null, longitude: null },
+    { id: 2, customerName: 'Near area', areaId: 20, latitude: null, longitude: null },
+  ], origin, new Map([
+    [10, [farPolygon]],
+    [20, [nearPolygon]],
+  ]));
+  assert.deepEqual(ordered.map((customer) => customer.id), [2, 1]);
 });
 
 test('nearest-neighbour ordering uses supplied location and appends invalid coordinates', () => {

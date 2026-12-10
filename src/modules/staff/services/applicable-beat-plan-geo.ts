@@ -42,6 +42,43 @@ export function haversineDistance(first: ValidPoint, second: ValidPoint): number
   return earthRadiusKm * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
+export function distanceToPolygonKm(latitude: number, longitude: number, polygon: GeoJSONPolygon): number {
+  if (polygon.type !== 'Polygon' || !Array.isArray(polygon.coordinates) || polygon.coordinates.length === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (pointInPolygon(latitude, longitude, polygon)) return 0;
+
+  let minimumDistance = Number.POSITIVE_INFINITY;
+  const longitudeScale = Math.max(Math.abs(Math.cos(latitude * Math.PI / 180)), 1e-12);
+  const pointX = longitude * Math.PI / 180 * longitudeScale;
+  const pointY = latitude * Math.PI / 180;
+  for (const ring of polygon.coordinates) {
+    if (!Array.isArray(ring) || ring.length < 2 || !ring.every(validPosition)) continue;
+    for (let index = 0; index < ring.length - 1; index += 1) {
+      const start = ring[index];
+      const end = ring[index + 1];
+      const startX = start[0] * Math.PI / 180 * longitudeScale;
+      const startY = start[1] * Math.PI / 180;
+      const endX = end[0] * Math.PI / 180 * longitudeScale;
+      const endY = end[1] * Math.PI / 180;
+      const segmentX = endX - startX;
+      const segmentY = endY - startY;
+      const segmentLengthSquared = segmentX * segmentX + segmentY * segmentY;
+      const projection = segmentLengthSquared === 0
+        ? 0
+        : Math.max(0, Math.min(1,
+          ((pointX - startX) * segmentX + (pointY - startY) * segmentY) / segmentLengthSquared));
+      const closestLongitude = (startX + projection * segmentX) / longitudeScale * 180 / Math.PI;
+      const closestLatitude = (startY + projection * segmentY) * 180 / Math.PI;
+      minimumDistance = Math.min(minimumDistance, haversineDistance(
+        { latitude, longitude },
+        { latitude: closestLatitude, longitude: closestLongitude },
+      ));
+    }
+  }
+  return minimumDistance;
+}
+
 export function validCoordinate(latitude: unknown, longitude: unknown): latitude is number {
   return typeof latitude === 'number' && typeof longitude === 'number' &&
     Number.isFinite(latitude) && Number.isFinite(longitude) &&
