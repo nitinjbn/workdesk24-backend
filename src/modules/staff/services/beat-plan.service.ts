@@ -11,6 +11,21 @@ import beatPlanRepository, { BeatPlanRepository } from '../repositories/beat-pla
 import generationService, { BeatPlanGenerationService } from './beat-plan-generation.service';
 import reconciliationService, { BeatPlanReconciliationService } from './beat-plan-reconciliation.service';
 import { beatSchedulesOverlap } from './beat-plan-conflicts';
+import { buildTenantCacheKey, cache, type CacheServiceContract } from '../../../shared/cache';
+import cacheConfig from '../../../config/cache';
+import { beatRevisionForDay, isBeatCycle } from './beat-plan-recurrence';
+import { haversineDistance, pointInPolygon, validCoordinate } from './applicable-beat-plan-geo';
+import type {
+  ApplicableBeatPlanRow,
+  AreaPolygonRow,
+  CustomerRow,
+  EmployeeLocationRow,
+  LastOrderRow,
+  LastVisitRow,
+  ScheduleMembershipRow,
+  VisitFeedbackRow,
+} from '../types/applicable-beat-plan.types';
+import type { GeoJSONPolygon } from '../../../shared/types/geojson.types';
 
 export interface BeatActor {
   id: number;
@@ -155,7 +170,8 @@ export class BeatPlanService {
     private readonly repo: BeatPlanRepository = beatPlanRepository,
     private readonly settings = getHostDateTimeSettings,
     private readonly generation: BeatPlanGenerationService = generationService,
-    private readonly reconciliation: BeatPlanReconciliationService = reconciliationService
+    private readonly reconciliation: BeatPlanReconciliationService = reconciliationService,
+    private readonly cacheService: CacheServiceContract = cache
   ) {}
 
   private requireActor(actor: BeatActor, write = false) {
@@ -818,6 +834,364 @@ export class BeatPlanService {
       return { schedule: schedule.toJSON(), customers: result.rows.map((customer) => customer.toJSON()),
         pagination: pagination(page, limit, result.count) };
     });
+  }
+
+  async applicableCustomers(actor: BeatActor, body: Body) {
+    this.requireActor(actor);
+    const requestBody = object(body, 'Request body');
+    let reportDate: string | null = null;
+    if (requestBody.reportDate !== undefined) {
+      if (typeof requestBody.reportDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(requestBody.reportDate)) {
+        throw fail('reportDate must be YYYY-MM-DD');
+      }
+      const suppliedDate = moment.utc(requestBody.reportDate, 'YYYY-MM-DD', true);
+      if (!suppliedDate.isValid() || suppliedDate.format('YYYY-MM-DD') !== requestBody.reportDate) {
+        throw fail('Invalid reportDate');
+      }
+      reportDate = requestBody.reportDate;
+    }
+
+    const hostSettings = await this.settings(actor.hostId);
+    const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
+    const normalizedDate = reportDate ?? hostDate;
+    const cacheKey = buildTenantCacheKey({
+      version: 'v1',
+      module: 'staff',
+      resource: 'beat-plan-customers',
+      hostId: actor.hostId,
+      userId: actor.id,
+      date: normalizedDate,
+    });
+    const cached = await this.cacheService.get<{
+      reportDate: string;
+      beatPlans: unknown[];
+    }>(cacheKey);
+    if (cached !== null) return cached;
+
+    const [plans, planZones] = await Promise.all([
+      this.repo.applicablePlans(actor.hostId, actor.id),
+      reportDate === null ? this.repo.applicablePlanTimeZones(actor.hostId, actor.id) : Promise.resolve([]),
+    ]);
+
+    const planDateRows = reportDate === null
+      ? planZones.map((row) => ({
+        timeZone: row.timeZone,
+        reportDate: moment.tz(Date.now(), row.timeZone).format('YYYY-MM-DD'),
+      }))
+      : plans.map((plan) => ({ timeZone: plan.timeZone, reportDate }));
+    const topReportDate = planDateRows.length > 0
+      ? (planDateRows.every((row) => row.reportDate === planDateRows[0].reportDate)
+        ? planDateRows[0].reportDate
+        : normalizedDate)
+      : normalizedDate;
+
+    if (plans.length === 0) {
+      const empty = { reportDate: topReportDate, beatPlans: [] };
+      await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
+      return empty;
+    }
+
+    const scheduleIds = [...new Set(plans.map((plan) => Number(plan.scheduleId)))];
+    const [revisions, customerMemberships, areaMemberships] = await Promise.all([
+      this.repo.scheduleRevisions(actor.hostId, scheduleIds),
+      this.repo.scheduleCustomerMemberships(
+        actor.hostId,
+        plans.filter((plan) => plan.selectionType === 'CUSTOMER').map((plan) => Number(plan.scheduleId)),
+      ),
+      this.repo.scheduleAreaMemberships(
+        actor.hostId,
+        plans.filter((plan) => plan.selectionType === 'AREA').map((plan) => Number(plan.scheduleId)),
+      ),
+    ]);
+
+    const applicableSchedules: ApplicableBeatPlanRow[] = [];
+    const revisionsBySchedule = new Map<number, typeof revisions>();
+    for (const revision of revisions) {
+      const scheduleId = Number(revision.scheduleId);
+      const list = revisionsBySchedule.get(scheduleId) ?? [];
+      list.push(revision);
+      revisionsBySchedule.set(scheduleId, list);
+    }
+
+    for (const plan of plans) {
+      const scheduleId = Number(plan.scheduleId);
+      const effectiveReportDate = reportDate ?? moment.tz(Date.now(), plan.timeZone).format('YYYY-MM-DD');
+      const day = moment.tz(effectiveReportDate, 'YYYY-MM-DD', true, plan.timeZone);
+      if (!day.isValid() || day.format('YYYY-MM-DD') !== effectiveReportDate) continue;
+      const reportDay = day.startOf('day').unix();
+      const scheduleRevisions = revisionsBySchedule.get(scheduleId);
+      const fallbackRevision = {
+        id: scheduleId,
+        effectiveDate: Number(plan.startDate),
+        recurrenceType: plan.recurrenceType,
+        dayOfWeek: plan.dayOfWeek == null ? null : Number(plan.dayOfWeek),
+        intervalDays: plan.intervalDays == null ? null : Number(plan.intervalDays),
+        endDate: plan.endDate == null ? null : Number(plan.endDate),
+        scheduledTime: plan.scheduledTime,
+      };
+      const revision = beatRevisionForDay(
+        scheduleRevisions && scheduleRevisions.length > 0
+          ? scheduleRevisions.map((item) => ({
+            id: Number(item.id),
+            effectiveDate: Number(item.effectiveDate),
+            recurrenceType: item.recurrenceType,
+            dayOfWeek: item.dayOfWeek,
+            intervalDays: item.intervalDays,
+            endDate: item.endDate,
+            scheduledTime: item.scheduledTime,
+          }))
+          : [fallbackRevision],
+        reportDay,
+      );
+      if (revision && isBeatCycle(
+        reportDay,
+        Number(plan.startDate),
+        plan.timeZone,
+        revision,
+      )) applicableSchedules.push(plan);
+    }
+
+    if (applicableSchedules.length === 0) {
+      const empty = { reportDate: topReportDate, beatPlans: [] };
+      await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
+      return empty;
+    }
+
+    const applicableScheduleIds = [...new Set(applicableSchedules.map((plan) => Number(plan.scheduleId)))];
+    const customerScheduleIds = applicableSchedules
+      .filter((plan) => plan.selectionType === 'CUSTOMER')
+      .map((plan) => Number(plan.scheduleId));
+    const areaScheduleIds = applicableSchedules
+      .filter((plan) => plan.selectionType === 'AREA')
+      .map((plan) => Number(plan.scheduleId));
+
+    const customerIds = [...new Set(customerMemberships
+      .filter((row) => customerScheduleIds.includes(Number(row.scheduleId)))
+      .map((row) => Number(row.customerId)))];
+    const selectedAreaIds = [...new Set(areaMemberships
+      .filter((row) => areaScheduleIds.includes(Number(row.scheduleId)))
+      .map((row) => Number(row.areaId)))];
+
+    const [eligibleCustomers, areaPolygons] = await Promise.all([
+      this.repo.eligibleCustomers(actor.hostId, actor.id, customerIds, selectedAreaIds),
+      this.repo.scheduleAreasWithPolygons(actor.hostId, selectedAreaIds),
+    ]);
+
+    const customerById = new Map<number, CustomerRow>();
+    for (const customer of eligibleCustomers) customerById.set(Number(customer.id), customer);
+
+    const polygonByArea = new Map<number, AreaPolygonRow[]>();
+    for (const polygon of areaPolygons) {
+      const areaId = Number(polygon.areaId);
+      const list = polygonByArea.get(areaId) ?? [];
+      list.push(polygon);
+      polygonByArea.set(areaId, list);
+    }
+
+    const membershipsBySchedule = new Map<number, Set<number>>();
+    for (const membership of customerMemberships) {
+      const scheduleId = Number(membership.scheduleId);
+      const set = membershipsBySchedule.get(scheduleId) ?? new Set<number>();
+      set.add(Number(membership.customerId));
+      membershipsBySchedule.set(scheduleId, set);
+    }
+    const areasBySchedule = new Map<number, Set<number>>();
+    for (const membership of areaMemberships) {
+      const scheduleId = Number(membership.scheduleId);
+      const set = areasBySchedule.get(scheduleId) ?? new Set<number>();
+      set.add(Number(membership.areaId));
+      areasBySchedule.set(scheduleId, set);
+    }
+
+    const scheduleCustomers = new Map<number, Map<number, CustomerRow>>();
+    for (const plan of applicableSchedules) {
+      const scheduleId = Number(plan.scheduleId);
+      const resolved = scheduleCustomers.get(scheduleId) ?? new Map<number, CustomerRow>();
+      if (plan.selectionType === 'CUSTOMER') {
+        for (const customerId of membershipsBySchedule.get(scheduleId) ?? []) {
+          const customer = customerById.get(customerId);
+          if (customer) resolved.set(customerId, customer);
+        }
+      } else {
+        const selectedAreaIdsForSchedule = areasBySchedule.get(scheduleId) ?? new Set<number>();
+        for (const customer of eligibleCustomers) {
+          const customerId = Number(customer.id);
+          const customerAreaId = customer.areaId == null ? null : Number(customer.areaId);
+          if (customerAreaId != null) {
+            if (selectedAreaIdsForSchedule.has(customerAreaId)) resolved.set(customerId, customer);
+            continue;
+          }
+          const latitude = Number(customer.latitude);
+          const longitude = Number(customer.longitude);
+          if (!validCoordinate(latitude, longitude)) continue;
+          for (const selectedAreaId of selectedAreaIdsForSchedule) {
+            let matched = false;
+            for (const polygon of polygonByArea.get(selectedAreaId) ?? []) {
+              let coordinates: GeoJSONPolygon;
+              if (typeof polygon.coordinates === 'string') {
+                try { coordinates = JSON.parse(polygon.coordinates) as GeoJSONPolygon; } catch { continue; }
+              } else {
+                coordinates = polygon.coordinates;
+              }
+              if (pointInPolygon(latitude, longitude, coordinates)) {
+                matched = true;
+                break;
+              }
+            }
+            if (matched) {
+              resolved.set(customerId, customer);
+              break;
+            }
+          }
+        }
+      }
+      scheduleCustomers.set(scheduleId, resolved);
+    }
+
+    const uniqueCustomerIds = [...new Set(
+      [...scheduleCustomers.values()].flatMap((customers) => [...customers.keys()])
+    )].sort((first, second) => first - second);
+
+    const [latestOrders, latestVisits, employeeLocation] = await Promise.all([
+      this.repo.latestOrders(actor.hostId, uniqueCustomerIds),
+      this.repo.latestVisits(actor.hostId, uniqueCustomerIds),
+      this.repo.employeeLocation(actor.hostId, actor.id),
+    ]);
+    const visitIds = [...new Set(latestVisits.map((row) => Number(row.visitId)))];
+    const feedbackRows: VisitFeedbackRow[] = await this.repo.latestVisitFeedbacks(actor.hostId, visitIds);
+
+    const ordersByCustomer = new Map<number, LastOrderRow>();
+    for (const row of latestOrders) ordersByCustomer.set(Number(row.customerId), row);
+    const visitsByCustomer = new Map<number, LastVisitRow>();
+    for (const row of latestVisits) visitsByCustomer.set(Number(row.customerId), row);
+    const feedbackByVisit = new Map<number, VisitFeedbackRow>();
+    for (const row of feedbackRows) {
+      if (!feedbackByVisit.has(Number(row.visitId))) feedbackByVisit.set(Number(row.visitId), row);
+    }
+
+    const beatPlans = applicableSchedules.map((plan) => {
+      const scheduleId = Number(plan.scheduleId);
+      const customers = [...(scheduleCustomers.get(scheduleId)?.values() ?? [])];
+      const ordered = this.orderApplicableCustomers(customers, employeeLocation);
+      return {
+        beatPlanId: Number(plan.beatPlanId),
+        beatPlanName: plan.beatPlanName,
+        scheduleId,
+        frequency: plan.recurrenceType,
+        customers: ordered.map((customer) => {
+          const customerId = Number(customer.id);
+          const order = ordersByCustomer.get(customerId);
+          const visit = visitsByCustomer.get(customerId);
+          const feedback = visit ? feedbackByVisit.get(Number(visit.visitId)) : undefined;
+          const latitude = Number(customer.latitude);
+          const longitude = Number(customer.longitude);
+          return {
+            customerId,
+            customerName: customer.customerName,
+            areaId: customer.areaId == null ? null : Number(customer.areaId),
+            latitude: validCoordinate(latitude, longitude) ? latitude : null,
+            longitude: validCoordinate(latitude, longitude) ? longitude : null,
+            lastOrder: order ? {
+              orderId: Number(order.orderId),
+              orderNumber: order.orderNumber,
+              orderTime: Number(order.orderTime),
+              totalAmount: Number(order.totalAmount),
+            } : null,
+            lastVisit: visit ? {
+              visitId: Number(visit.visitId),
+              checkInTime: Number(visit.checkInTime),
+              status: visit.status ?? null,
+              remarks: visit.remarks ?? null,
+              feedback: feedback ? {
+                id: Number(feedback.id),
+                remarks: feedback.remarks,
+              } : null,
+            } : null,
+          };
+        }),
+      };
+    });
+
+    const result = { reportDate: topReportDate, beatPlans };
+    await this.cacheService.set(cacheKey, result, cacheConfig.beatPlanCustomersTtl);
+    return result;
+  }
+
+  private orderApplicableCustomers(
+    customers: CustomerRow[],
+    employeeLocation: EmployeeLocationRow | null,
+  ): CustomerRow[] {
+    const valid = customers.filter((customer) =>
+      validCoordinate(Number(customer.latitude), Number(customer.longitude))
+    ).sort((first, second) => Number(first.id) - Number(second.id));
+    const invalid = customers.filter((customer) =>
+      !validCoordinate(Number(customer.latitude), Number(customer.longitude))
+    ).sort((first, second) => Number(first.id) - Number(second.id));
+    if (valid.length === 0) return invalid;
+
+    const locationLatitude = employeeLocation ? Number(employeeLocation.latitude) : null;
+    const locationLongitude = employeeLocation ? Number(employeeLocation.longitude) : null;
+    let current: { latitude: number; longitude: number } | null =
+      validCoordinate(locationLatitude, locationLongitude)
+        ? { latitude: locationLatitude as number, longitude: locationLongitude as number }
+        : null;
+    if (!current) {
+      const first = valid[0];
+      const remaining = valid.slice(1);
+      const ordered = [first];
+      current = {
+        latitude: Number(first.latitude),
+        longitude: Number(first.longitude),
+      };
+      while (remaining.length > 0) {
+        let nearestIndex = 0;
+        let nearestDistance = haversineDistance(current, {
+          latitude: Number(remaining[0].latitude),
+          longitude: Number(remaining[0].longitude),
+        });
+        for (let index = 1; index < remaining.length; index += 1) {
+          const distance = haversineDistance(current, {
+            latitude: Number(remaining[index].latitude),
+            longitude: Number(remaining[index].longitude),
+          });
+          if (distance < nearestDistance ||
+            (distance === nearestDistance && Number(remaining[index].id) < Number(remaining[nearestIndex].id))) {
+            nearestDistance = distance;
+            nearestIndex = index;
+          }
+        }
+        const nearest = remaining.splice(nearestIndex, 1)[0];
+        ordered.push(nearest);
+        current = { latitude: Number(nearest.latitude), longitude: Number(nearest.longitude) };
+      }
+      return [...ordered, ...invalid];
+    }
+
+    const remaining = [...valid];
+    const ordered: CustomerRow[] = [];
+    while (remaining.length > 0) {
+      let nearestIndex = 0;
+      let nearestDistance = haversineDistance(current, {
+        latitude: Number(remaining[0].latitude),
+        longitude: Number(remaining[0].longitude),
+      });
+      for (let index = 1; index < remaining.length; index += 1) {
+        const distance = haversineDistance(current, {
+          latitude: Number(remaining[index].latitude),
+          longitude: Number(remaining[index].longitude),
+        });
+        if (distance < nearestDistance ||
+          (distance === nearestDistance && Number(remaining[index].id) < Number(remaining[nearestIndex].id))) {
+          nearestDistance = distance;
+          nearestIndex = index;
+        }
+      }
+      const nearest = remaining.splice(nearestIndex, 1)[0];
+      ordered.push(nearest);
+      current = { latitude: Number(nearest.latitude), longitude: Number(nearest.longitude) };
+    }
+    return [...ordered, ...invalid];
   }
 
   async areasAdd(actor: BeatActor, body: Body) {

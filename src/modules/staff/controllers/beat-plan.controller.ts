@@ -5,7 +5,8 @@ import beatPlanService, { BeatActor, BeatPlanService } from '../services/beat-pl
 
 type Action = 'create' | 'list' | 'detail' | 'update' | 'pause' | 'resume' | 'cancel' |
   'scheduleAdd' | 'scheduleUpdate' | 'scheduleEnabled' | 'scheduleDelete' |
-  'customersAdd' | 'customersRemove' | 'customersList' | 'areasAdd' | 'areasRemove' | 'areasList';
+  'customersAdd' | 'customersRemove' | 'customersList' | 'areasAdd' | 'areasRemove' | 'areasList' |
+  'applicableCustomers';
 
 export class BeatPlanController {
   constructor(private readonly scope: 'admin' | 'app', private readonly service: BeatPlanService = beatPlanService) {}

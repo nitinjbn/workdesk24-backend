@@ -2,6 +2,7 @@ export interface CacheConfig {
   enabled: boolean;
   defaultTtl: number;
   keyPrefix: string;
+  beatPlanCustomersTtl: number;
 }
 
 const DEFAULT_CACHE_ENABLED = true;
@@ -50,6 +51,10 @@ export const cacheConfig: CacheConfig = {
     DEFAULT_CACHE_TTL,
   ),
   keyPrefix: parseKeyPrefix(process.env.CACHE_KEY_PREFIX),
+  beatPlanCustomersTtl: parsePositiveInteger(
+    process.env.BEAT_PLAN_CUSTOMERS_CACHE_TTL,
+    300,
+  ),
 };
 
 export default cacheConfig;

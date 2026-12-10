@@ -1,0 +1,65 @@
+import type { GeoJSONPolygon } from '../../../shared/types/geojson.types';
+
+export interface ApplicableBeatPlanRow {
+  beatPlanId: number | string;
+  beatPlanName: string;
+  assignedUserId: number | string;
+  selectionType: 'CUSTOMER' | 'AREA';
+  timeZone: string;
+  scheduleId: number | string;
+  recurrenceType: 'WEEKLY' | 'INTERVAL';
+  dayOfWeek: number | string | null;
+  intervalDays: number | string | null;
+  startDate: number | string;
+  endDate: number | string | null;
+  scheduledTime: string | null;
+}
+
+export interface ScheduleMembershipRow {
+  scheduleId: number | string;
+  customerId: number | string;
+  areaId: number | string;
+}
+
+export interface CustomerRow {
+  id: number | string;
+  customerName: string;
+  areaId: number | string | null;
+  latitude: number | string | null;
+  longitude: number | string | null;
+}
+
+export interface AreaPolygonRow {
+  id: number | string;
+  areaId: number | string;
+  coordinates: GeoJSONPolygon | string;
+  sequence: number | string;
+}
+
+export interface LastOrderRow {
+  customerId: number | string;
+  orderId: number | string;
+  orderNumber: string | null;
+  orderTime: number | string;
+  totalAmount: number | string;
+}
+
+export interface LastVisitRow {
+  customerId: number | string;
+  visitId: number | string;
+  checkInTime: number | string;
+  remarks: string | null;
+  status: string | null;
+}
+
+export interface VisitFeedbackRow {
+  visitId: number | string;
+  id: number | string;
+  remarks: string | null;
+}
+
+export interface EmployeeLocationRow {
+  latitude: number | string;
+  longitude: number | string;
+  locationTime: number | string;
+}

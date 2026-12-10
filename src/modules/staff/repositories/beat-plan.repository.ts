@@ -1,12 +1,22 @@
 import { Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
 import {
   Area, BeatPlan, BeatPlanArea, BeatPlanCustomer, BeatPlanSchedule,
-  BeatPlanScheduleRevision, Customer, User, sequelize,
+  BeatPlanScheduleRevision, Customer, User, UserLastLocation, sequelize,
 } from '../../../models';
 import type { BeatPlanAttributes } from '../../../models/schemas/BeatPlan';
 import type BeatPlanModel from '../../../models/schemas/BeatPlan';
 import type { BeatPlanScheduleAttributes } from '../../../models/schemas/BeatPlanSchedule';
 import type { BeatPlanScheduleRevisionAttributes } from '../../../models/schemas/BeatPlanScheduleRevision';
+import type {
+  ApplicableBeatPlanRow,
+  AreaPolygonRow,
+  CustomerRow,
+  EmployeeLocationRow,
+  LastOrderRow,
+  LastVisitRow,
+  ScheduleMembershipRow,
+  VisitFeedbackRow,
+} from '../types/applicable-beat-plan.types';
 
 export class BeatPlanRepository {
   transaction<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
@@ -221,6 +231,250 @@ export class BeatPlanRepository {
         AND membership.isEnabled = 1 AND membership.isDeleted = 0
       ORDER BY membership.scheduleId, membership.id
     `, { replacements: { hostId, beatPlanId }, type: QueryTypes.SELECT, transaction });
+  }
+
+  applicablePlans(hostId: number, userId: number) {
+    return sequelize.query<ApplicableBeatPlanRow>(`
+      SELECT
+        plan.id AS beatPlanId,
+        plan.name AS beatPlanName,
+        plan.assignedUserId,
+        plan.selectionType,
+        plan.timeZone,
+        schedule.id AS scheduleId,
+        schedule.recurrenceType,
+        schedule.dayOfWeek,
+        schedule.intervalDays,
+        schedule.startDate,
+        schedule.endDate,
+        schedule.scheduledTime
+      FROM wd_beat_plans AS plan
+      INNER JOIN wd_beat_plan_schedules AS schedule
+        ON schedule.hostId = plan.hostId
+        AND schedule.beatPlanId = plan.id
+        AND schedule.isEnabled = 1
+        AND schedule.isDeleted = 0
+      WHERE plan.hostId = :hostId
+        AND plan.assignedUserId = :userId
+        AND plan.status = 'ACTIVE'
+        AND plan.isEnabled = 1
+        AND plan.isDeleted = 0
+      ORDER BY plan.id ASC, schedule.id ASC
+    `, { replacements: { hostId, userId }, type: QueryTypes.SELECT });
+  }
+
+  applicablePlanTimeZones(hostId: number, userId: number) {
+    return sequelize.query<{ timeZone: string }>(`
+      SELECT DISTINCT plan.timeZone
+      FROM wd_beat_plans AS plan
+      WHERE plan.hostId = :hostId
+        AND plan.assignedUserId = :userId
+        AND plan.status = 'ACTIVE'
+        AND plan.isEnabled = 1
+        AND plan.isDeleted = 0
+    `, { replacements: { hostId, userId }, type: QueryTypes.SELECT });
+  }
+
+  scheduleRevisions(hostId: number, scheduleIds: number[]) {
+    if (scheduleIds.length === 0) return Promise.resolve([]);
+    return BeatPlanScheduleRevision.findAll({
+      where: { hostId, scheduleId: { [Op.in]: scheduleIds }, isDeleted: 0 },
+      attributes: [
+        'id', 'hostId', 'beatPlanId', 'scheduleId', 'effectiveDate',
+        'recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime',
+      ],
+      order: [['scheduleId', 'ASC'], ['effectiveDate', 'ASC'], ['id', 'ASC']],
+    });
+  }
+
+  scheduleCustomerMemberships(hostId: number, scheduleIds: number[]) {
+    if (scheduleIds.length === 0) return Promise.resolve([] as ScheduleMembershipRow[]);
+    return sequelize.query<ScheduleMembershipRow>(`
+      SELECT membership.scheduleId, membership.customerId
+      FROM wd_beat_plan_customers AS membership
+      INNER JOIN wd_customers AS customer
+        ON customer.hostId = membership.hostId
+        AND customer.id = membership.customerId
+        AND customer.isEnabled = 1
+        AND customer.isDeleted = 0
+      WHERE membership.hostId = :hostId
+        AND membership.scheduleId IN (:scheduleIds)
+        AND membership.isEnabled = 1
+        AND membership.isDeleted = 0
+      ORDER BY membership.scheduleId ASC, membership.customerId ASC
+    `, { replacements: { hostId, scheduleIds }, type: QueryTypes.SELECT });
+  }
+
+  scheduleAreaMemberships(hostId: number, scheduleIds: number[]) {
+    if (scheduleIds.length === 0) return Promise.resolve([] as ScheduleMembershipRow[]);
+    return sequelize.query<ScheduleMembershipRow>(`
+      SELECT mapping.scheduleId, mapping.areaId
+      FROM wd_beat_plan_areas AS mapping
+      INNER JOIN wd_areas AS area
+        ON area.hostId = mapping.hostId
+        AND area.id = mapping.areaId
+        AND area.isEnabled = 1
+        AND area.isDeleted = 0
+      WHERE mapping.hostId = :hostId
+        AND mapping.scheduleId IN (:scheduleIds)
+        AND mapping.isDeleted = 0
+      ORDER BY mapping.scheduleId ASC, mapping.areaId ASC
+    `, { replacements: { hostId, scheduleIds }, type: QueryTypes.SELECT });
+  }
+
+  scheduleAreasWithPolygons(hostId: number, areaIds: number[]) {
+    if (areaIds.length === 0) return Promise.resolve([] as AreaPolygonRow[]);
+    return sequelize.query<AreaPolygonRow>(`
+      SELECT polygon.id, polygon.areaId, polygon.coordinates, polygon.sequence
+      FROM wd_area_polygons AS polygon
+      INNER JOIN wd_areas AS area
+        ON area.hostId = polygon.hostId
+        AND area.id = polygon.areaId
+        AND area.isEnabled = 1
+        AND area.isDeleted = 0
+      WHERE polygon.hostId = :hostId
+        AND polygon.areaId IN (:areaIds)
+        AND polygon.isDeleted = 0
+      ORDER BY polygon.areaId ASC, polygon.sequence ASC, polygon.id ASC
+    `, { replacements: { hostId, areaIds }, type: QueryTypes.SELECT });
+  }
+
+  eligibleCustomers(hostId: number, userId: number, customerIds: number[], areaIds: number[]) {
+    if (customerIds.length === 0 && areaIds.length === 0) return Promise.resolve([] as CustomerRow[]);
+    return sequelize.query<CustomerRow>(`
+      SELECT customer.id, customer.customerName, customer.areaId, customer.latitude, customer.longitude
+      FROM wd_customers AS customer
+      WHERE customer.hostId = :hostId
+        AND customer.isEnabled = 1
+        AND customer.isDeleted = 0
+        AND (
+          (:customerIdsPresent = 1 AND customer.id IN (:customerIds))
+          OR (:areaIdsPresent = 1 AND (
+            customer.areaId IN (:areaIds)
+            OR (customer.areaId IS NULL AND customer.latitude IS NOT NULL AND customer.longitude IS NOT NULL)
+          ))
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM wd_customer_user_assignments AS otherAssignment
+          WHERE otherAssignment.hostId = customer.hostId
+            AND otherAssignment.customerId = customer.id
+            AND otherAssignment.isDeleted = 0
+            AND otherAssignment.userId <> :userId
+        )
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM wd_customer_user_assignments AS anyAssignment
+            WHERE anyAssignment.hostId = customer.hostId
+              AND anyAssignment.customerId = customer.id
+              AND anyAssignment.isDeleted = 0
+          )
+          OR EXISTS (
+            SELECT 1 FROM wd_customer_user_assignments AS employeeAssignment
+            WHERE employeeAssignment.hostId = customer.hostId
+              AND employeeAssignment.customerId = customer.id
+              AND employeeAssignment.isDeleted = 0
+              AND employeeAssignment.userId = :userId
+          )
+        )
+      ORDER BY customer.id ASC
+    `, {
+      replacements: {
+        hostId,
+        userId,
+        customerIds: customerIds.length ? customerIds : [-1],
+        areaIds: areaIds.length ? areaIds : [-1],
+        customerIdsPresent: customerIds.length ? 1 : 0,
+        areaIdsPresent: areaIds.length ? 1 : 0,
+      },
+      type: QueryTypes.SELECT,
+    });
+  }
+
+  latestOrders(hostId: number, customerIds: number[]) {
+    if (customerIds.length === 0) return Promise.resolve([] as LastOrderRow[]);
+    return sequelize.query<LastOrderRow>(`
+      WITH rankedOrders AS (
+        SELECT
+          orders.customerId,
+          orders.id AS orderId,
+          orders.orderNumber,
+          orders.orderTime,
+          orders.totalAmount,
+          ROW_NUMBER() OVER (
+            PARTITION BY orders.customerId
+            ORDER BY orders.orderTime DESC, orders.id DESC
+          ) AS rowNumber
+        FROM wd_orders AS orders
+        WHERE orders.hostId = :hostId
+          AND orders.customerId IN (:customerIds)
+          AND orders.isDeleted = 0
+          AND orders.isRevised = 0
+      )
+      SELECT customerId, orderId, orderNumber, orderTime, totalAmount
+      FROM rankedOrders
+      WHERE rowNumber = 1
+    `, { replacements: { hostId, customerIds }, type: QueryTypes.SELECT });
+  }
+
+  latestVisits(hostId: number, customerIds: number[]) {
+    if (customerIds.length === 0) return Promise.resolve([] as LastVisitRow[]);
+    return sequelize.query<LastVisitRow>(`
+      WITH rankedVisits AS (
+        SELECT
+          visit.customerId,
+          visit.id AS visitId,
+          visit.checkInTime,
+          visit.remarks,
+          visitPlan.status,
+          ROW_NUMBER() OVER (
+            PARTITION BY visit.customerId
+            ORDER BY visit.checkInTime DESC, visit.id DESC
+          ) AS rowNumber
+        FROM wd_visits AS visit
+        LEFT JOIN wd_customer_visit_plans AS visitPlan
+          ON visitPlan.hostId = visit.hostId
+          AND visitPlan.checkInVisitId = visit.id
+          AND visitPlan.isDeleted = 0
+        WHERE visit.hostId = :hostId
+          AND visit.customerId IN (:customerIds)
+          AND visit.isDeleted = 0
+      )
+      SELECT customerId, visitId, checkInTime, remarks, status
+      FROM rankedVisits
+      WHERE rowNumber = 1
+    `, { replacements: { hostId, customerIds }, type: QueryTypes.SELECT });
+  }
+
+  latestVisitFeedbacks(hostId: number, visitIds: number[]) {
+    if (visitIds.length === 0) return Promise.resolve([] as VisitFeedbackRow[]);
+    return sequelize.query<VisitFeedbackRow>(`
+      WITH rankedFeedback AS (
+        SELECT
+          feedback.visitId,
+          feedback.id,
+          feedback.message AS remarks,
+          ROW_NUMBER() OVER (
+            PARTITION BY feedback.visitId
+            ORDER BY feedback.feedbackTime DESC, feedback.id DESC
+          ) AS rowNumber
+        FROM wd_feedbacks AS feedback
+        WHERE feedback.hostId = :hostId
+          AND feedback.visitId IN (:visitIds)
+          AND feedback.isDeleted = 0
+      )
+      SELECT visitId, id, remarks
+      FROM rankedFeedback
+      WHERE rowNumber = 1
+      ORDER BY visitId ASC
+    `, { replacements: { hostId, visitIds }, type: QueryTypes.SELECT });
+  }
+
+  employeeLocation(hostId: number, userId: number) {
+    return UserLastLocation.findOne({
+      where: { hostId, userId },
+      attributes: ['latitude', 'longitude', 'locationTime'],
+      order: [['locationTime', 'DESC']],
+    }).then((row) => row ? row.get({ plain: true }) as unknown as EmployeeLocationRow : null);
   }
 }
 
