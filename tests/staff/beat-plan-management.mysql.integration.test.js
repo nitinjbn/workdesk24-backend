@@ -194,7 +194,10 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       moment.unix(Number(detail.beatPlan.schedules[0].createdAt)).tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss'));
     assert.equal(adminDetail.beatPlan.schedules[0].revisions[0].createdAt,
       moment.unix(Number(detail.beatPlan.schedules[0].revisions[0].createdAt)).tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss'));
-    assert.equal(adminDetail.beatPlan.schedules[0].startDate, detail.beatPlan.schedules[0].startDate);
+    assert.equal(adminDetail.beatPlan.schedules[0].startDate, startDate);
+    assert.equal(adminDetail.beatPlan.schedules[0].endDate, null);
+    assert.equal(Number(detail.beatPlan.schedules[0].startDate),
+      moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
     assert.deepEqual(adminDetail.beatPlan.schedules.map((schedule) =>
       schedule.customers.map((customer) => ({ ...customer, id: Number(customer.id) }))),
     [[{ id: 10, customerName: 'A' }], [{ id: 11, customerName: 'B' }]]);

@@ -294,11 +294,13 @@ test('admin list and detail format audit timestamps using current host settings 
   const timestamp = 1735689600;
   const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
     createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: timestamp, updatedAt: null });
+  const endDate = moment.tz('2025-01-03', 'YYYY-MM-DD', 'Asia/Kolkata').unix();
   const schedule = BeatPlanSchedule.build({ id: 2, hostId: 7, beatPlanId: 1,
-    startDate: timestamp, recurrenceType: 'INTERVAL', intervalDays: 15,
+    startDate: timestamp, endDate: String(endDate), recurrenceType: 'INTERVAL', intervalDays: 15,
     createdAt: String(timestamp), updatedAt: timestamp,
     revisions: [{ id: 3, hostId: 7, beatPlanId: 1, scheduleId: 2, effectiveDate: timestamp,
-      recurrenceType: 'INTERVAL', intervalDays: 15, createdBy: 1, createdAt: timestamp, updatedAt: null }] },
+      recurrenceType: 'INTERVAL', intervalDays: 15, endDate: String(endDate),
+      createdBy: 1, createdAt: timestamp, updatedAt: null }] },
   { include: [{ model: BeatPlanScheduleRevision, as: 'revisions' }] });
   const repo = {
     transaction: (work) => work({}),
@@ -330,13 +332,22 @@ test('admin list and detail format audit timestamps using current host settings 
   assert.equal(detail.schedules[0].updatedAt, '2024-12-31 19:00');
   assert.equal(detail.schedules[0].revisions[0].createdAt, '2024-12-31 19:00');
   assert.equal(detail.schedules[0].revisions[0].updatedAt, null);
-  assert.equal(detail.schedules[0].startDate, timestamp);
+  assert.equal(detail.schedules[0].startDate, '2025-01-01');
+  assert.equal(detail.schedules[0].endDate, '2025-01-03');
+  assert.equal(detail.schedules[0].revisions[0].endDate, '2025-01-03');
   assert.equal(detail.schedules[0].revisions[0].effectiveDate, timestamp);
+  schedule.endDate = null;
+  schedule.revisions[0].endDate = null;
+  const nullDates = (await service.detail(admin, { beatPlanId: 1 })).beatPlan.schedules[0];
+  assert.equal(nullDates.endDate, null);
+  assert.equal(nullDates.revisions[0].endDate, null);
   timeZone = 'Asia/Kolkata';
   assert.equal((await service.list(admin, {})).beatPlans[0].createdAt, '2025-01-01 05:30');
   assert.equal((await service.list(app, {})).beatPlans[0].createdAt, timestamp);
-  assert.equal((await service.detail(app, { beatPlanId: 1 })).beatPlan.schedules[0].createdAt, String(timestamp));
-  assert.equal(calls, 3);
+  const appSchedule = (await service.detail(app, { beatPlanId: 1 })).beatPlan.schedules[0];
+  assert.equal(appSchedule.createdAt, String(timestamp));
+  assert.equal(appSchedule.startDate, timestamp);
+  assert.equal(calls, 4);
   assert.equal(plan.createdAt, timestamp);
 });
 

@@ -100,6 +100,20 @@ function formatAuditTimestamps(value: unknown, settings: HostDateTimeSettings): 
   return formatted;
 }
 
+function formatDetailSchedule(schedule: BeatPlanSchedule, timeZone: string) {
+  const formatDate = (value: number | null | undefined) =>
+    value == null ? null : moment.unix(Number(value)).tz(timeZone).format('YYYY-MM-DD');
+  const revisions = schedule.get('revisions') as BeatPlanScheduleRevision[] | undefined;
+  return {
+    ...schedule.toJSON(),
+    startDate: formatDate(schedule.startDate),
+    endDate: formatDate(schedule.endDate),
+    ...(revisions ? { revisions: revisions.map((revision) => ({
+      ...revision.toJSON(), endDate: formatDate(revision.endDate),
+    })) } : {}),
+  };
+}
+
 function name(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) {
     throw fail('name must contain 1 to 100 characters');
@@ -388,7 +402,7 @@ export class BeatPlanService {
         customersBySchedule.set(key, items);
       }
       return { ...presented, ...selection, schedules: schedules.map((schedule) => ({
-        ...schedule.toJSON(), customers: customersBySchedule.get(String(schedule.id)) ?? [],
+        ...formatDetailSchedule(schedule, plan.timeZone), customers: customersBySchedule.get(String(schedule.id)) ?? [],
         ...(plan.selectionType === 'AREA' ? { areas: areasBySchedule.get(String(schedule.id)) ?? [] } : {}),
       })) };
     });

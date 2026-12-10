@@ -72,7 +72,7 @@
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "detail"] },
-            "description": "Each schedule includes customers as [{id, customerName}] for enabled, non-deleted memberships with non-deleted same-host customers. assignedUserName is the assignee's name, or null if unavailable. createdBy contains the creator's name, or null if unavailable. createdAt and updatedAt, including schedule and revision timestamps, use the host's current timezone and date-time format."
+            "description": "Schedule startDate and endDate and revision endDate use YYYY-MM-DD in the Beat Plan timezone; null end dates remain null. Each schedule includes customers as [{id, customerName}] for enabled, non-deleted memberships with non-deleted same-host customers. assignedUserName is the assignee's name, or null if unavailable. createdBy contains the creator's name, or null if unavailable. createdAt and updatedAt, including schedule and revision timestamps, use the host's current timezone and date-time format."
           },
           "response": []
         },

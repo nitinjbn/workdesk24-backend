@@ -41,7 +41,10 @@ retain the creator ID. They also return `assignedUserName` alongside
 `assignedUserId`; the name is null if unavailable. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective
-date/ID order. Admin detail includes a `customers` array on each schedule,
+date/ID order. Admin detail returns schedule `startDate` and `endDate`, and
+revision `endDate`, as `YYYY-MM-DD` in the Beat Plan timezone snapshot; null
+end dates stay null. Revision `effectiveDate` remains Unix seconds. App detail
+retains Unix date fields. Admin detail includes a `customers` array on each schedule,
 containing `{id, customerName}` for enabled, non-deleted memberships whose
 same-host customer is not deleted; schedules without customers have an empty
 array. AREA detail includes each schedule's `areas` array for both admin and app.
@@ -73,7 +76,8 @@ empty membership list. A create or schedule replacement request requires 1–50
 schedules. End date cannot precede start date. Date inputs are
 strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
 null. Stored dates and date fields in responses are Unix seconds at local
-midnight, except for the admin audit timestamps described above. `isEnabled` is a JSON boolean.
+midnight, except for admin detail dates and audit timestamps described above.
+`isEnabled` is a JSON boolean.
 
 Selection mode is immutable. On create, an explicitly supplied `selectionType` takes
 priority; otherwise, schedule `areaIds` select AREA and schedule `customerIds`
