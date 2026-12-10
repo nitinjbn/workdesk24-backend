@@ -81,9 +81,9 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"beatPlanId\": 1,\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"id\": 32,\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [\n        125\n      ]\n    },\n    {\n      \"recurrenceType\": \"WEEKLY\",\n      \"dayOfWeek\": 1,\n      \"startDate\": \"2030-01-15\",\n      \"remarks\": \"New schedule\",\n      \"customerIds\": [\n        126\n      ]\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/admin/beat-plans/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "beat-plans", "update"] },
-            "description": "Omitting selectionType retains the existing mode. An explicit selectionType must match the saved mode; use schedule membership endpoints to change areas or customers."
+            "description": "Omitting selectionType retains the existing mode. schedules is a full replacement: include each existing schedule's id, omit or set id to null to create one, and omitted existing schedules are soft-deleted. Schedule customerIds/areaIds replace memberships. Existing CUSTOMER startDate is immutable; AREA startDate can change. Recurrence effectiveDate defaults to today. Replace sample IDs, dates and selection IDs."
           },
           "response": []
         },

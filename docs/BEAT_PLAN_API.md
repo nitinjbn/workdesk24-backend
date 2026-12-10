@@ -19,7 +19,7 @@ without Sequelize instance metadata.
 | `/create` | `{name, assignedUserId, selectionType?, schedules}` | `{beatPlan}` |
 | `/list` | `{page?, limit?, filters?: {status?, assignedUserId?, search?}}` | `{beatPlans, pagination}` |
 | `/detail` | `{beatPlanId}` | `{beatPlan}` |
-| `/update` | `{beatPlanId, name?, assignedUserId?, selectionType?}` | `{beatPlan, affectedVisitCount}` |
+| `/update` | `{beatPlanId, name?, assignedUserId?, selectionType?, schedules?}` | `{beatPlan, affectedVisitCount}` |
 | `/pause` | `{beatPlanId}` | `{beatPlan}` |
 | `/resume` | `{beatPlanId, effectiveDate}` | `{beatPlan, generationNotBefore}` |
 | `/cancel` | `{beatPlanId, remarks?}` | `{beatPlan, affectedVisitCount}` |
@@ -63,13 +63,14 @@ admin operations retain Unix timestamps.
 Pagination is `{page, limit, total, totalPages}`; page defaults to 1,
 limit to 20, and limit is at most 100. IDs must be positive JSON integers.
 
-A schedule is `{recurrenceType, dayOfWeek?, intervalDays?, startDate,
-endDate?, scheduledTime?, remarks?, customerIds?, areaIds?}`. WEEKLY requires ISO weekday 1–7 and
+A schedule is `{id?, recurrenceType, dayOfWeek?, intervalDays?, startDate,
+endDate?, scheduledTime?, remarks?, customerIds?, areaIds?, effectiveDate?}`. WEEKLY requires ISO weekday 1–7 and
 no interval; INTERVAL requires a positive integer interval and no weekday.
 Changing recurrence type requires clearing the old type's field with `null`.
-Each CUSTOMER schedule requires 1–500 distinct same-host customers on creation;
-a create request
-requires 1–50 schedules. End date cannot precede start date. Date inputs are
+Each schedule requires its mode's selection array. New CUSTOMER schedules require
+1–500 distinct same-host customers; an existing schedule can be updated to an
+empty membership list. A create or schedule replacement request requires 1–50
+schedules. End date cannot precede start date. Date inputs are
 strict `YYYY-MM-DD` in the Beat Plan timezone snapshot; times are `HH:mm` or
 null. Stored dates and date fields in responses are Unix seconds at local
 midnight, except for the admin audit timestamps described above. `isEnabled` is a JSON boolean.
@@ -78,9 +79,19 @@ Selection mode is immutable. On create, an explicitly supplied `selectionType` t
 priority; otherwise, schedule `areaIds` select AREA and schedule `customerIds`
 select CUSTOMER. The selected mode must match every schedule's IDs. On update,
 omitting `selectionType` retains the saved mode; a different mode is rejected.
-Each AREA schedule
-requires 1–500 unique, enabled, non-deleted same-host area IDs and forbids schedule
-`customerIds`. CUSTOMER forbids `areaIds` and retains schedule-level customers.
+New AREA schedules require 1–500 unique, enabled, non-deleted same-host area IDs;
+an existing schedule can be updated to an empty area list. AREA forbids schedule
+`customerIds`; CUSTOMER forbids `areaIds`.
+If `schedules` is included in `/update`, it is the complete schedule list:
+existing schedules must include their numeric `id`, while an omitted or `null`
+`id` creates a schedule. Existing schedules not included are soft-deleted, and
+each included schedule's `customerIds` or `areaIds` replaces its current
+memberships. An existing CUSTOMER schedule's `startDate` is immutable; AREA
+schedules can change it because they do not generate visits. Recurrence changes
+create a revision from `effectiveDate`; if omitted, the current date in the
+Beat Plan timezone is used (but not earlier than the schedule's `startDate`).
+Omitting `schedules` leaves the schedule list unchanged. The response includes
+the resulting non-deleted schedules.
 The existing customer-remove and schedule-delete behavior can leave a CUSTOMER
 plan with no active customer memberships; this remains unchanged for backward
 compatibility. Use the schedule/customer/area endpoints for changes; plan-level
@@ -110,9 +121,10 @@ with `/areas/add` or `/areas/remove`. Use a separate WEEKLY schedule per
 weekday; `WEEKDAY` and arrays of weekdays are not supported.
 
 Recurrence updates create a complete revision; they do not overwrite the
-original schedule configuration or immutable `startDate` anchor. Effective
-dates cannot be in the past and dates before the schedule start are normalized
-to its start. When revisions share an effective date, the higher ID wins.
+original schedule configuration. CUSTOMER schedule anchors are immutable. AREA
+schedule start dates can change because they do not generate Visit Plans.
+Effective dates cannot be in the past and dates before the schedule start are
+normalized to its start. When revisions share an effective date, the higher ID wins.
 Recurrence updates require `effectiveDate`; a remarks-only update does not and
 returns `revision: null` with `affectedVisitCount: 0`. Optional schedule
 remarks are trimmed; null or whitespace clears them. They are limited to

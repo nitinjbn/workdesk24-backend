@@ -12,6 +12,7 @@ const remarksMigration = require('../../src/migrations/20261206120000-add-beat-s
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
+const areaStartDateMigration = require('../../src/migrations/20261210180000-allow-area-beat-plan-start-date-updates');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -45,6 +46,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await areaMigration.up(qi, Sequelize);
     await beatAreaMigration.up(qi, Sequelize);
     await scheduleAreaMigration.up(qi, Sequelize);
+    await areaStartDateMigration.up(qi);
     assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks.type.toUpperCase(), 'TEXT');
     await remarksMigration.down(qi);
     assert.equal((await qi.describeTable('wd_beat_plan_schedules')).remarks, undefined);
@@ -497,6 +499,21 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       .map((area) => Number(area.id)), [1]);
     assert.deepEqual((await service.list(employee, { filters: { search: 'Area route' } })).beatPlans[0].customers, []);
     await service.scheduleUpdate(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, effectiveDate, intervalDays: 14 });
+    const updatedAreaStartDate = moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(2, 'days').format('YYYY-MM-DD');
+    await service.update(admin, {
+      beatPlanId: areaPlanId,
+      schedules: [
+        { id: areaScheduleId, recurrenceType: 'INTERVAL', intervalDays: 14,
+          startDate: updatedAreaStartDate, areaIds: [1, 2] },
+        { id: secondAreaScheduleId, recurrenceType: 'INTERVAL', intervalDays: 7,
+          startDate: nextDay, areaIds: [1] },
+      ],
+    });
+    const [updatedAreaRows] = await fixture.query(
+      'SELECT startDate FROM wd_beat_plan_schedules WHERE id = ?', { replacements: [areaScheduleId] }
+    );
+    assert.equal(Number(updatedAreaRows[0].startDate),
+      moment.tz(updatedAreaStartDate, 'YYYY-MM-DD', 'Asia/Kolkata').unix());
     await service.scheduleEnabled(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, isEnabled: false });
     await service.scheduleEnabled(admin, { beatPlanId: areaPlanId, scheduleId: areaScheduleId, isEnabled: true });
     await service.pause(admin, { beatPlanId: areaPlanId });

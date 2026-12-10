@@ -9,6 +9,7 @@ const { BeatPlanGenerationService } = require('../../src/modules/staff/services/
 const { BeatPlanRepository } = require('../../src/modules/staff/repositories/beat-plan.repository');
 const migration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
+const areaStartDateMigration = require('../../src/migrations/20261210180000-allow-area-beat-plan-start-date-updates');
 const Sequelize = require('sequelize');
 
 test.after(() => sequelize.close());
@@ -155,6 +156,15 @@ test('AREA plan validates selections, manages lifecycle and schedules without to
   assert.deepEqual(detail.schedules[0].areas, [{ id: 2, name: 'Area 2', isEnabled: 1 }]);
   assert.deepEqual(detail.schedules[1].areas, [{ id: 1, name: 'Area 1', isEnabled: 1 }]);
   assert.deepEqual(detail.customers, []);
+  const updated = await service.update(actor, {
+    beatPlanId: 10,
+    schedules: [{
+      id: 20, recurrenceType: 'INTERVAL', intervalDays: 7, startDate: '2099-01-04',
+      areaIds: [2], remarks: 'Updated coverage',
+    }],
+  });
+  assert.equal(Number(updated.beatPlan.schedules[0].startDate), Date.parse('2099-01-04T00:00:00Z') / 1000);
+  assert.deepEqual(counts(), { generated: 0, reconciled: 0, memberships: 0 });
   await service.scheduleDelete(actor, { beatPlanId: 10, scheduleId: 20 });
   await service.cancel(actor, { beatPlanId: 10 });
   assert.deepEqual(selected(), [2]);
@@ -385,4 +395,40 @@ test('schedule migration protects existing associations and does not backfill ag
   await scheduleMigration.up(qi, Sequelize);
   assert.equal(operations.filter((item) => item === 'copy').length, 1);
   await assert.rejects(scheduleMigration.down(), /without losing associations/);
+});
+
+test('AREA start-date migration relaxes only the schedule anchor trigger for AREA plans', async () => {
+  const immutableGuard = "BEGIN IF NEW.startDate <> OLD.startDate THEN " +
+    "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Beat Plan schedule startDate is immutable'; END IF; END";
+  let actionStatement = immutableGuard;
+  const queryInterface = {
+    sequelize: {
+      query: async (sql) => {
+        if (sql.includes('information_schema.TRIGGERS')) {
+          return [[{
+            EVENT_OBJECT_TABLE: 'wd_beat_plan_schedules',
+            ACTION_TIMING: 'BEFORE',
+            EVENT_MANIPULATION: 'UPDATE',
+            ACTION_STATEMENT: actionStatement,
+          }]];
+        }
+        if (sql.startsWith('DROP TRIGGER')) {
+          actionStatement = '';
+          return [[]];
+        }
+        if (sql.startsWith('CREATE TRIGGER')) {
+          actionStatement = sql.split(' FOR EACH ROW ')[1];
+          return [[]];
+        }
+        throw new Error('Unexpected migration query');
+      },
+    },
+  };
+
+  await areaStartDateMigration.up(queryInterface);
+  assert.match(actionStatement, /selectionType = 'AREA'/);
+  await areaStartDateMigration.up(queryInterface);
+  assert.match(actionStatement, /selectionType = 'AREA'/);
+  await areaStartDateMigration.down(queryInterface);
+  assert.equal(actionStatement, immutableGuard);
 });

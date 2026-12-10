@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const moment = require('moment-timezone');
 
 process.env.NODE_ENV = 'test';
 process.env.DB_NAME_TEST = 'wd_beat_management_unit_test';
@@ -196,6 +197,96 @@ test('Beat Plan endpoints return plain records through the response serializer',
   assert.equal((await request('pause', { beatPlanId: 1 })).beatPlan.status, 'PAUSED');
   assert.equal((await request('resume', { beatPlanId: 1, effectiveDate: date })).beatPlan.status, 'ACTIVE');
   assert.equal((await request('cancel', { beatPlanId: 1 })).beatPlan.status, 'CANCELLED');
+});
+
+test('Beat Plan update replaces schedules by ID and creates entries without IDs', async () => {
+  const startDate = moment.tz('2099-01-15', 'YYYY-MM-DD', 'Asia/Kolkata').unix();
+  const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
+    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: 1, status: 'PAUSED' });
+  plan.update = async (values) => { plan.set(values); return plan; };
+  const scheduleMap = new Map();
+  const addStoredSchedule = (schedule) => {
+    schedule.update = async (values) => { schedule.set(values); return schedule; };
+    scheduleMap.set(Number(schedule.id), schedule);
+    return schedule;
+  };
+  const existing = addStoredSchedule(BeatPlanSchedule.build({ id: 32, hostId: 7, beatPlanId: 1,
+    startDate, recurrenceType: 'INTERVAL', intervalDays: 15, endDate: null, scheduledTime: null,
+    remarks: 'Old', isEnabled: 1, isDeleted: 0, createdAt: 1 }));
+  const removed = addStoredSchedule(BeatPlanSchedule.build({ id: 33, hostId: 7, beatPlanId: 1,
+    startDate, recurrenceType: 'INTERVAL', intervalDays: 7, endDate: null, scheduledTime: null,
+    remarks: null, isEnabled: 1, isDeleted: 0, createdAt: 1 }));
+  const currentMember = {
+    customerId: 10,
+    async update(values) { Object.assign(this, values); },
+  };
+  const createdMemberships = [];
+  const createdRevisions = [];
+  let nextScheduleId = 33;
+  const transaction = { afterCommit() {} };
+  const repo = {
+    transaction: (work) => work(transaction),
+    findUser: async () => ({ id: 1 }),
+    findPlan: async () => plan,
+    listSchedules: async () => [...scheduleMap.values()].filter((schedule) => Number(schedule.isDeleted) === 0),
+    findSchedule: async (_hostId, _planId, id) => {
+      const schedule = scheduleMap.get(id);
+      return schedule && Number(schedule.isDeleted) === 0 ? schedule : null;
+    },
+    memberships: async (_hostId, _planId, scheduleId) => scheduleId === 32 ? [currentMember] : [],
+    findCustomers: async (_hostId, ids) => ids.map((id) => ({ id })),
+    createMemberships: async (_hostId, planId, scheduleId, ids) => {
+      createdMemberships.push({ planId, scheduleId, ids });
+      return [];
+    },
+    createSchedule: async (data) => addStoredSchedule(BeatPlanSchedule.build({
+      ...data, id: ++nextScheduleId, isEnabled: 1, isDeleted: 0,
+    })),
+    revisionAt: async (_hostId, _planId, scheduleId) => ({
+      id: scheduleId, recurrenceType: 'INTERVAL', dayOfWeek: null, intervalDays: 15,
+      endDate: null, scheduledTime: null,
+    }),
+    createRevision: async (data) => {
+      createdRevisions.push(data);
+      return data;
+    },
+  };
+  const reconciliation = {
+    lockVisits: async () => [],
+    cancel: async () => 0,
+    schedule: async () => ({ count: 0, notifications: [] }),
+  };
+  const generation = { generateSchedule: async () => [], notify: async () => {} };
+  const service = new BeatPlanService(repo, async () => ({ timeZone: 'Asia/Kolkata' }), generation, reconciliation);
+
+  const result = await service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true }, {
+    beatPlanId: 1,
+    name: 'Updated Route',
+    schedules: [
+      { id: 32, recurrenceType: 'INTERVAL', intervalDays: 21, startDate: '2099-01-15',
+        customerIds: [11], remarks: 'Updated' },
+      { recurrenceType: 'INTERVAL', intervalDays: 21, startDate: '2099-02-01',
+        customerIds: [11], remarks: 'New schedule' },
+    ],
+  });
+
+  assert.equal(result.beatPlan.name, 'Updated Route');
+  assert.deepEqual(result.beatPlan.schedules.map((schedule) => schedule.id), [32, 34]);
+  assert.equal(existing.remarks, 'Updated');
+  assert.equal(currentMember.isDeleted, 1);
+  assert.deepEqual(createdMemberships.map(({ scheduleId, ids }) => [scheduleId, ids]), [[32, [11]], [34, [11]]]);
+  assert.equal(createdRevisions.length, 1);
+  assert.equal(createdRevisions[0].intervalDays, 21);
+  assert.equal(createdRevisions[0].effectiveDate, startDate);
+  assert.equal(Number(removed.isDeleted), 1);
+  assert.equal(result.affectedVisitCount, 0);
+  await assert.rejects(service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true }, {
+    beatPlanId: 1,
+    schedules: [
+      { id: 32, recurrenceType: 'INTERVAL', intervalDays: 21, startDate: '2099-01-16', customerIds: [11] },
+      { id: 34, recurrenceType: 'INTERVAL', intervalDays: 21, startDate: '2099-02-01', customerIds: [11] },
+    ],
+  }), /startDate cannot be changed/);
 });
 
 test('admin list and detail format audit timestamps using current host settings only', async () => {

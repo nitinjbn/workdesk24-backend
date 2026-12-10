@@ -43,15 +43,19 @@ function object(value: unknown, name: string): Body {
   return value as Body;
 }
 
-function customerIds(value: unknown): number[] {
-  if (!Array.isArray(value) || !value.length || value.length > 500) throw fail('customerIds must contain 1 to 500 IDs');
+function customerIds(value: unknown, allowEmpty = false): number[] {
+  if (!Array.isArray(value) || (!allowEmpty && !value.length) || value.length > 500) {
+    throw fail(`customerIds must contain ${allowEmpty ? '0' : '1'} to 500 IDs`);
+  }
   const ids = value.map((item) => id(item, 'customerId'));
   if (new Set(ids).size !== ids.length) throw fail('customerIds must be unique');
   return ids;
 }
 
-function areaIds(value: unknown): number[] {
-  if (!Array.isArray(value) || !value.length || value.length > 500) throw fail('areaIds must contain 1 to 500 IDs');
+function areaIds(value: unknown, allowEmpty = false): number[] {
+  if (!Array.isArray(value) || (!allowEmpty && !value.length) || value.length > 500) {
+    throw fail(`areaIds must contain ${allowEmpty ? '0' : '1'} to 500 IDs`);
+  }
   const ids = value.map((item) => id(item, 'areaId'));
   if (new Set(ids).size !== ids.length) throw fail('areaIds must be unique');
   return ids;
@@ -392,33 +396,188 @@ export class BeatPlanService {
       ? formatAuditTimestamps(beatPlan, await this.settings(actor.hostId)) : beatPlan };
   }
 
-  async update(actor: BeatActor, body: Body) {
-    if (body.name === undefined && body.assignedUserId === undefined) {
-      throw fail('name or assignedUserId is required');
+  private async replaceScheduleSelections(
+    actor: BeatActor, plan: BeatPlan, schedule: BeatPlanSchedule, body: Body, transaction: Transaction,
+    checkConflicts = true
+  ) {
+    const ids = plan.selectionType === 'CUSTOMER'
+      ? customerIds(body.customerIds, true) : areaIds(body.areaIds, true);
+    const now = nowSeconds();
+    let affectedVisitCount = 0;
+    let changed = false;
+
+    if (plan.selectionType === 'CUSTOMER') {
+      if (ids.length && (await this.repo.findCustomers(actor.hostId, ids, transaction)).length !== ids.length) {
+        throw fail('One or more customers were not found', 404);
+      }
+      const current = await this.repo.memberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      const wanted = new Set(ids);
+      const removed = current.filter((member) => !wanted.has(Number(member.customerId)));
+      const currentIds = new Set(current.map((member) => Number(member.customerId)));
+      const added = ids.filter((customerId) => !currentIds.has(customerId));
+      changed = removed.length > 0 || added.length > 0;
+      if (removed.length) {
+        const removedIds = [...new Set(removed.map((member) => Number(member.customerId)))];
+        const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id), removedIds);
+        for (const member of removed) {
+          await member.update({ isEnabled: 0, isDeleted: 1, deletedAt: now, updatedAt: now }, { transaction });
+        }
+        affectedVisitCount = await this.reconciliation.cancel(
+          plan, visits, now, transaction, 'Customer removed from Beat Plan', false
+        );
+      }
+      if (added.length) {
+        await this.repo.createMemberships(actor.hostId, Number(plan.id), Number(schedule.id), added, now, transaction);
+      }
+      if (checkConflicts) await this.checkCustomers(actor, plan, schedule, ids, transaction);
+    } else {
+      if (ids.length && (await this.repo.findAreas(actor.hostId, ids, transaction)).length !== ids.length) {
+        throw fail('One or more areas were not found or are disabled', 404);
+      }
+      const current = await this.repo.areaMemberships(actor.hostId, Number(plan.id), Number(schedule.id), transaction);
+      const wanted = new Set(ids);
+      const removed = current.filter((member) => !wanted.has(Number(member.areaId)));
+      const currentIds = new Set(current.map((member) => Number(member.areaId)));
+      const added = ids.filter((areaId) => !currentIds.has(areaId));
+      changed = removed.length > 0 || added.length > 0;
+      for (const member of removed) {
+        await member.update({ isDeleted: 1, deletedAt: now, updatedAt: now }, { transaction });
+      }
+      if (added.length) {
+        await this.repo.createAreaMemberships(
+          actor.hostId, Number(plan.id), Number(schedule.id), added, now, transaction
+        );
+      }
+      if (checkConflicts) await this.checkAreas(actor, plan, schedule, ids, transaction);
     }
+
+    return { changed, affectedVisitCount };
+  }
+
+  private async replaceSchedules(
+    actor: BeatActor, plan: BeatPlan, schedulesInput: unknown, transaction: Transaction
+  ) {
+    if (!Array.isArray(schedulesInput) || schedulesInput.length < 1 || schedulesInput.length > 50) {
+      throw fail('schedules must contain 1 to 50 schedules');
+    }
+    const schedules = schedulesInput.map((item) => object(item, 'schedule'));
+    const existing = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
+    const existingById = new Map(existing.map((schedule) => [Number(schedule.id), schedule]));
+    const requestedIds = new Set<number>();
+    for (const item of schedules) {
+      if (plan.selectionType === 'CUSTOMER' && 'areaIds' in item) {
+        throw fail('CUSTOMER Beat Plans cannot contain areas');
+      }
+      if (plan.selectionType === 'AREA' && 'customerIds' in item) {
+        throw fail('AREA Beat Plans cannot contain customers');
+      }
+      if (item.id == null) continue;
+      const scheduleId = id(item.id, 'schedule id');
+      if (requestedIds.has(scheduleId)) throw fail('Schedule IDs must be unique');
+      if (!existingById.has(scheduleId)) throw fail('Beat Plan schedule not found', 404);
+      requestedIds.add(scheduleId);
+    }
+
+    let affectedVisitCount = 0;
+    for (const previous of existing) {
+      if (requestedIds.has(Number(previous.id))) continue;
+      const schedule = await this.schedule(actor, plan, previous.id, transaction);
+      const now = nowSeconds();
+      if (plan.selectionType === 'CUSTOMER') {
+        const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+        affectedVisitCount += await this.reconciliation.cancel(
+          plan, visits, now, transaction, 'Beat Plan schedule deleted', true
+        );
+      }
+      await schedule.update({ isDeleted: 1, isEnabled: 0, deletedAt: now, updatedAt: now }, { transaction });
+    }
+
+    const resultingSchedules: BeatPlanSchedule[] = [];
+    for (const item of schedules) {
+      if (item.id == null) {
+        const schedule = await this.addSchedule(actor, plan, item, transaction);
+        resultingSchedules.push(schedule);
+        if (plan.selectionType === 'CUSTOMER') {
+          const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
+          transaction.afterCommit(() => this.generation.notify(created));
+        }
+        continue;
+      }
+
+      const schedule = await this.schedule(actor, plan, item.id, transaction);
+      const startDate = date(item.startDate, 'startDate', plan.timeZone);
+      const startDateChanged = startDate !== Number(schedule.startDate);
+      if (startDateChanged && plan.selectionType !== 'AREA') {
+        throw fail('startDate cannot be changed for an existing schedule');
+      }
+      if (startDateChanged) {
+        await schedule.update({ startDate, updatedAt: nowSeconds() }, { transaction });
+      }
+      if (item.recurrenceType !== 'WEEKLY' && item.recurrenceType !== 'INTERVAL') {
+        throw fail('Invalid recurrenceType');
+      }
+      const selection = await this.replaceScheduleSelections(actor, plan, schedule, item, transaction, false);
+      const update = await this.applyScheduleUpdate(actor, plan, schedule, {
+        ...item,
+        dayOfWeek: item.dayOfWeek ?? null,
+        intervalDays: item.intervalDays ?? null,
+        endDate: item.endDate ?? null,
+        scheduledTime: item.scheduledTime ?? null,
+        remarks: item.remarks === undefined ? null : item.remarks,
+      }, transaction, false, true, startDateChanged);
+      if (!update.recurrenceChanged && plan.status === 'ACTIVE' && Number(schedule.isEnabled) === 1) {
+        await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id));
+      }
+      affectedVisitCount += selection.affectedVisitCount + update.affectedVisitCount;
+      if (selection.changed && plan.selectionType === 'CUSTOMER' && !update.recurrenceChanged) {
+        const created = await this.generation.generateSchedule(plan, schedule, nowSeconds(), transaction);
+        transaction.afterCommit(() => this.generation.notify(created));
+      }
+      resultingSchedules.push(schedule);
+    }
+
+    return { schedules: resultingSchedules, affectedVisitCount };
+  }
+
+  async update(actor: BeatActor, body: Body) {
+    if (body.name === undefined && body.assignedUserId === undefined && body.schedules === undefined) {
+      throw fail('name, assignedUserId, or schedules is required');
+    }
+    if ('customerIds' in body) throw fail('customerIds must be selected per schedule');
+    if ('areaIds' in body) throw fail('areaIds must be selected per schedule');
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       if (body.selectionType !== undefined && selectionType(body.selectionType, false) !== plan.selectionType) {
         throw fail('Beat Plan selectionType cannot be changed', 409);
       }
-      if ('customerIds' in body || 'schedules' in body) {
-        throw fail('Use schedule and customer endpoints to update schedules and customers');
-      }
-      if ('areaIds' in body) throw fail('areaIds must be managed per schedule');
       const update: { name?: string; assignedUserId?: number; updatedAt: number } = { updatedAt: nowSeconds() };
-      let affectedVisitCount = 0;
       if (body.name !== undefined) update.name = name(body.name);
+      let assignedUserChanged = false;
       if (body.assignedUserId !== undefined) {
         update.assignedUserId = id(body.assignedUserId, 'assignedUserId');
         if (!await this.repo.findUser(actor.hostId, update.assignedUserId, transaction)) throw fail('Employee not found', 404);
-        if (plan.selectionType === 'CUSTOMER' && update.assignedUserId !== Number(plan.assignedUserId)) {
-          const visits = await this.reconciliation.lockVisits(plan, transaction);
-          const result = await this.reconciliation.reassign(plan, visits, update.assignedUserId, update.updatedAt, transaction);
-          affectedVisitCount = result.count;
-          transaction.afterCommit(() => this.generation.notify(result.notifications));
-        }
+        assignedUserChanged = update.assignedUserId !== Number(plan.assignedUserId);
       }
       await plan.update(update, { transaction });
-      return { beatPlan: plan.toJSON(), affectedVisitCount };
+
+      let affectedVisitCount = 0;
+      let resultingSchedules: BeatPlanSchedule[] | undefined;
+      if (body.schedules !== undefined) {
+        const result = await this.replaceSchedules(actor, plan, body.schedules, transaction);
+        resultingSchedules = result.schedules;
+        affectedVisitCount += result.affectedVisitCount;
+      }
+      if (assignedUserChanged && plan.selectionType === 'CUSTOMER') {
+        const visits = await this.reconciliation.lockVisits(plan, transaction);
+        const result = await this.reconciliation.reassign(
+          plan, visits, Number(update.assignedUserId), update.updatedAt, transaction
+        );
+        affectedVisitCount += result.count;
+        transaction.afterCommit(() => this.generation.notify(result.notifications));
+      }
+      const beatPlan = resultingSchedules
+        ? { ...plan.toJSON(), schedules: resultingSchedules.map((schedule) => schedule.toJSON()) }
+        : plan.toJSON();
+      return { beatPlan, affectedVisitCount };
     });
   }
 
@@ -480,46 +639,72 @@ export class BeatPlanService {
     });
   }
 
+  private async applyScheduleUpdate(
+    actor: BeatActor, plan: BeatPlan, schedule: BeatPlanSchedule, body: Body, transaction: Transaction,
+    requireEffectiveDate = true, skipUnchangedRecurrence = false, forceRevision = false
+  ) {
+    const recurrenceChanged = ['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime']
+      .some((key) => key in body);
+    if (!recurrenceChanged && body.remarks === undefined) throw fail('At least one schedule field is required');
+    const remarks = body.remarks === undefined ? undefined : scheduleRemarks(body.remarks);
+    const now = nowSeconds();
+    if (remarks !== undefined) await schedule.update({ remarks, updatedAt: now }, { transaction });
+    if (!recurrenceChanged) return { revision: null, affectedVisitCount: 0, recurrenceChanged: false };
+
+    if (requireEffectiveDate && body.effectiveDate === undefined) {
+      throw fail('effectiveDate must be YYYY-MM-DD');
+    }
+    const today = moment.tz(plan.timeZone).format('YYYY-MM-DD');
+    let effectiveDate = date(body.effectiveDate ?? today, 'effectiveDate', plan.timeZone);
+    if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
+    effectiveDate = Math.max(effectiveDate, Number(schedule.startDate));
+    const revisionAtEffectiveDate = await this.repo.revisionAt(
+      actor.hostId, Number(plan.id), Number(schedule.id), effectiveDate, transaction
+    );
+    if (!revisionAtEffectiveDate && plan.selectionType !== 'AREA') throw fail('Schedule revision not found', 409);
+    const previous = revisionAtEffectiveDate ?? schedule;
+    const previousEnd = previous.endDate == null ? null : moment.tz(Number(previous.endDate) * 1000, plan.timeZone).format('YYYY-MM-DD');
+    const config = recurrence({
+      recurrenceType: body.recurrenceType ?? previous.recurrenceType,
+      dayOfWeek: body.dayOfWeek !== undefined ? body.dayOfWeek : previous.dayOfWeek,
+      intervalDays: body.intervalDays !== undefined ? body.intervalDays : previous.intervalDays,
+      endDate: body.endDate !== undefined ? body.endDate : previousEnd,
+      scheduledTime: body.scheduledTime !== undefined ? body.scheduledTime : previous.scheduledTime,
+    }, plan.timeZone, Number(schedule.startDate));
+    const unchanged = config.recurrenceType === previous.recurrenceType &&
+      config.dayOfWeek === (previous.dayOfWeek == null ? null : Number(previous.dayOfWeek)) &&
+      config.intervalDays === (previous.intervalDays == null ? null : Number(previous.intervalDays)) &&
+      config.endDate === (previous.endDate == null ? null : Number(previous.endDate)) &&
+      config.scheduledTime === (previous.scheduledTime ?? null);
+    if (skipUnchangedRecurrence && unchanged && !forceRevision) {
+      return { revision: null, affectedVisitCount: 0, recurrenceChanged: false };
+    }
+
+    const revision = await this.repo.createRevision({ hostId: actor.hostId, beatPlanId: Number(plan.id),
+      scheduleId: Number(schedule.id), effectiveDate, ...config, createdBy: actor.id, createdAt: now, updatedAt: now }, transaction);
+    if (plan.status === 'ACTIVE' && Number(schedule.isEnabled) === 1) {
+      await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id));
+    }
+    if (plan.selectionType === 'AREA') {
+      return { revision, affectedVisitCount: 0, recurrenceChanged: true };
+    }
+    const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+    const reconciled = await this.reconciliation.schedule(plan, schedule, visits, effectiveDate, now, transaction);
+    const created = await this.generation.generateSchedule(plan, schedule, now, transaction);
+    transaction.afterCommit(async () => {
+      await this.generation.notify(reconciled.notifications, 'VISIT_RESCHEDULED');
+      await this.generation.notify(created);
+    });
+    return { revision, affectedVisitCount: reconciled.count, recurrenceChanged: true };
+  }
+
   async scheduleUpdate(actor: BeatActor, body: Body) {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       const schedule = await this.schedule(actor, plan, body.scheduleId, transaction);
       if ('customerIds' in body || 'areaIds' in body) throw fail('Selections cannot be changed through schedule update');
-      const recurrenceChanged = ['recurrenceType', 'dayOfWeek', 'intervalDays', 'endDate', 'scheduledTime']
-        .some((key) => key in body);
-      if (!recurrenceChanged && body.remarks === undefined) throw fail('At least one schedule field is required');
-      const remarks = body.remarks === undefined ? undefined : scheduleRemarks(body.remarks);
-      const now = nowSeconds();
-      if (remarks !== undefined) await schedule.update({ remarks, updatedAt: now }, { transaction });
-      if (!recurrenceChanged) return { schedule: schedule.toJSON(), revision: null, affectedVisitCount: 0 };
-      let effectiveDate = date(body.effectiveDate, 'effectiveDate', plan.timeZone);
-      if (effectiveDate < moment.tz(plan.timeZone).startOf('day').unix()) throw fail('effectiveDate cannot be in the past');
-      effectiveDate = Math.max(effectiveDate, Number(schedule.startDate));
-      const previous = await this.repo.revisionAt(actor.hostId, Number(plan.id), Number(schedule.id), effectiveDate, transaction);
-      if (!previous) throw fail('Schedule revision not found', 409);
-      const previousEnd = previous.endDate == null ? null : moment.tz(Number(previous.endDate) * 1000, plan.timeZone).format('YYYY-MM-DD');
-      const config = recurrence({
-        recurrenceType: body.recurrenceType ?? previous.recurrenceType,
-        dayOfWeek: body.dayOfWeek !== undefined ? body.dayOfWeek : previous.dayOfWeek,
-        intervalDays: body.intervalDays !== undefined ? body.intervalDays : previous.intervalDays,
-        endDate: body.endDate !== undefined ? body.endDate : previousEnd,
-        scheduledTime: body.scheduledTime !== undefined ? body.scheduledTime : previous.scheduledTime,
-      }, plan.timeZone, Number(schedule.startDate));
-      const revision = await this.repo.createRevision({ hostId: actor.hostId, beatPlanId: Number(plan.id),
-        scheduleId: Number(schedule.id), effectiveDate, ...config, createdBy: actor.id, createdAt: now, updatedAt: now }, transaction);
-      if (plan.status === 'ACTIVE' && Number(schedule.isEnabled) === 1) {
-        await this.checkScheduleConflicts(actor, plan, transaction, Number(schedule.id));
-      }
-      if (plan.selectionType === 'AREA') {
-        return { schedule: schedule.toJSON(), revision: revision.toJSON(), affectedVisitCount: 0 };
-      }
-      const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
-      const reconciled = await this.reconciliation.schedule(plan, schedule, visits, effectiveDate, now, transaction);
-      const created = await this.generation.generateSchedule(plan, schedule, now, transaction);
-      transaction.afterCommit(async () => {
-        await this.generation.notify(reconciled.notifications, 'VISIT_RESCHEDULED');
-        await this.generation.notify(created);
-      });
-      return { schedule: schedule.toJSON(), revision: revision.toJSON(), affectedVisitCount: reconciled.count };
+      const result = await this.applyScheduleUpdate(actor, plan, schedule, body, transaction);
+      return { schedule: schedule.toJSON(), revision: result.revision?.toJSON() ?? null,
+        affectedVisitCount: result.affectedVisitCount };
     });
   }
 
