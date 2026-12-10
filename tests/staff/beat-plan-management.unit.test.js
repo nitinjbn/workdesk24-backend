@@ -216,6 +216,7 @@ test('Beat Plan update replaces schedules by ID and creates entries without IDs'
   const removed = addStoredSchedule(BeatPlanSchedule.build({ id: 33, hostId: 7, beatPlanId: 1,
     startDate, recurrenceType: 'INTERVAL', intervalDays: 7, endDate: null, scheduledTime: null,
     remarks: null, isEnabled: 1, isDeleted: 0, createdAt: 1 }));
+  removed.setDataValue('id', '33');
   const currentMember = {
     customerId: 10,
     async update(values) { Object.assign(this, values); },

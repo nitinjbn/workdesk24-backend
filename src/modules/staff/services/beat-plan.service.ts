@@ -481,7 +481,7 @@ export class BeatPlanService {
     let affectedVisitCount = 0;
     for (const previous of existing) {
       if (requestedIds.has(Number(previous.id))) continue;
-      const schedule = await this.schedule(actor, plan, previous.id, transaction);
+      const schedule = await this.schedule(actor, plan, Number(previous.id), transaction);
       const now = nowSeconds();
       if (plan.selectionType === 'CUSTOMER') {
         const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));

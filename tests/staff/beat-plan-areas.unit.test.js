@@ -48,7 +48,7 @@ function fixture() {
       schedules.push(schedule);
       return schedule;
     },
-    findSchedule: async (_hostId, _planId, scheduleId) => schedules.find((item) => item.id === scheduleId && !item.isDeleted),
+    findSchedule: async (_hostId, _planId, scheduleId) => schedules.find((item) => Number(item.id) === scheduleId && !item.isDeleted),
     findCustomers: async (_hostId, ids) => ids.map((id) => ({ id })),
     listSchedules: async () => schedules.filter((item) => !item.isDeleted),
     activeMemberships: async () => [],
@@ -112,10 +112,27 @@ function fixture() {
   return {
     service: new BeatPlanService(repo, settings, generation, reconciliation),
     counts: () => ({ generated, reconciled, memberships }),
+    schedules,
     selected: (scheduleId = 20) => members.filter((item) => item.scheduleId === scheduleId && !item.isDeleted)
       .map((item) => item.areaId),
   };
 }
+
+test('AREA update replaces omitted schedules with string database IDs without generating visits', async () => {
+  const { service, schedules, selected, counts } = fixture();
+  await service.create(actor, {
+    name: 'Territory', assignedUserId: 2, schedules: [{ ...baseSchedule, areaIds: [1] }],
+  });
+  schedules[0].setDataValue('id', '20');
+  const result = await service.update(actor, {
+    beatPlanId: 10, schedules: [{ ...baseSchedule, areaIds: [2] }],
+  });
+
+  assert.equal(Number(schedules[0].isDeleted), 1);
+  assert.equal(result.beatPlan.schedules[0].id, 21);
+  assert.deepEqual(selected(21), [2]);
+  assert.deepEqual(counts(), { generated: 0, reconciled: 0, memberships: 0 });
+});
 
 test('AREA plan validates selections, manages lifecycle and schedules without touching visits', async () => {
   const { service, counts, selected } = fixture();
