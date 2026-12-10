@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const moment = require('moment-timezone');
 
 process.env.NODE_ENV = 'test';
 process.env.DB_HOST = '127.0.0.1';
@@ -119,4 +120,130 @@ test('applicableCustomers rejects invalid reportDate strictly', async () => {
     ),
     /Invalid reportDate/,
   );
+});
+
+test('force skips cache reads and returns cache false after fresh calculation', async () => {
+  let cacheGetCalls = 0;
+  const service = new BeatPlanService(
+    {
+      applicablePlans: async () => [],
+      applicablePlanTimeZones: async () => [],
+    },
+    async () => ({ timeZone: 'Asia/Kolkata', dateTimeFormat: 'DD-MM-YYYY', dateFormat: 'DD-MM-YYYY', timeFormat: 'HH:mm' }),
+    undefined,
+    undefined,
+    {
+      get: async () => {
+        cacheGetCalls += 1;
+        return { reportDate: '2026-12-10', beatPlans: [{ stale: true }] };
+      },
+      set: async () => true,
+    },
+  );
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', force: true },
+  );
+  assert.equal(cacheGetCalls, 0);
+  assert.equal(result.cache, false);
+  assert.deepEqual(result.beatPlans, []);
+});
+
+test('cache hit returns cache true', async () => {
+  const service = new BeatPlanService(
+    {},
+    async () => ({ timeZone: 'Asia/Kolkata', dateTimeFormat: 'DD-MM-YYYY', dateFormat: 'DD-MM-YYYY', timeFormat: 'HH:mm' }),
+    undefined,
+    undefined,
+    {
+      get: async () => ({ reportDate: '2026-12-10', beatPlans: [], cache: false }),
+      set: async () => true,
+    },
+  );
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', force: false },
+  );
+  assert.equal(result.cache, true);
+});
+
+test('force must be boolean when provided', async () => {
+  const service = new BeatPlanService(
+    {},
+    async () => ({ timeZone: 'Asia/Kolkata', dateTimeFormat: 'DD-MM-YYYY', dateFormat: 'DD-MM-YYYY', timeFormat: 'HH:mm' }),
+  );
+  await assert.rejects(
+    service.applicableCustomers(
+      { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+      { force: 'true' },
+    ),
+    /force must be a boolean/,
+  );
+});
+
+test('last order and visit times use employee timezone and include responsible users', async () => {
+  const reportDate = '2026-12-10';
+  const startDate = moment.tz('2026-12-01', 'YYYY-MM-DD', true, 'Asia/Kolkata').unix();
+  const orderTime = 1796800000;
+  const checkInTime = 1796700000;
+  const service = new BeatPlanService(
+    {
+      applicablePlans: async () => [{
+        beatPlanId: 5,
+        beatPlanName: 'North Route',
+        assignedUserId: 42,
+        selectionType: 'CUSTOMER',
+        timeZone: 'Asia/Kolkata',
+        scheduleId: 50,
+        recurrenceType: 'WEEKLY',
+        dayOfWeek: 4,
+        intervalDays: null,
+        startDate,
+        endDate: null,
+        scheduledTime: null,
+      }],
+      applicablePlanTimeZones: async () => [],
+      scheduleRevisions: async () => [],
+      scheduleCustomerMemberships: async () => [{ scheduleId: 50, customerId: 100 }],
+      scheduleAreaMemberships: async () => [],
+      eligibleCustomers: async () => [{
+        id: 100, customerName: 'Corner Shop', areaId: null, latitude: 28.6, longitude: 77.2,
+      }],
+      scheduleAreasWithPolygons: async () => [],
+      latestOrders: async () => [{
+        customerId: 100, orderId: 501, orderNumber: 'O-501',
+        orderTime, totalAmount: 99, userId: 55, userName: 'Order Booker',
+      }],
+      latestVisits: async () => [{
+        customerId: 100, visitId: 701, checkInTime, remarks: 'Visited',
+        status: 'COMPLETED', userId: 56, userName: 'Field Visitor',
+      }],
+      employeeLocation: async () => null,
+      userTimeZone: async () => 'America/Los_Angeles',
+      latestVisitFeedbacks: async () => [],
+    },
+    async () => ({
+      timeZone: 'Asia/Kolkata',
+      dateTimeFormat: 'YYYY-MM-DD HH:mm',
+      dateFormat: 'YYYY-MM-DD',
+      timeFormat: 'HH:mm',
+    }),
+    undefined,
+    undefined,
+    { get: async () => null, set: async () => true },
+  );
+
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate },
+  );
+  const customer = result.beatPlans[0].customers[0];
+  assert.equal(customer.lastOrder.orderTime,
+    moment.tz(orderTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
+  assert.equal(customer.lastOrder.userId, 55);
+  assert.equal(customer.lastOrder.userName, 'Order Booker');
+  assert.equal(customer.lastVisit.checkInTime,
+    moment.tz(checkInTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
+  assert.equal(customer.lastVisit.userId, 56);
+  assert.equal(customer.lastVisit.userName, 'Field Visitor');
 });

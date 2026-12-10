@@ -851,6 +851,13 @@ export class BeatPlanService {
       }
       reportDate = requestBody.reportDate;
     }
+    let force = false;
+    if (requestBody.force !== undefined) {
+      if (typeof requestBody.force !== 'boolean') {
+        throw fail('force must be a boolean');
+      }
+      force = requestBody.force;
+    }
 
     const hostSettings = await this.settings(actor.hostId);
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
@@ -863,11 +870,12 @@ export class BeatPlanService {
       userId: actor.id,
       date: normalizedDate,
     });
-    const cached = await this.cacheService.get<{
+    const cached = force ? null : await this.cacheService.get<{
       reportDate: string;
       beatPlans: unknown[];
+      cache?: boolean;
     }>(cacheKey);
-    if (cached !== null) return cached;
+    if (cached !== null) return { ...cached, cache: true };
 
     const [plans, planZones] = await Promise.all([
       this.repo.applicablePlans(actor.hostId, actor.id),
@@ -887,7 +895,7 @@ export class BeatPlanService {
       : normalizedDate;
 
     if (plans.length === 0) {
-      const empty = { reportDate: topReportDate, beatPlans: [] };
+      const empty = { reportDate: topReportDate, beatPlans: [], cache: false };
       await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
       return empty;
     }
@@ -953,7 +961,7 @@ export class BeatPlanService {
     }
 
     if (applicableSchedules.length === 0) {
-      const empty = { reportDate: topReportDate, beatPlans: [] };
+      const empty = { reportDate: topReportDate, beatPlans: [], cache: false };
       await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
       return empty;
     }
@@ -1053,10 +1061,11 @@ export class BeatPlanService {
       [...scheduleCustomers.values()].flatMap((customers) => [...customers.keys()])
     )].sort((first, second) => first - second);
 
-    const [latestOrders, latestVisits, employeeLocation] = await Promise.all([
+    const [latestOrders, latestVisits, employeeLocation, userTimeZone] = await Promise.all([
       this.repo.latestOrders(actor.hostId, uniqueCustomerIds),
       this.repo.latestVisits(actor.hostId, uniqueCustomerIds),
       this.repo.employeeLocation(actor.hostId, actor.id),
+      this.repo.userTimeZone(actor.hostId, actor.id),
     ]);
     const visitIds = [...new Set(latestVisits.map((row) => Number(row.visitId)))];
     const feedbackRows: VisitFeedbackRow[] = await this.repo.latestVisitFeedbacks(actor.hostId, visitIds);
@@ -1097,12 +1106,16 @@ export class BeatPlanService {
               orderNumber: order.orderNumber,
               orderTime: Number(order.orderTime),
               totalAmount: Number(order.totalAmount),
+              userId: Number(order.userId),
+              userName: order.userName,
             } : null,
             lastVisit: visit ? {
               visitId: Number(visit.visitId),
               checkInTime: Number(visit.checkInTime),
               status: visit.status ?? null,
               remarks: visit.remarks ?? null,
+              userId: Number(visit.userId),
+              userName: visit.userName,
               feedback: feedback ? {
                 id: Number(feedback.id),
                 remarks: feedback.remarks,
@@ -1113,7 +1126,13 @@ export class BeatPlanService {
       };
     });
 
-    const result = { reportDate: topReportDate, beatPlans };
+    const responseSettings = userTimeZone && moment.tz.zone(userTimeZone)
+      ? { ...hostSettings, timeZone: userTimeZone }
+      : hostSettings;
+    const result = formatDateTimeFieldsBySettings(
+      { reportDate: topReportDate, beatPlans, cache: false },
+      responseSettings,
+    );
     await this.cacheService.set(cacheKey, result, cacheConfig.beatPlanCustomersTtl);
     return result;
   }

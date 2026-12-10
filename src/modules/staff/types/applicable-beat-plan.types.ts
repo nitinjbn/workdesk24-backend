@@ -42,6 +42,8 @@ export interface LastOrderRow {
   orderNumber: string | null;
   orderTime: number | string;
   totalAmount: number | string;
+  userId: number | string;
+  userName: string | null;
 }
 
 export interface LastVisitRow {
@@ -50,6 +52,8 @@ export interface LastVisitRow {
   checkInTime: number | string;
   remarks: string | null;
   status: string | null;
+  userId: number | string;
+  userName: string | null;
 }
 
 export interface VisitFeedbackRow {

@@ -283,7 +283,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"reportDate\": \"2026-12-10\"\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"reportDate\": \"2026-12-10\",\n  \"force\": false\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/customers", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "customers"] },
             "description": "Returns eligible customers for applicable Beat Plan schedules, with latest orders, latest visits and latest feedback."
           },

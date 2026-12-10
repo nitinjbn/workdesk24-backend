@@ -400,17 +400,23 @@ export class BeatPlanRepository {
           orders.orderNumber,
           orders.orderTime,
           orders.totalAmount,
+          orders.userId,
+          orderUser.name AS userName,
           ROW_NUMBER() OVER (
             PARTITION BY orders.customerId
             ORDER BY orders.orderTime DESC, orders.id DESC
           ) AS rowNumber
         FROM wd_orders AS orders
+        LEFT JOIN wd_users AS orderUser
+          ON orderUser.hostId = orders.hostId
+          AND orderUser.id = orders.userId
+          AND orderUser.isDeleted = 0
         WHERE orders.hostId = :hostId
           AND orders.customerId IN (:customerIds)
           AND orders.isDeleted = 0
           AND orders.isRevised = 0
       )
-      SELECT customerId, orderId, orderNumber, orderTime, totalAmount
+      SELECT customerId, orderId, orderNumber, orderTime, totalAmount, userId, userName
       FROM rankedOrders
       WHERE rowNumber = 1
     `, { replacements: { hostId, customerIds }, type: QueryTypes.SELECT });
@@ -425,12 +431,18 @@ export class BeatPlanRepository {
           visit.id AS visitId,
           visit.checkInTime,
           visit.remarks,
+          visit.userId,
+          visitUser.name AS userName,
           visitPlan.status,
           ROW_NUMBER() OVER (
             PARTITION BY visit.customerId
             ORDER BY visit.checkInTime DESC, visit.id DESC
           ) AS rowNumber
         FROM wd_visits AS visit
+        LEFT JOIN wd_users AS visitUser
+          ON visitUser.hostId = visit.hostId
+          AND visitUser.id = visit.userId
+          AND visitUser.isDeleted = 0
         LEFT JOIN wd_customer_visit_plans AS visitPlan
           ON visitPlan.hostId = visit.hostId
           AND visitPlan.checkInVisitId = visit.id
@@ -439,7 +451,7 @@ export class BeatPlanRepository {
           AND visit.customerId IN (:customerIds)
           AND visit.isDeleted = 0
       )
-      SELECT customerId, visitId, checkInTime, remarks, status
+      SELECT customerId, visitId, checkInTime, remarks, status, userId, userName
       FROM rankedVisits
       WHERE rowNumber = 1
     `, { replacements: { hostId, customerIds }, type: QueryTypes.SELECT });
@@ -475,6 +487,15 @@ export class BeatPlanRepository {
       attributes: ['latitude', 'longitude', 'locationTime'],
       order: [['locationTime', 'DESC']],
     }).then((row) => row ? row.get({ plain: true }) as unknown as EmployeeLocationRow : null);
+  }
+
+  async userTimeZone(hostId: number, userId: number): Promise<string | null> {
+    const user = await User.findOne({
+      where: { hostId, id: userId, isDeleted: 0 },
+      attributes: ['timezone'],
+      raw: true,
+    });
+    return user?.timezone ?? null;
   }
 }
 
