@@ -1,8 +1,13 @@
 require('ts-node/register/transpile-only');
 
+process.env.NODE_ENV = 'test';
+process.env.DB_HOST = '127.0.0.1';
+process.env.DB_PORT = '3306';
+process.env.DB_NAME_TEST = 'wd_sync_unit_test';
+
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { sequelize, Customer, Order, User } = require('../../src/models');
+const { sequelize, BeatPlan, Customer, Order, User, Visit } = require('../../src/models');
 const { OrderProductRepository } = require('../../src/modules/sync/repositories/order-product.repository');
 const { SyncService } = require('../../src/modules/sync/services/sync.service');
 const visitPlanService = require('../../src/modules/staff/services/visit-plan.service').default;
@@ -83,6 +88,134 @@ test('visit sync forwards only visitPlanId to both plan status updates', async (
 
   assert.equal(checkIns[0].visitPlanId, 501);
   assert.equal(completions[0].visitPlanId, 501);
+});
+
+test('visit sync persists visitPlanId on check-in and keeps it when checkout omits it', async (t) => {
+  const transaction = {};
+  t.mock.method(sequelize, 'transaction', async (work) => work(transaction));
+  t.mock.method(User, 'findOne', async () => ({ hostId: 1 }));
+  let saved;
+  t.mock.method(Visit, 'findOne', async ({ where }) =>
+    saved && (where.localId === saved.localId || where.id === saved.id) ? saved : null
+  );
+  t.mock.method(Visit, 'create', async (values) => {
+    saved = Visit.build({ ...values, id: 700 });
+    t.mock.method(saved, 'update', async (changes) => {
+      saved.set(changes);
+      return saved;
+    });
+    return saved;
+  });
+  const forwardedIds = [];
+  t.mock.method(visitPlanService, 'onExistingVisitCheckIn', async (_hostId, visit) => {
+    forwardedIds.push(visit.visitPlanId);
+  });
+  t.mock.method(visitPlanService, 'onExistingVisitCompletion', async (_hostId, visit) => {
+    forwardedIds.push(visit.visitPlanId);
+  });
+  const service = new SyncService();
+  service.syncVisitSummaryForVisit = async () => {};
+  service.syncDailySummaryForActivity = async () => {};
+  service.logActivity = async () => {};
+  service.upsertUserLastLocationFromRecord = async () => {};
+  service.scheduleVisitLocationJobs = async () => {};
+  service.invalidateDashboardOverview = async () => {};
+
+  const checkIn = await service.syncVisits(7, [{
+    localId: 'v1', customerId: 53, customerName: 'Customer', visitPlanId: 501, checkInTime: 100,
+  }]);
+  assert.equal(checkIn.success.length, 1, JSON.stringify(checkIn));
+  assert.equal(saved.toJSON().visitPlanId, 501);
+  const checkOut = await service.syncVisits(7, [{
+    localId: 'v1', customerId: 53, checkInTime: 100, checkOutTime: 110,
+  }]);
+  assert.equal(checkOut.updated.length, 1, JSON.stringify(checkOut));
+  assert.equal(saved.toJSON().visitPlanId, 501);
+  assert.deepEqual(forwardedIds, [501, undefined, undefined]);
+
+  const regular = await service.syncVisits(7, [{
+    localId: 'v2', customerId: 53, customerName: 'Customer', checkInTime: 120,
+  }]);
+  assert.equal(regular.success.length, 1, JSON.stringify(regular));
+  assert.equal(saved.toJSON().visitPlanId ?? null, null);
+});
+
+test('visit sync saves a host-owned beatPlanId and preserves it when omitted or null', async (t) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  t.mock.method(sequelize, 'transaction', async (work) => work(transaction));
+  t.mock.method(User, 'findOne', async () => ({ hostId: 1 }));
+  const lookup = t.mock.method(BeatPlan, 'findOne', async ({ where, transaction: tx }) => {
+    assert.equal(tx, transaction);
+    assert.equal(where.hostId, 1);
+    return where.id === 5 ? { id: 5 } : null;
+  });
+  let saved;
+  t.mock.method(Visit, 'findOne', async ({ where }) => saved && (
+    where.localId === saved.localId || where.id === saved.id
+  ) ? {
+      id: saved.id,
+      toJSON: () => ({ ...saved }),
+      update: async (values) => { saved = { ...saved, ...values }; },
+    } : null);
+  t.mock.method(Visit, 'create', async (values) => {
+    saved = { ...values, id: 700 };
+    return { id: 700, toJSON: () => ({ ...saved }) };
+  });
+  t.mock.method(visitPlanService, 'onExistingVisitCheckIn', async () => {});
+  t.mock.method(visitPlanService, 'onExistingVisitCompletion', async () => {});
+  const service = new SyncService();
+  service.syncVisitSummaryForVisit = async () => {};
+  service.syncDailySummaryForActivity = async () => {};
+  service.logActivity = async () => {};
+  service.upsertUserLastLocationFromRecord = async () => {};
+  service.scheduleVisitLocationJobs = async () => {};
+  service.invalidateDashboardOverview = async () => {};
+
+  const created = await service.syncVisits(7, [{
+    hostId: 99, userId: 88, localId: 'v1', customerId: 53, beatPlanId: 5, checkInTime: 100,
+  }]);
+  assert.equal(created.success.length, 1);
+  assert.equal(saved.hostId, 1);
+  assert.equal(saved.userId, 7);
+  assert.equal(saved.beatPlanId, 5);
+  for (const payload of [
+    { visitPlanId: 501, checkOutTime: 110 },
+    { beatPlanId: null, checkOutTime: 120 },
+  ]) {
+    const result = await service.syncVisits(7, [{ localId: 'v1', customerId: 53, ...payload }]);
+    assert.equal(result.updated.length, 1, JSON.stringify(result));
+    assert.equal(saved.beatPlanId, 5);
+  }
+  assert.equal(lookup.mock.callCount(), 1);
+  const regular = await service.syncVisits(7, [{
+    localId: 'v2', customerId: 53, visitPlanId: 501, checkInTime: 130,
+  }]);
+  assert.equal(regular.success.length, 1, JSON.stringify(regular));
+  assert.equal(saved.beatPlanId, undefined);
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('visit sync rejects invalid and cross-host beat plans per record', async (t) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  t.mock.method(sequelize, 'transaction', async (work) => work(transaction));
+  t.mock.method(User, 'findOne', async () => ({ hostId: 1 }));
+  t.mock.method(BeatPlan, 'findOne', async ({ where }) => {
+    assert.equal(where.hostId, 1);
+    return null;
+  });
+  t.mock.method(Visit, 'findOne', async () => null);
+  t.mock.method(Visit, 'create', async (values) => ({
+    id: 700, toJSON: () => ({ ...values, id: 700 }),
+  }));
+  const service = new SyncService();
+  const result = await service.syncVisits(7, [
+    { localId: 'bad', beatPlanId: -1 },
+    { localId: 'other-host', hostId: 99, beatPlanId: 5 },
+  ]);
+  assert.equal(result.failed.length, 2);
+  assert.match(result.failed[0].error, /positive integer/);
+  assert.match(result.failed[1].error, /Beat Plan not found/);
+  assert.equal(result.success.length, 0);
 });
 
 test('order sync reuses the order customer ID for product rows', async (t) => {

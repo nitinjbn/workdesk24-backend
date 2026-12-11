@@ -44,6 +44,7 @@ import dashboardCacheInvalidationService, {
   type DashboardCacheInvalidationEvent,
 } from '../../dashboard/services/dashboard-cache-invalidation.service';
 import visitPlanService from '../../staff/services/visit-plan.service';
+import beatPlanService from '../../staff/services/beat-plan.service';
 
 import { Country, State, City } from 'country-state-city';
 
@@ -798,8 +799,15 @@ export class SyncService {
     return this.syncData(
       visitRepository,
       userId,
-      records,
+      records.map((record) => {
+        const scopedRecord: SyncRecord = { ...record, hostId, userId };
+        if (scopedRecord.beatPlanId == null) delete scopedRecord.beatPlanId;
+        return scopedRecord;
+      }),
       async (visit, transaction, previousVisit, sourceVisit) => {
+        if (sourceVisit?.beatPlanId !== undefined) {
+          await beatPlanService.validateVisitBeatPlan(hostId, sourceVisit.beatPlanId, transaction);
+        }
         const scopedVisit = { ...visit, hostId, userId };
         const visitPlanLink = {
           ...scopedVisit,

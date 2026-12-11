@@ -121,6 +121,8 @@ export interface VisitAttributes {
   hostId: number;
   userId: number;
   localId?: string;
+  beatPlanId?: number | null;
+  visitPlanId?: number | null;
   customerName: string;
   customerCode?: string;
   customerId?: number;

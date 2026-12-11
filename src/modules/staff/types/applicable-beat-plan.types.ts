@@ -67,6 +67,14 @@ export interface LastVisitRow {
   userName: string | null;
 }
 
+export interface CustomerVisitStatusRow {
+  customerId: number | string;
+  visitId: number | string;
+  checkInTime: number | string;
+  checkOutTime: number | string | null;
+  beatPlanId: number | string | null;
+}
+
 export interface VisitFeedbackRow {
   visitId: number | string;
   id: number | string;

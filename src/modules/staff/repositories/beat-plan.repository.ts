@@ -18,6 +18,7 @@ import type {
   ApplicableBeatPlanRow,
   AreaPolygonRow,
   CustomerRow,
+  CustomerVisitStatusRow,
   LastOrderRow,
   LastVisitRow,
   ScheduleMembershipRow,
@@ -671,6 +672,20 @@ export class BeatPlanRepository {
       WHERE rowNumber = 1
     `,
       { replacements: { hostId, customerIds }, type: QueryTypes.SELECT }
+    );
+  }
+
+  customerVisitsForStatus(
+    hostId: number, userId: number, customerIds: number[], start: number, end: number
+  ) {
+    if (customerIds.length === 0) return Promise.resolve([] as CustomerVisitStatusRow[]);
+    return sequelize.query<CustomerVisitStatusRow>(
+      `SELECT customerId, id AS visitId, checkInTime, checkOutTime, beatPlanId
+       FROM wd_visits
+       WHERE hostId = :hostId AND userId = :userId AND isDeleted = 0
+         AND customerId IN (:customerIds) AND checkInTime >= :start AND checkInTime < :end
+       ORDER BY checkInTime DESC, id DESC`,
+      { replacements: { hostId, userId, customerIds, start, end }, type: QueryTypes.SELECT }
     );
   }
 

@@ -1307,14 +1307,14 @@
                     ],
                     "body": {
                       "mode": "raw",
-                      "raw": "{\n  \"records\": [\n    {\n      \"localId\": \"visit_001\",\n      \"customerName\": \"ABC Corporation\",\n      \"customerPhone\": \"+919876543210\",\n      \"address\": \"123 Business Park, Delhi\",\n      \"latitude\": 28.6139,\n      \"longitude\": 77.2090,\n      \"visitType\": \"meeting\",\n      \"purpose\": \"Product demonstration\",\n      \"checkInTime\": \"2026-05-30T10:00:00Z\",\n      \"checkOutTime\": \"2026-05-30T11:30:00Z\",\n      \"status\": \"completed\"\n    }\n  ]\n}"
+                      "raw": "{\n  \"records\": [\n    {\n      \"localId\": \"visit_001\",\n      \"customerId\": 125,\n      \"customerName\": \"ABC Corporation\",\n      \"beatPlanId\": 1,\n      \"customerPhone\": \"+919876543210\",\n      \"address\": \"123 Business Park, Delhi\",\n      \"latitude\": 28.6139,\n      \"longitude\": 77.2090,\n      \"visitType\": \"meeting\",\n      \"purpose\": \"Product demonstration\",\n      \"checkInTime\": \"2026-05-30T10:00:00Z\",\n      \"checkOutTime\": \"2026-05-30T11:30:00Z\",\n      \"status\": \"completed\"\n    }\n  ]\n}"
                     },
                     "url": {
                       "raw": "{{BASE_URL}}/api/v1/app/sync/visits",
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "visits"]
                     },
-                    "description": "Sync customer visit records. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId. Optionally include visitPlanId on each record to link a visit plan: checkInTime without checkOutTime sets it to IN_PROGRESS, and checkOutTime sets it to COMPLETED."
+                    "description": "Sync customer visit records. customerId may be the numeric server ID or the customer's localId. The authenticated host and employee are used. Optionally include a nullable beatPlanId belonging to the authenticated host; omitting it or sending null preserves an existing link. An included visitPlanId is stored on the visit and identifies the Visit Plan: check-in sets it to IN_PROGRESS, and checkout sets it to COMPLETED."
                   },
                   "response": []
                 }

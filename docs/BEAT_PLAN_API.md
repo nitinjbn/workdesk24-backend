@@ -204,3 +204,23 @@ matches remain unlinked. Completion without an explicit ID uses an existing
 linked check-in. An invalid explicit ID does not fall back to implicit matching.
 Omit `visitPlanId` when no visit is selected; an explicitly supplied `null`
 is treated as invalid rather than as an implicit-match request.
+When supplied, `visitPlanId` is also stored on the synced visit. Omitting it
+on a subsequent sync leaves the stored value unchanged.
+
+The existing visit sync also accepts optional nullable `beatPlanId` on a
+record. A supplied ID must belong to the authenticated host. Omitting it or
+sending null leaves an existing Beat Plan link unchanged. `visitPlanId` remains
+independent, and host and employee IDs come from authentication.
+
+`POST /api/v1/app/beat-plans/customers` includes `visitStatus` for each
+customer, for example:
+
+```json
+{ "visitId": 701, "status": "IN_PROGRESS", "isOutsideBeatPlan": false }
+```
+
+Status uses the authenticated employee's visits on the report date in the
+plan's timezone, preferring the latest open visit over the latest completed
+visit. An unlinked visit, including a Visit Plan visit without `beatPlanId`,
+is outside the Beat Plan. With no visit the status is `PENDING`, the ID is null,
+and `isOutsideBeatPlan` is false. Use `force: true` to bypass the cached result.

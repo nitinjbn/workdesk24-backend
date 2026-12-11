@@ -29,6 +29,7 @@ import {
 import type {
   ApplicableBeatPlanRow,
   CustomerRow,
+  CustomerVisitStatusRow,
   LastOrderRow,
   LastVisitRow,
   ScheduleMembershipRow,
@@ -260,6 +261,12 @@ export class BeatPlanService {
     private readonly reconciliation: BeatPlanReconciliationService = reconciliationService,
     private readonly cacheService: CacheServiceContract = cache
   ) {}
+
+  async validateVisitBeatPlan(hostId: number, beatPlanId: unknown, transaction: Transaction) {
+    const planId = id(beatPlanId, 'beatPlanId');
+    const plan = await this.repo.findPlan(hostId, planId, undefined, transaction);
+    if (!plan) throw fail('Beat Plan not found', 404);
+  }
 
   private requireActor(actor: BeatActor, write = false) {
     id(actor.hostId, 'hostId');
@@ -1428,7 +1435,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v1',
+      version: 'v2',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1636,10 +1643,25 @@ export class BeatPlanService {
       ...new Set([...scheduleCustomers.values()].flatMap((customers) => [...customers.keys()])),
     ].sort((first, second) => first - second);
 
-    const [latestOrders, latestVisits, userTimeZone] = await Promise.all([
+    const periods = new Map<number, { start: number; end: number }>();
+    for (const plan of applicableSchedules) {
+      const effectiveDate = reportDate ?? moment.tz(Date.now(), plan.timeZone).format('YYYY-MM-DD');
+      const day = moment.tz(effectiveDate, 'YYYY-MM-DD', true, plan.timeZone).startOf('day');
+      periods.set(Number(plan.scheduleId), {
+        start: day.unix(),
+        end: day.clone().add(1, 'day').unix(),
+      });
+    }
+    const periodValues = [...periods.values()];
+    const [latestOrders, latestVisits, userTimeZone, statusVisits] = await Promise.all([
       this.repo.latestOrders(actor.hostId, uniqueCustomerIds),
       this.repo.latestVisits(actor.hostId, uniqueCustomerIds),
       this.repo.userTimeZone(actor.hostId, actor.id),
+      this.repo.customerVisitsForStatus(
+        actor.hostId, actor.id, uniqueCustomerIds,
+        Math.min(...periodValues.map((period) => period.start)),
+        Math.max(...periodValues.map((period) => period.end))
+      ),
     ]);
     const visitIds = [...new Set(latestVisits.map((row) => Number(row.visitId)))];
     const feedbackRows: VisitFeedbackRow[] = await this.repo.latestVisitFeedbacks(
@@ -1651,6 +1673,13 @@ export class BeatPlanService {
     for (const row of latestOrders) ordersByCustomer.set(Number(row.customerId), row);
     const visitsByCustomer = new Map<number, LastVisitRow>();
     for (const row of latestVisits) visitsByCustomer.set(Number(row.customerId), row);
+    const statusVisitsByCustomer = new Map<number, CustomerVisitStatusRow[]>();
+    for (const row of statusVisits) {
+      const customerId = Number(row.customerId);
+      const visits = statusVisitsByCustomer.get(customerId) ?? [];
+      visits.push(row);
+      statusVisitsByCustomer.set(customerId, visits);
+    }
     const feedbackByVisit = new Map<number, VisitFeedbackRow>();
     for (const row of feedbackRows) {
       if (!feedbackByVisit.has(Number(row.visitId))) feedbackByVisit.set(Number(row.visitId), row);
@@ -1658,6 +1687,7 @@ export class BeatPlanService {
 
     const beatPlans = applicableSchedules.map((plan) => {
       const scheduleId = Number(plan.scheduleId);
+      const period = periods.get(scheduleId)!;
       const customers = [...(scheduleCustomers.get(scheduleId)?.values() ?? [])];
       const schedulePolygons = new Map<number, GeoJSONPolygon[]>();
       for (const areaId of areasBySchedule.get(scheduleId) ?? []) {
@@ -1680,6 +1710,10 @@ export class BeatPlanService {
           const visit = visitsByCustomer.get(customerId);
           const feedback = visit ? feedbackByVisit.get(Number(visit.visitId)) : undefined;
           const point = customerCoordinates(customer);
+          const dayVisits = (statusVisitsByCustomer.get(customerId) ?? []).filter((row) =>
+            Number(row.checkInTime) >= period.start && Number(row.checkInTime) < period.end
+          );
+          const statusVisit = dayVisits.find((row) => row.checkOutTime == null) ?? dayVisits[0];
           return {
             customerId,
             customerName: customer.customerName,
@@ -1697,6 +1731,13 @@ export class BeatPlanService {
             areaId: customer.areaId == null ? null : Number(customer.areaId),
             latitude: point?.latitude ?? null,
             longitude: point?.longitude ?? null,
+            visitStatus: statusVisit
+              ? {
+                  visitId: Number(statusVisit.visitId),
+                  status: statusVisit.checkOutTime == null ? 'IN_PROGRESS' : 'COMPLETED',
+                  isOutsideBeatPlan: statusVisit.beatPlanId == null,
+                }
+              : { visitId: null, status: 'PENDING', isOutsideBeatPlan: false },
             lastOrder: order
               ? {
                   orderId: Number(order.orderId),

@@ -14,6 +14,8 @@ const {
   validCoordinate,
 } = require('../../src/modules/staff/services/applicable-beat-plan-geo');
 const { BeatPlanService } = require('../../src/modules/staff/services/beat-plan.service');
+const { BeatPlanRepository } = require('../../src/modules/staff/repositories/beat-plan.repository');
+const { sequelize } = require('../../src/models');
 const { buildTenantCacheKey } = require('../../src/shared/cache');
 
 const squarePolygon = {
@@ -276,6 +278,7 @@ test('last order and visit times use employee timezone and include responsible u
         customerId: 100, visitId: 701, checkInTime, remarks: 'Visited',
         status: 'COMPLETED', userId: 56, userName: 'Field Visitor',
       }],
+      customerVisitsForStatus: async () => [],
       userTimeZone: async () => 'America/Los_Angeles',
       latestVisitFeedbacks: async () => [],
     },
@@ -308,6 +311,95 @@ test('last order and visit times use employee timezone and include responsible u
     moment.tz(checkInTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
   assert.equal(customer.lastVisit.userId, 56);
   assert.equal(customer.lastVisit.userName, 'Field Visitor');
+});
+
+test('visit status query scopes host, employee, customers and check-in date', async (t) => {
+  const query = t.mock.method(sequelize, 'query', async () => []);
+  await new BeatPlanRepository().customerVisitsForStatus(7, 42, [100, 101], 10, 20);
+  const [sql, options] = query.mock.calls[0].arguments;
+  assert.match(sql, /hostId = :hostId AND userId = :userId AND isDeleted = 0/);
+  assert.match(sql, /customerId IN \(:customerIds\)/);
+  assert.match(sql, /checkInTime >= :start AND checkInTime < :end/);
+  assert.match(sql, /ORDER BY checkInTime DESC, id DESC/);
+  assert.deepEqual(options.replacements, {
+    hostId: 7, userId: 42, customerIds: [100, 101], start: 10, end: 20,
+  });
+  await new BeatPlanRepository().customerVisitsForStatus(7, 42, [], 10, 20);
+  assert.equal(query.mock.callCount(), 1);
+});
+
+test('customer statuses use employee and plan-local day, prioritize open visits, and refresh on force', async () => {
+  const zone = 'America/New_York';
+  const reportDate = '2026-03-08';
+  const day = moment.tz(reportDate, 'YYYY-MM-DD', zone).startOf('day');
+  const start = day.unix();
+  const end = day.clone().add(1, 'day').unix();
+  const visits = [
+    { hostId: 7, userId: 42, customerId: 102, visitId: 12, checkInTime: start + 300, checkOutTime: null, beatPlanId: 5 },
+    { hostId: 7, userId: 42, customerId: 103, visitId: 13, checkInTime: start + 400, checkOutTime: start + 450, beatPlanId: 5 },
+    { hostId: 7, userId: 42, customerId: 103, visitId: 22, checkInTime: start + 350, checkOutTime: start + 360, beatPlanId: null },
+    { hostId: 7, userId: 42, customerId: 104, visitId: 14, checkInTime: start + 500, checkOutTime: null, beatPlanId: null },
+    { hostId: 7, userId: 42, customerId: 105, visitId: 15, checkInTime: start + 600, checkOutTime: start + 700, beatPlanId: null, visitPlanId: 501 },
+    { hostId: 7, userId: 42, customerId: 106, visitId: 16, checkInTime: start + 900, checkOutTime: start + 950, beatPlanId: 5 },
+    { hostId: 7, userId: 42, customerId: 106, visitId: 17, checkInTime: start + 800, checkOutTime: null, beatPlanId: 5 },
+    { hostId: 7, userId: 42, customerId: 106, visitId: 18, checkInTime: start + 700, checkOutTime: null, beatPlanId: null },
+    { hostId: 7, userId: 99, customerId: 101, visitId: 19, checkInTime: start + 100, checkOutTime: null, beatPlanId: 5 },
+    { hostId: 8, userId: 42, customerId: 101, visitId: 20, checkInTime: start + 100, checkOutTime: null, beatPlanId: 5 },
+    { hostId: 7, userId: 42, customerId: 101, visitId: 21, checkInTime: start - 1, checkOutTime: null, beatPlanId: 5 },
+  ];
+  let queries = 0;
+  let cached = { reportDate, beatPlans: [{ stale: true }] };
+  const service = new BeatPlanService({
+    applicablePlans: async () => [{
+      beatPlanId: 5, beatPlanName: 'Route', assignedUserId: 42, selectionType: 'CUSTOMER',
+      timeZone: zone, scheduleId: 50, recurrenceType: 'WEEKLY', dayOfWeek: 7,
+      intervalDays: null, startDate: start, endDate: null, scheduledTime: null,
+    }],
+    scheduleRevisions: async () => [],
+    scheduleCustomerMemberships: async () => [101, 102, 103, 104, 105, 106].map((customerId) => ({ scheduleId: 50, customerId })),
+    scheduleAreaMemberships: async () => [],
+    eligibleCustomers: async () => [101, 102, 103, 104, 105, 106].map((id) => ({
+      id, customerName: String(id), areaId: null, latitude: null, longitude: null,
+    })),
+    scheduleAreasWithPolygons: async () => [],
+    latestOrders: async () => [],
+    latestVisits: async () => [],
+    latestVisitFeedbacks: async () => [],
+    userTimeZone: async () => null,
+    customerVisitsForStatus: async (hostId, userId, customerIds, from, to) => {
+      queries += 1;
+      assert.equal(from, start);
+      assert.equal(to, end);
+      return visits.filter((v) => v.hostId === hostId && v.userId === userId &&
+        customerIds.includes(v.customerId) && v.checkInTime >= from && v.checkInTime < to)
+        .sort((a, b) => b.checkInTime - a.checkInTime || b.visitId - a.visitId);
+    },
+  }, async () => ({
+    timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm',
+    dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }), undefined, undefined, {
+    get: async () => cached,
+    set: async (_key, value) => { cached = value; return true; },
+  });
+  const actor = { id: 42, hostId: 7, scope: 'app', isAdmin: false };
+  const request = { reportDate, latitude: 28.6, longitude: 77.2 };
+  assert.equal((await service.applicableCustomers(actor, request)).beatPlans[0].stale, true);
+  assert.equal(queries, 0);
+  const fresh = await service.applicableCustomers(actor, { ...request, force: true });
+  assert.equal(fresh.cache, false);
+  assert.equal(queries, 1);
+  const byId = new Map(fresh.beatPlans[0].customers.map((customer) => [customer.customerId, customer.visitStatus]));
+  assert.deepEqual(byId.get(101), { visitId: null, status: 'PENDING', isOutsideBeatPlan: false });
+  assert.deepEqual(byId.get(102), { visitId: 12, status: 'IN_PROGRESS', isOutsideBeatPlan: false });
+  assert.deepEqual(byId.get(103), { visitId: 13, status: 'COMPLETED', isOutsideBeatPlan: false });
+  assert.deepEqual(byId.get(104), { visitId: 14, status: 'IN_PROGRESS', isOutsideBeatPlan: true });
+  assert.deepEqual(byId.get(105), { visitId: 15, status: 'COMPLETED', isOutsideBeatPlan: true });
+  assert.deepEqual(byId.get(106), { visitId: 17, status: 'IN_PROGRESS', isOutsideBeatPlan: false });
+  visits[0].checkOutTime = start + 350;
+  assert.equal((await service.applicableCustomers(actor, request)).cache, true);
+  const refreshed = await service.applicableCustomers(actor, { ...request, force: true });
+  assert.equal(refreshed.beatPlans[0].customers.find((c) => c.customerId === 102).visitStatus.status, 'COMPLETED');
+  assert.equal(queries, 2);
 });
 
 test('applicableCustomers requires valid latitude and longitude', async () => {

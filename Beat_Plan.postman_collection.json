@@ -285,7 +285,7 @@
             "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"reportDate\": \"2026-12-10\",\n  \"latitude\": 28.6139,\n  \"longitude\": 77.2090,\n  \"force\": false\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{BASE_URL}}/api/v1/app/beat-plans/customers", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "beat-plans", "customers"] },
-            "description": "Returns eligible customers for applicable Beat Plan schedules, with latest orders, latest visits and latest feedback."
+            "description": "Returns eligible customers for applicable Beat Plan schedules, with latest orders, latest visits and latest feedback. Each customer includes visitStatus, for example {\"visitId\":701,\"status\":\"IN_PROGRESS\",\"isOutsideBeatPlan\":false}; PENDING has a null visitId and false indicator. Use force:true to bypass the cached response and refresh statuses."
           },
           "response": []
         },
