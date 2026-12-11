@@ -782,6 +782,7 @@ export class ReportService {
 
   private isEmployeePerformanceSortBy(value: string): value is EmployeePerformanceSortBy {
     return [
+      'customersCreated',
       'totalVisits',
       'totalOrders',
       'orderAmount',

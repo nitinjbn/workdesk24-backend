@@ -133,7 +133,10 @@ test('employee performance sorts employees by requested metric and direction', a
     { userId: 47, totalVisits: 15 },
     { userId: 48, totalVisits: 4 },
   ];
-  employeePerformanceRepository.getCustomerCreations = async () => [];
+  employeePerformanceRepository.getCustomerCreations = async () => [
+    { userId: 47, customersCreated: 3 },
+    { userId: 48, customersCreated: 10 },
+  ];
   t.after(() => {
     hostSettingsUtil.getHostDateTimeSettings = originals.settings;
     employeePerformanceRepository.teamExists = originals.teamExists;
@@ -157,9 +160,26 @@ test('employee performance sorts employees by requested metric and direction', a
     },
     { hostId: 42 }
   );
+  const customersDescending = await reportService.getEmployeePerformanceReport(
+    {
+      filters: { startDate: '2026-12-01', endDate: '2026-12-09' },
+      sortBy: 'customersCreated',
+      sortOrder: 'DESC',
+    },
+    { hostId: 42 }
+  );
+  const customersAscending = await reportService.getEmployeePerformanceReport(
+    {
+      filters: { startDate: '2026-12-01', endDate: '2026-12-09' },
+      sort: { by: 'customersCreated', order: 'asc' },
+    },
+    { hostId: 42 }
+  );
 
   assert.deepEqual(descending.employees.map((employee) => employee.userId), [47, 48]);
   assert.deepEqual(ascending.employees.map((employee) => employee.userId), [48, 47]);
+  assert.deepEqual(customersDescending.employees.map((employee) => employee.userId), [48, 47]);
+  assert.deepEqual(customersAscending.employees.map((employee) => employee.userId), [47, 48]);
 });
 
 test('download returns all employees without pagination metadata', async (t) => {

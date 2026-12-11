@@ -2370,7 +2370,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "reports", "getEmployeePerformance"]
                 },
-                "description": "Returns employee performance totals as JSON. Sort by totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
+                "description": "Returns employee performance totals as JSON. Sort by customersCreated, totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
               },
               "response": []
             }

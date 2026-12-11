@@ -399,6 +399,7 @@ export interface EmployeePerformanceReportPayload extends ReportPaginationParams
 }
 
 export type EmployeePerformanceSortBy =
+  | 'customersCreated'
   | 'totalVisits'
   | 'totalOrders'
   | 'orderAmount'
