@@ -212,7 +212,7 @@ test('cache hit returns cache true', async () => {
   assert.equal(result.cache, true);
 });
 
-test('applicable customers returns intervals from effective revisions and fallback schedules', async () => {
+test('applicable customers returns recurrence details from effective revisions and fallback schedules', async () => {
   const zone = 'Asia/Kolkata';
   const day = (value) => moment.tz(value, 'YYYY-MM-DD', true, zone).startOf('day').unix();
   const schedule = (scheduleId, recurrenceType, dayOfWeek, intervalDays) => ({
@@ -227,6 +227,8 @@ test('applicable customers returns intervals from effective revisions and fallba
       schedule(50, 'INTERVAL', null, 5),
       schedule(51, 'INTERVAL', null, '3'),
       schedule(52, 'INTERVAL', null, 5),
+      schedule(53, 'WEEKLY', '4', null),
+      ...Array.from({ length: 7 }, (_, index) => schedule(60 + index, 'WEEKLY', index + 1, null)),
     ],
     scheduleRevisions: async () => [
       { id: 1, scheduleId: 50, effectiveDate: day('2026-12-01'), recurrenceType: 'INTERVAL', intervalDays: 3 },
@@ -253,17 +255,32 @@ test('applicable customers returns intervals from effective revisions and fallba
   const actor = { id: 42, hostId: 7, scope: 'app', isAdmin: false };
   const request = { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2 };
   const fresh = await service.applicableCustomers(actor, request);
-  assert.deepEqual(fresh.beatPlans.map(({ scheduleId, frequency, intervalDays }) =>
+  assert.deepEqual(fresh.beatPlans.filter(({ scheduleId }) => scheduleId < 60).map(({ scheduleId, frequency, intervalDays }) =>
     ({ scheduleId, frequency, intervalDays })), [
     { scheduleId: 50, frequency: 'INTERVAL', intervalDays: 3 },
     { scheduleId: 51, frequency: 'INTERVAL', intervalDays: 3 },
     { scheduleId: 52, frequency: 'WEEKLY', intervalDays: undefined },
+    { scheduleId: 53, frequency: 'WEEKLY', intervalDays: undefined },
   ]);
   assert.equal('intervalDays' in fresh.beatPlans[2], false);
-  assert.match(keys[0], /v3/);
+  assert.equal(fresh.beatPlans[2].dayOfWeek, 4);
+  assert.equal(fresh.beatPlans[2].dayName, 'Thursday');
+  assert.equal(fresh.beatPlans[3].dayOfWeek, 4);
+  assert.equal(fresh.beatPlans[3].dayName, 'Thursday');
+  assert.equal('dayOfWeek' in fresh.beatPlans[0], false);
+  assert.equal('dayName' in fresh.beatPlans[0], false);
+  assert.match(keys[0], /v5/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  for (let index = 0; index < names.length; index += 1) {
+    const reportDate = moment.utc('2026-12-07').add(index, 'days').format('YYYY-MM-DD');
+    const result = await service.applicableCustomers(actor, { ...request, reportDate });
+    const plan = result.beatPlans.find(({ scheduleId }) => scheduleId === 60 + index);
+    assert.equal(plan.dayOfWeek, index + 1);
+    assert.equal(plan.dayName, names[index]);
+  }
 });
 
 test('force must be boolean when provided', async () => {

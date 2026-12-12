@@ -222,6 +222,9 @@ customer, for example:
 Each returned Beat Plan includes its `frequency` for the report date. When
 `frequency` is `INTERVAL`, it also includes the numeric `intervalDays` for
 that date's effective schedule revision; weekly plans omit `intervalDays`.
+When `frequency` is `WEEKLY`, it includes numeric `dayOfWeek` from the effective
+revision (Monday is 1 and Sunday is 7) and the English `dayName`, such as
+`"Thursday"`; interval plans omit both fields.
 
 Status uses the authenticated employee's visits on the report date in the
 plan's timezone, preferring the latest open visit over the latest completed
