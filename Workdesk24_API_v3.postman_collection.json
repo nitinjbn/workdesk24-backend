@@ -1164,7 +1164,7 @@
               "host": ["{{BASE_URL}}"],
               "path": ["api", "v1", "app", "orders", "share"]
             },
-            "description": "Generate TEXT or PDF order sharing content. format is optional and defaults to TEXT."
+            "description": "Generate TEXT or PDF order sharing content. format is optional and defaults to TEXT. PDF responses use the saved order number as the attachment filename (unsafe filename characters are replaced); orders without a usable number fall back to ORD-{orderId}.pdf."
           },
           "response": []
         },

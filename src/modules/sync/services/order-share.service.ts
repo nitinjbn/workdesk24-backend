@@ -166,11 +166,16 @@ export class OrderShareService {
       displayHeaderFooter: false,
     });
 
+    const fileName = (order.orderNumber ?? '')
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/^\.+/, '') || `ORD-${params.orderId}`;
+
     return {
       format: 'PDF',
       orderId: params.orderId,
       pdf,
-      fileName: `ORD-${params.orderId}.pdf`,
+      fileName: `${fileName}.pdf`,
     };
   }
 }

@@ -6,6 +6,9 @@ const { generateOrderText } = require('../../src/modules/sync/templates/order-te
 const { generateOrderPdfHtml } = require('../../src/modules/sync/templates/order-pdf.template');
 const orderShareController = require('../../src/modules/sync/controllers/order-share.controller').default;
 const orderShareService = require('../../src/modules/sync/services/order-share.service').default;
+const orderShareRepository = require('../../src/modules/sync/repositories/order-share.repository').default;
+const hostSettings = require('../../src/shared/utils/host-settings.util');
+const pdfService = require('../../src/shared/services/pdf.service').default;
 
 const template = {
   text: {
@@ -215,4 +218,40 @@ test('controller defaults missing format to TEXT and ignores client host/user', 
   assert.equal(response.success, true);
   assert.equal(response.data.format, 'TEXT');
   assert.equal(response.data.shareText, 'WorkDesk24');
+});
+
+test('PDF attachment filename uses the saved order number with a safe fallback', async (t) => {
+  let savedNumber = 'ORD-42';
+  t.mock.method(orderShareRepository, 'findAuthorizedOrder', async () => ({
+    get orderNumber() { return savedNumber; },
+    toJSON: () => ({ ...order, orderNumber: savedNumber, products: [] }),
+  }));
+  t.mock.method(orderShareRepository, 'findTemplate', async () => null);
+  t.mock.method(hostSettings, 'getHostSettingsValues', async () => ({}));
+  const pdf = Buffer.from('%PDF-1.7');
+  t.mock.method(pdfService, 'generate', async () => pdf);
+
+  for (const [number, expected] of [
+    ['ORD-42', 'ORD-42.pdf'],
+    ['ACME/2026/42', 'ACME_2026_42.pdf'],
+    ['bad"\r\nname', 'bad___name.pdf'],
+    [null, 'ORD-2.pdf'],
+    ['...', 'ORD-2.pdf'],
+  ]) {
+    savedNumber = number;
+    const headers = {};
+    let response;
+    await orderShareController.share(
+      { body: { orderId: 2, format: 'PDF' }, user: { hostId: 42, id: 7 } },
+      {
+        status: () => {},
+        setHeader: (name, value) => { headers[name] = value; },
+        send: (body) => { response = body; },
+      },
+      (error) => { throw error; }
+    );
+    assert.equal(headers['Content-Type'], 'application/pdf');
+    assert.equal(headers['Content-Disposition'], `attachment; filename="${expected}"`);
+    assert.equal(response, pdf);
+  }
 });
