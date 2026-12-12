@@ -230,6 +230,8 @@ that date's effective schedule revision; weekly plans omit `intervalDays`.
 When `frequency` is `WEEKLY`, it includes numeric `dayOfWeek` from the effective
 revision (Monday is 1 and Sunday is 7) and the English `dayName`, such as
 `"Thursday"`; interval plans omit both fields.
+Each schedule also has `areaName`, a comma-separated string of its assigned,
+enabled, non-deleted area names. Schedules without assigned areas return `""`.
 
 When a customer's `lastVisit.feedback` exists, its `mediaUrl` contains the
 feedback attachment URL or `null` if there is no attachment.

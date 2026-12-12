@@ -1435,7 +1435,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v6',
+      version: 'v8',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1600,11 +1600,16 @@ export class BeatPlanService {
       membershipsBySchedule.set(scheduleId, set);
     }
     const areasBySchedule = new Map<number, Set<number>>();
+    const areaNamesBySchedule = new Map<number, Map<number, string>>();
     for (const membership of areaMemberships) {
       const scheduleId = Number(membership.scheduleId);
+      const areaId = Number(membership.areaId);
       const set = areasBySchedule.get(scheduleId) ?? new Set<number>();
-      set.add(Number(membership.areaId));
+      set.add(areaId);
       areasBySchedule.set(scheduleId, set);
+      const names = areaNamesBySchedule.get(scheduleId) ?? new Map<number, string>();
+      names.set(areaId, membership.areaName);
+      areaNamesBySchedule.set(scheduleId, names);
     }
 
     const scheduleCustomers = new Map<number, Map<number, CustomerRow>>();
@@ -1709,6 +1714,7 @@ export class BeatPlanService {
         beatPlanId: Number(plan.beatPlanId),
         beatPlanName: plan.beatPlanName,
         scheduleId,
+        areaName: [...(areaNamesBySchedule.get(scheduleId)?.values() ?? [])].join(', '),
         frequency: plan.recurrenceType,
         ...(plan.recurrenceType === 'INTERVAL' ? { intervalDays: Number(plan.intervalDays) } : {}),
         ...(plan.recurrenceType === 'WEEKLY'

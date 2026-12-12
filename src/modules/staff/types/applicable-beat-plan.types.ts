@@ -21,6 +21,12 @@ export interface ScheduleMembershipRow {
   areaId: number | string;
 }
 
+export interface ScheduleAreaMembershipRow {
+  scheduleId: number | string;
+  areaId: number | string;
+  areaName: string;
+}
+
 export interface CustomerRow {
   id: number | string;
   customerName: string;

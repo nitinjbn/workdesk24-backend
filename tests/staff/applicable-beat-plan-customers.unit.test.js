@@ -229,6 +229,7 @@ test('applicable customers returns recurrence details from effective revisions a
       schedule(52, 'INTERVAL', null, 5),
       schedule(53, 'WEEKLY', '4', null),
       ...Array.from({ length: 7 }, (_, index) => schedule(60 + index, 'WEEKLY', index + 1, null)),
+      ...[70, 71, 72].map((id) => ({ ...schedule(id, 'WEEKLY', 4, null), selectionType: 'AREA' })),
     ],
     scheduleRevisions: async () => [
       { id: 1, scheduleId: 50, effectiveDate: day('2026-12-01'), recurrenceType: 'INTERVAL', intervalDays: 3 },
@@ -236,7 +237,15 @@ test('applicable customers returns recurrence details from effective revisions a
       { id: 3, scheduleId: 52, effectiveDate: day('2026-12-01'), recurrenceType: 'WEEKLY', dayOfWeek: 4 },
     ],
     scheduleCustomerMemberships: async () => [],
-    scheduleAreaMemberships: async () => [],
+    scheduleAreaMemberships: async (hostId, scheduleIds) => {
+      assert.equal(hostId, 7);
+      assert.deepEqual(scheduleIds, [70, 71, 72]);
+      return [
+        { scheduleId: 70, areaId: 3, areaName: 'North' },
+        { scheduleId: 70, areaId: 4, areaName: 'South' },
+        { scheduleId: 71, areaId: 4, areaName: 'South' },
+      ];
+    },
     eligibleCustomers: async () => [],
     scheduleAreasWithPolygons: async () => [],
     latestOrders: async () => [],
@@ -269,7 +278,15 @@ test('applicable customers returns recurrence details from effective revisions a
   assert.equal(fresh.beatPlans[3].dayName, 'Thursday');
   assert.equal('dayOfWeek' in fresh.beatPlans[0], false);
   assert.equal('dayName' in fresh.beatPlans[0], false);
-  assert.match(keys[0], /v6/);
+  assert.equal(fresh.beatPlans[0].areaName, '');
+  assert.equal('areaNames' in fresh.beatPlans[0], false);
+  assert.deepEqual(fresh.beatPlans.filter(({ scheduleId }) => scheduleId >= 70)
+    .map(({ scheduleId, areaName }) => ({ scheduleId, areaName })), [
+    { scheduleId: 70, areaName: 'North, South' },
+    { scheduleId: 71, areaName: 'South' },
+    { scheduleId: 72, areaName: '' },
+  ]);
+  assert.match(keys[0], /v8/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);
@@ -281,6 +298,21 @@ test('applicable customers returns recurrence details from effective revisions a
     assert.equal(plan.dayOfWeek, index + 1);
     assert.equal(plan.dayName, names[index]);
   }
+});
+
+test('schedule area memberships include active tenant-scoped area names', async (t) => {
+  const query = t.mock.method(sequelize, 'query', async () => []);
+  await new BeatPlanRepository().scheduleAreaMemberships(7, [70, 71]);
+  const [sql, options] = query.mock.calls[0].arguments;
+  assert.match(sql, /area\.name AS areaName/);
+  assert.match(sql, /area\.hostId = mapping\.hostId/);
+  assert.match(sql, /area\.isEnabled = 1/);
+  assert.match(sql, /area\.isDeleted = 0/);
+  assert.match(sql, /mapping\.hostId = :hostId/);
+  assert.match(sql, /mapping\.isDeleted = 0/);
+  assert.deepEqual(options.replacements, { hostId: 7, scheduleIds: [70, 71] });
+  await new BeatPlanRepository().scheduleAreaMemberships(7, []);
+  assert.equal(query.mock.callCount(), 1);
 });
 
 test('force must be boolean when provided', async () => {

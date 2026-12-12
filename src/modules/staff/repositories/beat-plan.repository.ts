@@ -21,6 +21,7 @@ import type {
   CustomerVisitStatusRow,
   LastOrderRow,
   LastVisitRow,
+  ScheduleAreaMembershipRow,
   ScheduleMembershipRow,
   VisitFeedbackRow,
 } from '../types/applicable-beat-plan.types';
@@ -499,10 +500,10 @@ export class BeatPlanRepository {
   }
 
   scheduleAreaMemberships(hostId: number, scheduleIds: number[]) {
-    if (scheduleIds.length === 0) return Promise.resolve([] as ScheduleMembershipRow[]);
-    return sequelize.query<ScheduleMembershipRow>(
+    if (scheduleIds.length === 0) return Promise.resolve([] as ScheduleAreaMembershipRow[]);
+    return sequelize.query<ScheduleAreaMembershipRow>(
       `
-      SELECT mapping.scheduleId, mapping.areaId
+      SELECT mapping.scheduleId, mapping.areaId, area.name AS areaName
       FROM wd_beat_plan_areas AS mapping
       INNER JOIN wd_areas AS area
         ON area.hostId = mapping.hostId
