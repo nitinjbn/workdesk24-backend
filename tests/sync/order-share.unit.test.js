@@ -93,6 +93,56 @@ test('generates escaped PDF HTML and omits unsafe logo URLs', () => {
   assert.match(html, /thead/);
 });
 
+test('PDF links valid customer coordinates to Google Maps', () => {
+  const data = {
+    ...order,
+    customer: { ...order.customer, latitude: '28.61390000', longitude: '77.20900000' },
+  };
+  const html = generateOrderPdfHtml(data, template);
+  assert.match(html, /href="https:\/\/www\.google\.com\/maps\/search\/\?api=1&amp;query=28\.6139%2C77\.209">View on Google Maps<\/a>/);
+  const zero = generateOrderPdfHtml({
+    ...data, customer: { latitude: 0, longitude: 0 },
+  }, template);
+  assert.match(zero, /query=0%2C0/);
+
+  const hidden = generateOrderPdfHtml(data, {
+    ...template, pdf: { ...template.pdf, customer: { visible: false } },
+  });
+  assert.doesNotMatch(hidden, /View on Google Maps/);
+});
+
+test('PDF omits the map link for missing or invalid coordinates', () => {
+  for (const [latitude, longitude] of [
+    [null, 77], [28, undefined], ['', 77], ['28" onmouseover="x', 77],
+    [91, 77], [28, 181], [NaN, 77], [28, Infinity],
+  ]) {
+    const html = generateOrderPdfHtml({
+      ...order, customer: { latitude, longitude },
+    }, template);
+    assert.doesNotMatch(html, /View on Google Maps/);
+  }
+});
+
+test('PDF map link respects configured visibility, label, and field order', () => {
+  const data = {
+    ...order,
+    customer: { ...order.customer, latitude: '28.6139', longitude: '77.209' },
+  };
+  const fields = [
+    { field: 'mapLink', label: 'Find <customer>', visible: true },
+    { field: 'name', label: 'Customer', visible: true },
+  ];
+  const configured = {
+    ...template, pdf: { ...template.pdf, customer: { fields } },
+  };
+  const html = generateOrderPdfHtml(data, configured);
+  assert.match(html, /href="https:\/\/www\.google\.com\/maps\/search\/\?api=1&amp;query=28\.6139%2C77\.209">Find &lt;customer&gt;<\/a>/);
+  assert.ok(html.indexOf('Find &lt;customer&gt;') < html.indexOf('<strong>Customer:</strong>'));
+
+  fields[0].visible = false;
+  assert.doesNotMatch(generateOrderPdfHtml(data, configured), /google\.com\/maps/);
+});
+
 test('TEXT and PDF subtotal use saved MRP and quantity, not tax-inclusive totals', () => {
   const summary = {
     fields: [

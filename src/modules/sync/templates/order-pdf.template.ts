@@ -28,6 +28,8 @@ interface PdfOrderData {
     stateName?: string;
     postalCode?: string;
     gstNumber?: string;
+    latitude?: number | string | null;
+    longitude?: number | string | null;
   };
   orderProducts?: Array<{
     productName?: string;
@@ -48,6 +50,14 @@ const formatDate = (value: unknown): string => {
     month: 'short',
     year: 'numeric',
   });
+};
+
+const coordinate = (value: number | string | null | undefined, limit: number): number | null => {
+  if (value == null || (typeof value === 'string' && !/^[+-]?\d+(\.\d+)?$/.test(value.trim()))) {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && Math.abs(parsed) <= limit ? parsed : null;
 };
 
 export function generateOrderPdfHtml(
@@ -89,11 +99,22 @@ export function generateOrderPdfHtml(
     address,
     gstNumber: customer?.gstNumber ?? '',
   };
+  const latitude = coordinate(customer?.latitude, 90);
+  const longitude = coordinate(customer?.longitude, 180);
+  // Existing templates without a map field retain the previously displayed link.
+  const fieldsWithMap = customerFields.some((field) => field.field === 'mapLink')
+    ? customerFields
+    : [...customerFields, { field: 'mapLink', visible: true }];
   const customerRows = config.customer?.visible === false
     ? ''
-    : customerFields
+    : fieldsWithMap
       .filter((field) => field.visible !== false)
       .map((field) => {
+        if (field.field === 'mapLink') {
+          if (latitude === null || longitude === null) return '';
+          const query = encodeURIComponent(`${latitude},${longitude}`);
+          return `<div class="detail"><a href="https://www.google.com/maps/search/?api=1&amp;query=${query}">${escapeHtml(field.label || 'View on Google Maps')}</a></div>`;
+        }
         const value = customerValues[field.field];
         return value
           ? `<div class="detail"><strong>${escapeHtml(field.label || customerLabels[field.field] || field.field)}:</strong> ${escapeHtml(value)}</div>`
