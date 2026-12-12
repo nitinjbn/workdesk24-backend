@@ -212,6 +212,60 @@ test('cache hit returns cache true', async () => {
   assert.equal(result.cache, true);
 });
 
+test('applicable customers returns intervals from effective revisions and fallback schedules', async () => {
+  const zone = 'Asia/Kolkata';
+  const day = (value) => moment.tz(value, 'YYYY-MM-DD', true, zone).startOf('day').unix();
+  const schedule = (scheduleId, recurrenceType, dayOfWeek, intervalDays) => ({
+    beatPlanId: scheduleId, beatPlanName: 'Route', assignedUserId: 42, selectionType: 'CUSTOMER',
+    timeZone: zone, scheduleId, recurrenceType, dayOfWeek, intervalDays,
+    startDate: day('2026-12-01'), endDate: null, scheduledTime: null,
+  });
+  const stored = new Map();
+  const keys = [];
+  const service = new BeatPlanService({
+    applicablePlans: async () => [
+      schedule(50, 'INTERVAL', null, 5),
+      schedule(51, 'INTERVAL', null, '3'),
+      schedule(52, 'INTERVAL', null, 5),
+    ],
+    scheduleRevisions: async () => [
+      { id: 1, scheduleId: 50, effectiveDate: day('2026-12-01'), recurrenceType: 'INTERVAL', intervalDays: 3 },
+      { id: 2, scheduleId: 50, effectiveDate: day('2026-12-11'), recurrenceType: 'INTERVAL', intervalDays: 5 },
+      { id: 3, scheduleId: 52, effectiveDate: day('2026-12-01'), recurrenceType: 'WEEKLY', dayOfWeek: 4 },
+    ],
+    scheduleCustomerMemberships: async () => [],
+    scheduleAreaMemberships: async () => [],
+    eligibleCustomers: async () => [],
+    scheduleAreasWithPolygons: async () => [],
+    latestOrders: async () => [],
+    latestVisits: async () => [],
+    userTimeZone: async () => null,
+    customerVisitsForStatus: async () => [],
+    latestVisitFeedbacks: async () => [],
+  }, async () => ({
+    timeZone: zone, dateTimeFormat: 'YYYY-MM-DD HH:mm',
+    dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }), undefined, undefined, {
+    get: async (key) => { keys.push(key); return stored.get(key) ?? null; },
+    set: async (key, value) => { stored.set(key, value); return true; },
+  });
+
+  const actor = { id: 42, hostId: 7, scope: 'app', isAdmin: false };
+  const request = { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2 };
+  const fresh = await service.applicableCustomers(actor, request);
+  assert.deepEqual(fresh.beatPlans.map(({ scheduleId, frequency, intervalDays }) =>
+    ({ scheduleId, frequency, intervalDays })), [
+    { scheduleId: 50, frequency: 'INTERVAL', intervalDays: 3 },
+    { scheduleId: 51, frequency: 'INTERVAL', intervalDays: 3 },
+    { scheduleId: 52, frequency: 'WEEKLY', intervalDays: undefined },
+  ]);
+  assert.equal('intervalDays' in fresh.beatPlans[2], false);
+  assert.match(keys[0], /v3/);
+  const cached = await service.applicableCustomers(actor, request);
+  assert.equal(cached.cache, true);
+  assert.deepEqual(cached.beatPlans, fresh.beatPlans);
+});
+
 test('force must be boolean when provided', async () => {
   const service = new BeatPlanService(
     {},

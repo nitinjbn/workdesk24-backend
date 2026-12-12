@@ -1435,7 +1435,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v2',
+      version: 'v3',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1534,8 +1534,13 @@ export class BeatPlanService {
           : [fallbackRevision],
         reportDay
       );
-      if (revision && isBeatCycle(reportDay, Number(plan.startDate), plan.timeZone, revision))
-        applicableSchedules.push(plan);
+      if (revision && isBeatCycle(reportDay, Number(plan.startDate), plan.timeZone, revision)) {
+        applicableSchedules.push({
+          ...plan,
+          recurrenceType: revision.recurrenceType,
+          intervalDays: revision.intervalDays == null ? null : Number(revision.intervalDays),
+        });
+      }
     }
 
     if (applicableSchedules.length === 0) {
@@ -1704,6 +1709,7 @@ export class BeatPlanService {
         beatPlanName: plan.beatPlanName,
         scheduleId,
         frequency: plan.recurrenceType,
+        ...(plan.recurrenceType === 'INTERVAL' ? { intervalDays: Number(plan.intervalDays) } : {}),
         customers: ordered.map((customer) => {
           const customerId = Number(customer.id);
           const order = ordersByCustomer.get(customerId);

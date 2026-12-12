@@ -219,6 +219,10 @@ customer, for example:
 { "visitId": 701, "status": "IN_PROGRESS", "isOutsideBeatPlan": false }
 ```
 
+Each returned Beat Plan includes its `frequency` for the report date. When
+`frequency` is `INTERVAL`, it also includes the numeric `intervalDays` for
+that date's effective schedule revision; weekly plans omit `intervalDays`.
+
 Status uses the authenticated employee's visits on the report date in the
 plan's timezone, preferring the latest open visit over the latest completed
 visit. An unlinked visit, including a Visit Plan visit without `beatPlanId`,

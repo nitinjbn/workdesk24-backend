@@ -676,7 +676,11 @@ export class BeatPlanRepository {
   }
 
   customerVisitsForStatus(
-    hostId: number, userId: number, customerIds: number[], start: number, end: number
+    hostId: number,
+    userId: number,
+    customerIds: number[],
+    start: number,
+    end: number
   ) {
     if (customerIds.length === 0) return Promise.resolve([] as CustomerVisitStatusRow[]);
     return sequelize.query<CustomerVisitStatusRow>(
