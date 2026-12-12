@@ -2,6 +2,7 @@ import 'dotenv/config';
 import app from './app';
 import { initializeDatabase, getDatabaseStatus } from './models/index';
 import { logger } from './config/database';
+import pdfService from './shared/services/pdf.service';
 
 import sequelizePkg from 'sequelize/package.json';
 import mysql2Pkg from 'mysql2/package.json';
@@ -90,6 +91,7 @@ async function startServer() {
         logger.info('HTTP server closed');
 
         try {
+          await pdfService.shutdown();
           // Database connection manager handles its own graceful shutdown
           // via process signal handlers
           logger.info('Shutdown complete');

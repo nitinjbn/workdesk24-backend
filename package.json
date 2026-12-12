@@ -36,7 +36,8 @@
     "test:team-rules:mysql": "node --test --require ts-node/register/transpile-only tests/auth/team-assignment-rules.mysql.integration.test.js",
     "test:team-eligibility": "node --test --require ts-node/register/transpile-only tests/auth/assignment-eligibility.unit.test.js",
     "test:team-eligibility:mysql": "node --test --require ts-node/register/transpile-only tests/auth/assignment-eligibility.mysql.integration.test.js",
-    "manualRun": "nodemon dist/server.production.js"
+    "manualRun": "nodemon dist/server.production.js",
+    "test:order-share": "node --test --require ts-node/register/transpile-only tests/sync/order-share.unit.test.js"
   },
   "keywords": [
     "express",
@@ -69,6 +70,7 @@
     "mysql2": "^3.11.0",
     "nodemailer": "^8.0.10",
     "openai": "^7.5.0",
+    "puppeteer": "^26.1.0",
     "sequelize": "^6.37.3",
     "validator": "^13.15.35",
     "winston": "^3.19.0",

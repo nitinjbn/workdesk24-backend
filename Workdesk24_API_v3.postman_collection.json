@@ -1147,6 +1147,28 @@
           ]
         },
         {
+          "name": "Share Order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text" },
+              { "key": "Accept", "value": "application/json, application/pdf", "type": "text" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": 2,\n  \"format\": \"TEXT\"\n}"
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/app/orders/share",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "app", "orders", "share"]
+            },
+            "description": "Generate TEXT or PDF order sharing content. format is optional and defaults to TEXT."
+          },
+          "response": []
+        },
+        {
           "name": "Sync",
           "description": "Data synchronization endpoints for Android app",
           "item": [

@@ -15,6 +15,7 @@ import visitsRoutes from './visits.routes';
 import beatPlanRoutes from './beat-plans.routes';
 import teamsRoutes from './teams.routes';
 import areasRoutes from './areas.routes';
+import orderShareController from '../../../modules/sync/controllers/order-share.controller';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -77,6 +78,7 @@ router.post('/sync/getLocationsData', syncController.getLocationsData.bind(syncC
 router.post('/sync/getCustomerTypes', syncController.getCustomerTypes.bind(syncController));
 router.post('/sync/createCustomer', syncController.createCustomer.bind(syncController));
 router.post('/sync/todayAttendance', syncController.getTodayAttendance.bind(syncController));
+router.post('/orders/share', orderShareController.share.bind(orderShareController));
 
 // Report related routes
 //router.post('/reports/getGPSHistory', reportController.getAppGpsHistory.bind(reportController));

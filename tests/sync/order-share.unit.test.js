@@ -1,0 +1,111 @@
+require('ts-node/register/transpile-only');
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { generateOrderText } = require('../../src/modules/sync/templates/order-text.template');
+const { generateOrderPdfHtml } = require('../../src/modules/sync/templates/order-pdf.template');
+const orderShareController = require('../../src/modules/sync/controllers/order-share.controller').default;
+const orderShareService = require('../../src/modules/sync/services/order-share.service').default;
+
+const template = {
+  text: {
+    header: 'WorkDesk24',
+    footer: 'Thank you',
+    customer: {
+      visible: true,
+      fields: [
+        { field: 'name', visible: true, label: 'Customer' },
+        { field: 'mobile', visible: true },
+        { field: 'address', visible: false },
+      ],
+    },
+    products: {
+      visible: true,
+      fields: [
+        { field: 'productName', visible: true },
+        { field: 'quantity', visible: true },
+        { field: 'lineTotal', visible: true, label: 'Line Amount' },
+      ],
+    },
+    summary: {
+      visible: true,
+      fields: [
+        { field: 'grandTotal', visible: true, label: 'Total' },
+      ],
+    },
+  },
+  pdf: {
+    companyName: 'WorkDesk24',
+    header: 'Order Document',
+    footer: 'Thank you',
+  },
+};
+
+const order = {
+  id: 2,
+  orderNumber: 'ORD-2',
+  orderTime: 1794969842,
+  totalAmount: '150.00',
+  taxAmount: '18.00',
+  totalDiscount: '10.00',
+  customer: {
+    customerName: 'Acme',
+    mobile: '9999999999',
+    addressLine1: 'Main Road',
+  },
+  orderProducts: [
+    {
+      productName: 'Product A',
+      quantity: '2.00',
+      originalSellingPrice: '75.00',
+      totalAmount: '150.00',
+    },
+  ],
+};
+
+test('renders configured TEXT fields and skips hidden optional fields', () => {
+  const text = generateOrderText(order, template);
+  assert.match(text, /^WorkDesk24/);
+  assert.match(text, /Customer: Acme/);
+  assert.match(text, /Mobile: 9999999999/);
+  assert.match(text, /Product: Product A/);
+  assert.match(text, /Line Amount: ₹150\.00/);
+  assert.match(text, /Total: ₹150\.00/);
+  assert.doesNotMatch(text, /Main Road/);
+  assert.match(text, /Thank you$/);
+});
+
+test('generates escaped PDF HTML and omits unsafe logo URLs', () => {
+  const unsafeTemplate = {
+    ...template,
+    pdf: {
+      ...template.pdf,
+      companyName: '<script>alert(1)</script>',
+      companyLogoUrl: 'http://unsafe.example/logo.png',
+      terms: '<img src=x onerror=alert(1)>',
+    },
+  };
+  const html = generateOrderPdfHtml(order, unsafeTemplate);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /http:\/\/unsafe\.example/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(html, /thead/);
+});
+
+test('controller defaults missing format to TEXT and ignores client host/user', async (t) => {
+  const generate = t.mock.method(orderShareService, 'generate', async (params) => {
+    assert.deepEqual(params, { hostId: 42, userId: 7, orderId: 2, format: 'TEXT' });
+    return { format: 'TEXT', orderId: 2, shareText: 'WorkDesk24', fileName: 'ORD-2.txt' };
+  });
+  let response;
+  await orderShareController.share(
+    { body: { orderId: 2, hostId: 99, userId: 88 }, user: { hostId: 42, id: 7 } },
+    { status: () => ({ json: (payload) => { response = payload; } }), json: (payload) => { response = payload; } },
+    (error) => { throw error; }
+  );
+  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(response.success, true);
+  assert.equal(response.data.format, 'TEXT');
+  assert.equal(response.data.shareText, 'WorkDesk24');
+});
