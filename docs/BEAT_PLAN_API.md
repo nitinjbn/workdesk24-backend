@@ -226,6 +226,9 @@ When `frequency` is `WEEKLY`, it includes numeric `dayOfWeek` from the effective
 revision (Monday is 1 and Sunday is 7) and the English `dayName`, such as
 `"Thursday"`; interval plans omit both fields.
 
+When a customer's `lastVisit.feedback` exists, its `mediaUrl` contains the
+feedback attachment URL or `null` if there is no attachment.
+
 Status uses the authenticated employee's visits on the report date in the
 plan's timezone, preferring the latest open visit over the latest completed
 visit. An unlinked visit, including a Visit Plan visit without `beatPlanId`,

@@ -269,7 +269,7 @@ test('applicable customers returns recurrence details from effective revisions a
   assert.equal(fresh.beatPlans[3].dayName, 'Thursday');
   assert.equal('dayOfWeek' in fresh.beatPlans[0], false);
   assert.equal('dayName' in fresh.beatPlans[0], false);
-  assert.match(keys[0], /v5/);
+  assert.match(keys[0], /v6/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);
@@ -302,6 +302,7 @@ test('last order and visit times use employee timezone and include responsible u
   const startDate = moment.tz('2026-12-01', 'YYYY-MM-DD', true, 'Asia/Kolkata').unix();
   const orderTime = 1796800000;
   const checkInTime = 1796700000;
+  let feedbackRows = [{ visitId: 701, id: 801, remarks: 'Good', mediaUrl: 'https://example.test/feedback.jpg' }];
   const service = new BeatPlanService(
     {
       applicablePlans: async () => [{
@@ -351,7 +352,11 @@ test('last order and visit times use employee timezone and include responsible u
       }],
       customerVisitsForStatus: async () => [],
       userTimeZone: async () => 'America/Los_Angeles',
-      latestVisitFeedbacks: async () => [],
+      latestVisitFeedbacks: async (hostId, visitIds) => {
+        assert.equal(hostId, 7);
+        assert.deepEqual(visitIds, [701]);
+        return feedbackRows;
+      },
     },
     async () => ({
       timeZone: 'Asia/Kolkata',
@@ -382,6 +387,33 @@ test('last order and visit times use employee timezone and include responsible u
     moment.tz(checkInTime * 1000, 'America/Los_Angeles').format('YYYY-MM-DD HH:mm'));
   assert.equal(customer.lastVisit.userId, 56);
   assert.equal(customer.lastVisit.userName, 'Field Visitor');
+  assert.deepEqual(customer.lastVisit.feedback, {
+    id: 801, remarks: 'Good', mediaUrl: 'https://example.test/feedback.jpg',
+  });
+  feedbackRows = [{ visitId: 701, id: 801, remarks: 'Good', mediaUrl: null }];
+  const withoutMedia = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate, latitude: 28.61, longitude: 77.21 },
+  );
+  assert.equal(withoutMedia.beatPlans[0].customers[0].lastVisit.feedback.mediaUrl, null);
+  feedbackRows = [];
+  const withoutFeedback = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate, latitude: 28.61, longitude: 77.21 },
+  );
+  assert.equal(withoutFeedback.beatPlans[0].customers[0].lastVisit.feedback, null);
+});
+
+test('latest feedback query selects the media URL from the same ranked feedback', async (t) => {
+  const query = t.mock.method(sequelize, 'query', async () => []);
+  await new BeatPlanRepository().latestVisitFeedbacks(7, [701]);
+  const [sql, options] = query.mock.calls[0].arguments;
+  assert.match(sql, /feedback\.mediaUrl/);
+  assert.match(sql, /SELECT visitId, id, remarks, mediaUrl\s+FROM rankedFeedback\s+WHERE rowNumber = 1/);
+  assert.match(sql, /feedback\.hostId = :hostId/);
+  assert.deepEqual(options.replacements, { hostId: 7, visitIds: [701] });
+  await new BeatPlanRepository().latestVisitFeedbacks(7, []);
+  assert.equal(query.mock.callCount(), 1);
 });
 
 test('visit status query scopes host, employee, customers and check-in date', async (t) => {

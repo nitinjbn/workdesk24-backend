@@ -1435,7 +1435,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v5',
+      version: 'v6',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1773,6 +1773,7 @@ export class BeatPlanService {
                     ? {
                         id: Number(feedback.id),
                         remarks: feedback.remarks,
+                        mediaUrl: feedback.mediaUrl,
                       }
                     : null,
                 }

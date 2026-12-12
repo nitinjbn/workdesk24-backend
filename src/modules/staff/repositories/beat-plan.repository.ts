@@ -702,6 +702,7 @@ export class BeatPlanRepository {
           feedback.visitId,
           feedback.id,
           feedback.message AS remarks,
+          feedback.mediaUrl,
           ROW_NUMBER() OVER (
             PARTITION BY feedback.visitId
             ORDER BY feedback.feedbackTime DESC, feedback.id DESC
@@ -711,7 +712,7 @@ export class BeatPlanRepository {
           AND feedback.visitId IN (:visitIds)
           AND feedback.isDeleted = 0
       )
-      SELECT visitId, id, remarks
+      SELECT visitId, id, remarks, mediaUrl
       FROM rankedFeedback
       WHERE rowNumber = 1
       ORDER BY visitId ASC

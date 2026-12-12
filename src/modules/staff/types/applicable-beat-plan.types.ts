@@ -79,5 +79,6 @@ export interface VisitFeedbackRow {
   visitId: number | string;
   id: number | string;
   remarks: string | null;
+  mediaUrl: string | null;
 }
 
