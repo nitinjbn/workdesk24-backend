@@ -1,4 +1,5 @@
 import type { OrderShareTemplateConfig } from '../types/order-share.types';
+import { formatOrderSubtotal } from './order-share-amounts.util';
 
 interface OrderLine {
   productName?: string;
@@ -151,10 +152,6 @@ export function generateOrderText(
     { field: 'grandTotal', visible: true },
   ];
   if (config.summary?.visible !== false) {
-    const productSubtotal = (order.orderProducts ?? []).reduce(
-      (sum, product) => sum + toNumber(product.totalAmount),
-      0
-    );
     const summaryLabels: Record<string, string> = {
       subtotal: 'Subtotal',
       taxAmount: 'Tax',
@@ -162,7 +159,7 @@ export function generateOrderText(
       grandTotal: 'Grand Total',
     };
     const values: Record<string, string> = {
-      subtotal: formatOrderCurrency(productSubtotal),
+      subtotal: formatOrderSubtotal(order.orderProducts),
       taxAmount: formatOrderCurrency(order.taxAmount),
       discount: formatOrderCurrency(order.totalDiscount),
       grandTotal: formatOrderCurrency(order.totalAmount),

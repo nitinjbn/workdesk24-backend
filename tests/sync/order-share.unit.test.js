@@ -93,6 +93,63 @@ test('generates escaped PDF HTML and omits unsafe logo URLs', () => {
   assert.match(html, /thead/);
 });
 
+test('TEXT and PDF subtotal use saved MRP and quantity, not tax-inclusive totals', () => {
+  const summary = {
+    fields: [
+      { field: 'subtotal', label: 'Subtotal (excluding tax)' },
+      { field: 'taxAmount', label: 'Tax' },
+      { field: 'discount', label: 'Discount' },
+      { field: 'grandTotal', label: 'Total' },
+    ],
+  };
+  const configured = {
+    text: { summary },
+    pdf: { summary },
+  };
+  const data = {
+    ...order,
+    totalAmount: '125.50',
+    taxAmount: '10.50',
+    totalDiscount: '5.00',
+    orderProducts: [
+      { productName: 'A', mrp: '50.00', quantity: '2.00', totalAmount: '105.00' },
+      { productName: 'B', mrp: '20.00', quantity: '1.00', totalAmount: '20.50' },
+    ],
+  };
+  const text = generateOrderText(data, configured);
+  const html = generateOrderPdfHtml(data, configured);
+  for (const [label, value] of [
+    ['Subtotal (excluding tax)', '₹120.00'],
+    ['Tax', '₹10.50'],
+    ['Discount', '₹5.00'],
+    ['Total', '₹125.50'],
+  ]) {
+    assert.ok(text.includes(`${label}: ${value}`), text);
+    assert.ok(html.includes(`<span>${label}</span><strong>${value}</strong>`), html);
+  }
+});
+
+test('subtotal handles fractional quantities and missing saved prices in both formats', () => {
+  const configured = {
+    text: { summary: { fields: [{ field: 'subtotal' }] } },
+    pdf: { summary: { fields: [{ field: 'subtotal' }] } },
+  };
+  const data = {
+    ...order,
+    orderProducts: [
+      { productName: 'A', mrp: '0.01', quantity: '0.50' },
+      { productName: 'B', mrp: '0.01', quantity: '0.50' },
+      { productName: 'Free', mrp: '0.00', quantity: '1.00' },
+    ],
+  };
+  assert.match(generateOrderText(data, configured), /Subtotal: ₹0\.01/);
+  assert.match(generateOrderPdfHtml(data, configured), /<span>Subtotal<\/span><strong>₹0\.01<\/strong>/);
+
+  data.orderProducts[1].mrp = null;
+  assert.match(generateOrderText(data, configured), /Subtotal: N\/A/);
+  assert.match(generateOrderPdfHtml(data, configured), /<span>Subtotal<\/span><strong>N\/A<\/strong>/);
+});
+
 test('controller defaults missing format to TEXT and ignores client host/user', async (t) => {
   const generate = t.mock.method(orderShareService, 'generate', async (params) => {
     assert.deepEqual(params, { hostId: 42, userId: 7, orderId: 2, format: 'TEXT' });

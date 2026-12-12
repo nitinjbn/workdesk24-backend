@@ -1,5 +1,6 @@
 import type { OrderShareTemplateConfig } from '../types/order-share.types';
 import { formatOrderCurrency } from './order-text.template';
+import { formatOrderSubtotal } from './order-share-amounts.util';
 
 const escapeHtml = (value: unknown): string =>
   String(value ?? '')
@@ -139,10 +140,6 @@ export function generateOrderPdfHtml(
     { field: 'discount', visible: true },
     { field: 'grandTotal', visible: true },
   ];
-  const productSubtotal = (order.orderProducts ?? []).reduce(
-    (sum, product) => sum + Number(product.totalAmount || 0),
-    0
-  );
   const summaryLabels: Record<string, string> = {
     subtotal: 'Subtotal',
     taxAmount: 'Tax',
@@ -150,7 +147,7 @@ export function generateOrderPdfHtml(
     grandTotal: 'Grand Total',
   };
   const summaryValues: Record<string, string> = {
-    subtotal: formatOrderCurrency(productSubtotal),
+    subtotal: formatOrderSubtotal(order.orderProducts),
     taxAmount: formatOrderCurrency(order.taxAmount),
     discount: formatOrderCurrency(order.totalDiscount),
     grandTotal: formatOrderCurrency(order.totalAmount),
