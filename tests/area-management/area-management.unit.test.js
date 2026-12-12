@@ -6,7 +6,8 @@ process.env.DB_NAME_TEST = 'wd_area_management_unit_test';
 
 const { UniqueConstraintError, Op } = require('sequelize');
 const { sequelize, Area } = require('../../src/models');
-const { AreaService } = require('../../src/modules/area-management/services/area.service');
+const areaService = require('../../src/modules/area-management/services/area.service');
+const { AreaService } = areaService;
 const { AreaRepository } = require('../../src/modules/area-management/repositories/area.repository');
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const uniqueNameMigration = require('../../src/migrations/20261209110000-unique-area-names-per-host');
@@ -16,6 +17,9 @@ const {
 } = require('../../src/modules/area-management/helpers/geojson.validator');
 const areaRoutes = require('../../src/routes/v1/admin/areas.routes').default;
 const adminRoutes = require('../../src/routes/v1/admin').default;
+const appAreaRoutes = require('../../src/routes/v1/app/areas.routes').default;
+const appRoutes = require('../../src/routes/v1/app').default;
+const { authMiddleware } = require('../../src/shared/middleware/auth.middleware');
 
 const actor = { id: 7, hostId: 12, isAdmin: true };
 const dateTimeSettings = {
@@ -473,6 +477,68 @@ test('area list validates filters and supports omitted filters and disabled stat
   ]) {
     await assert.rejects(() => service.list(actor, body), { statusCode: 400 });
   }
+});
+
+test('app area list returns all limited fields for the authenticated host without granting admin access', async () => {
+  const calls = [];
+  const areas = Array.from({ length: 125 }, (_, index) => ({
+    id: index + 1, hostId: 12, name: `Area ${index + 1}`, description: 'Private detail',
+  }));
+  const service = new AreaService(repository({
+    listAppAreas: async (hostId) => {
+      calls.push(hostId);
+      return areas;
+    },
+  }), async () => { throw new Error('App list must not request date settings'); });
+  const body = { hostId: 999, page: 2, limit: 5, filters: { search: 'North', isEnabled: 0 } };
+  const employee = { ...actor, isAdmin: false };
+  const appResult = await service.appList(employee, body);
+  assert.equal(appResult.areas.length, 125);
+  assert.deepEqual(appResult.areas[0], { id: 1, hostId: 12, name: 'Area 1' });
+  assert.deepEqual(Object.keys(appResult), ['areas']);
+  assert.deepEqual(calls, [12]);
+  await assert.rejects(() => service.list(employee, body), { statusCode: 403 });
+  await assert.rejects(() => service.create(employee, {}), { statusCode: 403 });
+  await assert.rejects(() => service.appList({ ...employee, hostId: 0 }, body), { statusCode: 400 });
+  await assert.rejects(() => service.appList(employee, null), { statusCode: 400 });
+});
+
+test('app area query selects only enabled non-deleted areas for the host without pagination', async (t) => {
+  const findAll = t.mock.method(Area, 'findAll', async () => []);
+  await new AreaRepository().listAppAreas(12);
+  assert.deepEqual(findAll.mock.calls[0].arguments[0], {
+    attributes: ['id', 'hostId', 'name'],
+    where: { hostId: 12, isEnabled: 1, isDeleted: 0 },
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    raw: true,
+  });
+});
+
+test('app area list is routed after authentication and forwards the authenticated actor', async (t) => {
+  assert.deepEqual(appAreaRoutes.stack.map((layer) => layer.route.path), ['/list']);
+  const route = appAreaRoutes.stack[0].route;
+  assert.deepEqual(Object.keys(route.methods), ['post']);
+  const authIndex = appRoutes.stack.findIndex((layer) => layer.handle === authMiddleware);
+  const routeIndex = appRoutes.stack.findIndex((layer) => layer.handle === appAreaRoutes);
+  assert.ok(authIndex >= 0 && routeIndex > authIndex);
+  assert.ok(appRoutes.stack[routeIndex].match('/areas/list'));
+
+  const result = { areas: [] };
+  const list = t.mock.method(areaService.default, 'appList', async () => result);
+  const handler = route.stack[0].handle;
+  const body = { hostId: 999, filters: { search: 'North' } };
+  let response;
+  await handler(
+    { user: { id: 7, hostId: 12, isAdminUser: 0 }, body },
+    { status(code) { assert.equal(code, 200); return this; }, json(value) { response = value; } },
+    (error) => { throw error; }
+  );
+  assert.deepEqual(list.mock.calls[0].arguments, [{ id: 7, hostId: 12, isAdmin: false }, body]);
+  assert.deepEqual(response, { success: true, message: 'Area request completed successfully', data: result });
+  let error;
+  await handler({ body: {} }, {}, (value) => { error = value; });
+  assert.equal(error.statusCode, 401);
+  assert.equal(list.mock.callCount(), 1);
 });
 
 test('changes status and soft-deletes areas and their polygons', async () => {

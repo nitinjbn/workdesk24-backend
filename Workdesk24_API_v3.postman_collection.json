@@ -296,6 +296,27 @@
       "name": "App",
       "description": "Mobile app endpoints - requires authentication",
       "item": [
+        {
+          "name": "List Areas",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text" },
+              { "key": "Content-Type", "value": "application/json", "type": "text" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/app/areas/list",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "app", "areas", "list"]
+            },
+            "description": "Returns all enabled, non-deleted areas for the authenticated user's host without pagination. Each area contains only id, hostId and name. Legacy pagination and filters are ignored."
+          },
+          "response": []
+        },
 {
   "name": "Beat Plans",
   "description": "CUSTOMER plans generate eligible visits. AREA plans use schedule-level areaIds and never generate visits. See docs/BEAT_PLAN_API.md.",

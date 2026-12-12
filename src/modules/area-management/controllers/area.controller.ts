@@ -4,7 +4,7 @@ import { createConfiguredError } from '../../../shared/utils/error.util';
 import areaService, { AreaService } from '../services/area.service';
 import type { AreaActor } from '../types/area.types';
 
-type Action = 'create' | 'update' | 'list' | 'details' | 'changeStatus' | 'delete';
+type Action = 'create' | 'update' | 'list' | 'appList' | 'details' | 'changeStatus' | 'delete';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

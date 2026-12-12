@@ -300,6 +300,18 @@ export class AreaService {
 
   async list(actor: AreaActor, body: Body) {
     this.requireAdmin(actor);
+    return this.listForActor(actor, body);
+  }
+
+  async appList(actor: AreaActor, body: Body) {
+    positiveInteger(actor.hostId, 'hostId');
+    positiveInteger(actor.id, 'userId');
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const areas = await this.repo.listAppAreas(actor.hostId);
+    return { areas: areas.map(({ id, hostId, name }) => ({ id, hostId, name })) };
+  }
+
+  private async listForActor(actor: AreaActor, body: Body) {
     if (!isRecord(body)) throw fail('Request body must be an object');
 
     const page =

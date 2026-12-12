@@ -120,6 +120,15 @@ export class AreaRepository {
     });
   }
 
+  listAppAreas(hostId: number) {
+    return Area.findAll({
+      attributes: ['id', 'hostId', 'name'],
+      where: { hostId, isEnabled: 1, isDeleted: 0 },
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      raw: true,
+    });
+  }
+
   polygonCounts(hostId: number, areaIds: number[]) {
     return sequelize.query<{ areaId: number | string; polygonCount: number | string }>(
       `SELECT areaId, COUNT(*) AS polygonCount

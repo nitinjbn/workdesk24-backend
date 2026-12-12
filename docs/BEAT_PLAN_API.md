@@ -219,6 +219,11 @@ customer, for example:
 { "visitId": 701, "status": "IN_PROGRESS", "isOutsideBeatPlan": false }
 ```
 
+`POST /api/v1/app/areas/list` returns all enabled, non-deleted areas for the
+authenticated user's host, without pagination. Each area contains only `id`,
+`hostId`, and `name`. Send `{}`; legacy pagination and filter fields are ignored.
+The admin area-list API is unchanged.
+
 Each returned Beat Plan includes its `frequency` for the report date. When
 `frequency` is `INTERVAL`, it also includes the numeric `intervalDays` for
 that date's effective schedule revision; weekly plans omit `intervalDays`.
