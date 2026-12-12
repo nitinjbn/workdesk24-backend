@@ -5,6 +5,7 @@ import db, {
   CustomerAttribute,
   CustomerType,
   CustomerUserAssignment,
+  Area,
 } from '../../../models';
 
 export class CustomerRepository {
@@ -36,6 +37,7 @@ export class CustomerRepository {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerType'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
         ],
       },
       where: {
@@ -55,6 +57,13 @@ export class CustomerRepository {
         ],
       },
       include: [
+        {
+          attributes: [],
+          model: Area,
+          as: 'areaDetails',
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -123,6 +132,15 @@ export class CustomerRepository {
     const rows = await Customer.findAll(query as any);
     const customers = rows.map((customer: any) => {
       const data = customer.toJSON();
+      if (data.areaId != null) {
+        const areaId = Number(data.areaId);
+        if (!Number.isSafeInteger(areaId) || areaId <= 0) {
+          throw new Error('Customer areaId cannot be represented as a safe positive integer');
+        }
+        data.areaId = areaId;
+      } else {
+        data.areaId = null;
+      }
       data.customerAttribute = this.groupCustomerAttributes(data.customerAttribute);
       return data;
     });

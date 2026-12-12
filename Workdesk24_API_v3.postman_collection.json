@@ -1236,7 +1236,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "app", "sync", "getCustomers"]
                 },
-                "description": "Returns enabled, non-deleted customers with no active user assignment or an active assignment to the authenticated user. Response: { success, message, data: customers[] }."
+                "description": "Returns enabled, non-deleted customers with no active user assignment or an active assignment to the authenticated user. Each customer includes numeric areaId and areaName; both are null when unassigned, and areaName is null when no matching host area exists. Response: { success, message, data: customers[] }."
               },
               "response": []
             },

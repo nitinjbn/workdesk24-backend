@@ -36,6 +36,13 @@ All sync endpoints require JWT authentication via Bearer token and use POST meth
 
 ### Individual Sync Endpoints
 
+#### Get Customers
+**POST** `/api/v1/app/sync/getCustomers`
+
+Each customer includes numeric `areaId` and `areaName`. Both are null when no
+area is assigned; `areaName` is null if the assigned area cannot be found in
+the requested host.
+
 #### 1. Sync Attendance
 **POST** `/api/v1/app/sync/attendance`
 
