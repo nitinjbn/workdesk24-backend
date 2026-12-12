@@ -9,6 +9,29 @@ export const APP_HOST_SETTINGS = [
   'visitAtLeastOneRequiredActions',
 ] as const;
 
+export const SUPPORTED_DASHBOARD_QUICK_LINKS = [
+  { actionKey: 'VISIT', label: 'Visit', displayOrder: 1 },
+  { actionKey: 'BEAT_PLAN', label: 'Beat Plan', displayOrder: 2 },
+  { actionKey: 'VISIT_PLAN', label: 'Visit Plan', displayOrder: 3 },
+  { actionKey: 'MY_TASKS', label: 'My Tasks', displayOrder: 4 },
+  { actionKey: 'ORDER', label: 'Order', displayOrder: 5 },
+  { actionKey: 'PAYMENT', label: 'Payment', displayOrder: 6 },
+  { actionKey: 'FEEDBACK', label: 'Feedback', displayOrder: 7 },
+  { actionKey: 'IMAGES', label: 'Images', displayOrder: 8 },
+  { actionKey: 'LEAVE', label: 'Leave', displayOrder: 9 },
+] as const;
+
+export interface DashboardQuickLink {
+  actionKey: typeof SUPPORTED_DASHBOARD_QUICK_LINKS[number]['actionKey'];
+  label: string;
+  isVisible: boolean;
+  displayOrder: number;
+}
+
+export const DEFAULT_DASHBOARD_QUICK_LINKS: { quickLinks: DashboardQuickLink[] } = {
+  quickLinks: SUPPORTED_DASHBOARD_QUICK_LINKS.map((link) => ({ ...link, isVisible: true })),
+};
+
 export const CONFIG = {
   APP_CONFIG: {
     NAME: process.env.APP_NAME || 'WorkDesk24',

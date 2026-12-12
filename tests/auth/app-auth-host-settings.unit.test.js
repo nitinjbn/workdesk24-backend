@@ -8,7 +8,22 @@ const authService = require('../../src/modules/auth/services/auth.service').defa
 const authController = require('../../src/modules/auth/controllers/auth.controller').default;
 const userRepository = require('../../src/modules/auth/repositories/user.repository').default;
 const { APP_HOST_SETTINGS } = require('../../src/config/constants');
-const { getHostSettingsValues } = require('../../src/shared/utils/host-settings.util');
+const { logger } = require('../../src/config/database');
+const { getHostSettingsValues, getAppHostSettings } = require('../../src/shared/utils/host-settings.util');
+
+const defaultQuickLinks = [
+  { actionKey: 'VISIT', label: 'Visit', isVisible: true, displayOrder: 1 },
+  { actionKey: 'BEAT_PLAN', label: 'Beat Plan', isVisible: true, displayOrder: 2 },
+  { actionKey: 'VISIT_PLAN', label: 'Visit Plan', isVisible: true, displayOrder: 3 },
+  { actionKey: 'MY_TASKS', label: 'My Tasks', isVisible: true, displayOrder: 4 },
+  { actionKey: 'ORDER', label: 'Order', isVisible: true, displayOrder: 5 },
+  { actionKey: 'PAYMENT', label: 'Payment', isVisible: true, displayOrder: 6 },
+  { actionKey: 'FEEDBACK', label: 'Feedback', isVisible: true, displayOrder: 7 },
+  { actionKey: 'IMAGES', label: 'Images', isVisible: true, displayOrder: 8 },
+  { actionKey: 'LEAVE', label: 'Leave', isVisible: true, displayOrder: 9 },
+];
+const emptyAppSettings = Object.fromEntries(APP_HOST_SETTINGS.map((name) => [name, null]));
+const authSettingNames = [...APP_HOST_SETTINGS, 'dashboardQuickLinks'];
 
 test.after(async () => {
   await models.sequelize.close();
@@ -75,6 +90,9 @@ test('login and refresh return host settings from the current authenticated host
   let hostSettings = {
     orderShareHeaderText: 'Initial header',
     orderShareFooterText: 'Initial footer',
+    dashboardQuickLinks: JSON.stringify({
+      quickLinks: [{ actionKey: 'VISIT', label: 'My visits', isVisible: false, displayOrder: 20 }],
+    }),
   };
   const queriedHostIds = [];
 
@@ -92,7 +110,7 @@ test('login and refresh return host settings from the current authenticated host
     assert.equal(options.where.hostId, hostId);
     assert.equal(options.where.isEnabled, 1);
     assert.equal(options.where.isDeleted, 0);
-    assert.deepEqual(options.where.settingName[Op.in], APP_HOST_SETTINGS);
+    assert.deepEqual(options.where.settingName[Op.in], authSettingNames);
     return Object.entries(hostSettings).map(([settingName, settingValue]) => ({
       settingName,
       settingValue,
@@ -116,7 +134,16 @@ test('login and refresh return host settings from the current authenticated host
   );
 
   assert.equal(loginResponse.body.success, true);
-  assert.deepEqual(loginResponse.body.data.hostSettings, hostSettings);
+  assert.deepEqual(loginResponse.body.data.hostSettings, {
+    ...emptyAppSettings,
+    orderShareHeaderText: 'Initial header',
+    orderShareFooterText: 'Initial footer',
+    quickLinks: [
+      ...defaultQuickLinks.slice(1),
+      { actionKey: 'VISIT', label: 'My visits', isVisible: false, displayOrder: 20 },
+    ],
+  });
+  assert.equal('dashboardQuickLinks' in loginResponse.body.data.hostSettings, false);
   assert.equal(loginResponse.body.data.user.settings.attendanceSelfieRequired, 1);
   assert.deepEqual(loginResponse.body.data.subscription, subscription);
 
@@ -134,7 +161,12 @@ test('login and refresh return host settings from the current authenticated host
   );
 
   assert.equal(refreshResponse.body.success, true);
-  assert.deepEqual(refreshResponse.body.data.hostSettings, hostSettings);
+  assert.deepEqual(refreshResponse.body.data.hostSettings, {
+    ...emptyAppSettings,
+    ...hostSettings,
+    quickLinks: defaultQuickLinks,
+  });
+  assert.equal('dashboardQuickLinks' in refreshResponse.body.data.hostSettings, false);
   assert.equal(refreshResponse.body.data.user.settings.attendanceSelfieRequired, 1);
   assert.deepEqual(refreshResponse.body.data.subscription, subscription);
   assert.deepEqual(queriedHostIds, [hostId, hostId]);
@@ -191,7 +223,9 @@ test('verify OTP returns the same app authentication fields as login and refresh
   const hostSettings = {
     orderShareHeaderText: 'OTP header',
     orderShareFooterText: 'OTP footer',
+    dashboardQuickLinks: '{invalid',
   };
+  const warn = context.mock.method(logger, 'warn', () => logger);
   const otpEntry = {
     id: 8,
     status: 'PENDING',
@@ -214,7 +248,7 @@ test('verify OTP returns the same app authentication fields as login and refresh
   context.mock.method(userRepository, 'updateOtpStatus', async () => ({}));
   context.mock.method(models.HostSettings, 'findAll', async (options) => {
     assert.equal(options.where.hostId, hostId);
-    assert.deepEqual(options.where.settingName[Op.in], APP_HOST_SETTINGS);
+    assert.deepEqual(options.where.settingName[Op.in], authSettingNames);
     return Object.entries(hostSettings).map(([settingName, settingValue]) => ({
       settingName,
       settingValue,
@@ -237,8 +271,69 @@ test('verify OTP returns the same app authentication fields as login and refresh
   );
 
   assert.equal(response.body.success, true);
-  assert.deepEqual(response.body.data.hostSettings, hostSettings);
+  assert.deepEqual(response.body.data.hostSettings, {
+    ...emptyAppSettings,
+    orderShareHeaderText: 'OTP header',
+    orderShareFooterText: 'OTP footer',
+    quickLinks: defaultQuickLinks,
+  });
+  assert.equal('dashboardQuickLinks' in response.body.data.hostSettings, false);
+  assert.equal(warn.mock.callCount(), 1);
   assert.deepEqual(response.body.data.subscription, subscription);
   assert.deepEqual(response.body.data.permissions, []);
   assert.equal(response.body.data.user.settings.attendanceSelfieRequired, 1);
+});
+
+test('merges supported actions by host and ignores duplicates and invalid properties', async (context) => {
+  const warn = context.mock.method(logger, 'warn', () => logger);
+  const records = new Map([
+    [4, JSON.stringify({
+      quickLinks: [
+        { actionKey: 'PAYMENT', label: 'Collect', isVisible: false, displayOrder: 1 },
+        { actionKey: 'PAYMENT', label: 'Duplicate', displayOrder: 10 },
+        { actionKey: 'VISIT', label: '', isVisible: 'false', displayOrder: -1 },
+        { actionKey: 'ORDER', label: 'New order' },
+        { actionKey: 'UNSUPPORTED', label: 'Ignored', displayOrder: 1 },
+      ],
+    })],
+    [5, JSON.stringify({ quickLinks: [{ actionKey: 'VISIT', label: 'Host five' }] })],
+  ]);
+  context.mock.method(models.HostSettings, 'findAll', async ({ where }) => {
+    assert.deepEqual(where.settingName[Op.in], authSettingNames);
+    const settingValue = records.get(where.hostId);
+    return settingValue === undefined ? [] : [{ settingName: 'dashboardQuickLinks', settingValue }];
+  });
+
+  const four = await getAppHostSettings(4);
+  const five = await getAppHostSettings(5);
+  const missing = await getAppHostSettings(6);
+  assert.deepEqual(four.quickLinks, [
+    defaultQuickLinks[0],
+    { actionKey: 'PAYMENT', label: 'Collect', isVisible: false, displayOrder: 1 },
+    ...defaultQuickLinks.slice(1, 4),
+    { ...defaultQuickLinks[4], label: 'New order' },
+    ...defaultQuickLinks.slice(6),
+  ]);
+  assert.deepEqual(five.quickLinks, [
+    { ...defaultQuickLinks[0], label: 'Host five' },
+    ...defaultQuickLinks.slice(1),
+  ]);
+  assert.deepEqual(missing.quickLinks, defaultQuickLinks);
+  assert.equal('dashboardQuickLinks' in four, false);
+  assert.equal(warn.mock.callCount(), 4);
+});
+
+test('invalid stored quick-link shapes fall back to defaults and are logged', async (context) => {
+  const warn = context.mock.method(logger, 'warn', () => logger);
+  let settingValue;
+  context.mock.method(models.HostSettings, 'findAll', async () => [
+    { settingName: 'dashboardQuickLinks', settingValue },
+  ]);
+
+  for (const value of ['{broken', '[]', '{"quickLinks":{}}']) {
+    settingValue = value;
+    const settings = await getAppHostSettings(42);
+    assert.deepEqual(settings.quickLinks, defaultQuickLinks);
+  }
+  assert.equal(warn.mock.callCount(), 3);
 });

@@ -1421,7 +1421,7 @@
                                       "item":  [
                                                    {
                                                        "name":  "Login",
-                                                       "description":  "Successful responses include the app-allowed host settings in data.hostSettings (APP_HOST_SETTINGS); unset settings are null.",
+                                                       "description":  "Successful responses include the app-allowed host settings and effective dashboard quick links in data.hostSettings.quickLinks; unset ordinary settings are null.",
                                                        "event":  [
                                                                      {
                                                                          "listen":  "test",
@@ -1479,7 +1479,7 @@
                                                    },
                                                    {
                                                        "name":  "Refresh Token",
-                                                       "description":  "Successful responses include the app-allowed host settings in data.hostSettings (APP_HOST_SETTINGS); unset settings are null.",
+                                                       "description":  "Successful responses include the app-allowed host settings and effective dashboard quick links in data.hostSettings.quickLinks; unset ordinary settings are null.",
                                                        "event":  [
                                                                      {
                                                                          "listen":  "test",
@@ -1632,7 +1632,7 @@
                                                    },
                                                    {
                                                        "name":  "Verify OTP",
-                                                       "description":  "Successful responses include user, subscription, hostSettings from APP_HOST_SETTINGS, and permissions.",
+                                                       "description":  "Successful responses include user, subscription, permissions, and hostSettings including effective dashboard quick links in data.hostSettings.quickLinks.",
                                                        "event":  [
                                                                      {
                                                                          "listen":  "test",

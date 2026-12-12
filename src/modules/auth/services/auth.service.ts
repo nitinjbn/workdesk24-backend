@@ -27,7 +27,7 @@ import {
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { validatePasswordPattern } from '../../../shared/utils/password.util';
 import { CommonUtil } from '../../../shared/utils/common.util';
-import { APP_HOST_SETTINGS, CONFIG } from '../../../config/constants';
+import { CONFIG } from '../../../config/constants';
 import {
   DateTimeFormatUtil,
   formatDateTimeFieldsBySettings,
@@ -35,7 +35,7 @@ import {
 import { formatStorageFieldsByConfig } from '../../../shared/utils/storage-format.util';
 import {
   getHostDateTimeSettings,
-  getHostSettingsValues,
+  getAppHostSettings,
   HostSettingsMap,
 } from '../../../shared/utils/host-settings.util';
 import hostService from '../../master/services/host.service';
@@ -384,7 +384,7 @@ export class AuthService {
     // Attach settings array to user object
     (user as any).settings = userSettings || [];
     const hostSettings = includeHostSettings
-      ? await getHostSettingsValues(user.hostId, [...APP_HOST_SETTINGS])
+      ? await getAppHostSettings(user.hostId)
       : undefined;
 
     // Attach active attendance locations (used for geo-fencing on attendance marking)
@@ -1172,7 +1172,7 @@ export class AuthService {
 
     // Attach settings array to user object
     (user as any).settings = userSettings || [];
-    const hostSettings = await getHostSettingsValues(user.hostId, [...APP_HOST_SETTINGS]);
+    const hostSettings = await getAppHostSettings(user.hostId);
 
     // Attach active attendance locations (used for geo-fencing on attendance marking)
     (user as any).attendanceLocations = await userRepository.getAttendanceSitesForUser(user.id);

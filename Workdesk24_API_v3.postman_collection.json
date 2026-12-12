@@ -202,7 +202,7 @@
               "host": ["{{BASE_URL}}"],
               "path": ["api", "v1", "auth", "login"]
             },
-            "description": "Login with email and password, returns JWT token"
+            "description": "Login with email and password. Successful responses include data.hostSettings.quickLinks with the effective dashboard quick links."
           },
           "response": []
         }
