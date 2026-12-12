@@ -5,6 +5,8 @@ export const APP_HOST_SETTINGS = [
   'orderShareHeaderText',
   'orderShareFooterText',
   'allowOrderEdit',
+  'visitRequiredActions',
+  'visitAtLeastOneRequiredActions',
 ] as const;
 
 export const CONFIG = {
