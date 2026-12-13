@@ -383,9 +383,7 @@ export class AuthService {
 
     // Attach settings array to user object
     (user as any).settings = userSettings || [];
-    const hostSettings = includeHostSettings
-      ? await getAppHostSettings(user.hostId)
-      : undefined;
+    const hostSettings = includeHostSettings ? await getAppHostSettings(user.hostId) : undefined;
 
     // Attach active attendance locations (used for geo-fencing on attendance marking)
     (user as any).attendanceLocations = await userRepository.getAttendanceSitesForUser(user.id);
@@ -440,10 +438,10 @@ export class AuthService {
         delete userData.settings.weeklyOffMask;
       }
 
-      // Ensure autoDayoverEnabled is set to 1 and maxWorkingMinutes is set to 24*60 if not already configured
+      // Ensure autoDayoverEnabled is set to 1 and maxWorkingMinutes is set to 20*60 if not already configured
       if (userData.settings?.autoDayoverEnabled != 1) {
         userData.settings.autoDayoverEnabled = 1;
-        userData.settings.maxWorkingMinutes = 24 * 60;
+        userData.settings.maxWorkingMinutes = 20 * 60;
       }
     }
     return userData;
@@ -560,7 +558,12 @@ export class AuthService {
     context: AdminSwitchRequestContext
   ): Promise<AdminSwitchAuthResponse> {
     if (!Number.isSafeInteger(hostId) || hostId <= 0) {
-      throw createConfiguredError('INVALID_HOST_ID', 'A valid hostId is required', 400, 'VALIDATION_ERROR');
+      throw createConfiguredError(
+        'INVALID_HOST_ID',
+        'A valid hostId is required',
+        400,
+        'VALIDATION_ERROR'
+      );
     }
 
     return sequelize.transaction(async (transaction) => {
@@ -578,7 +581,11 @@ export class AuthService {
           true
         );
         if (!handoff || handoff.consumedAt || handoff.expiresAt <= now) {
-          throw createConfiguredError('INVALID_SWITCH_HANDOFF', 'Switch handoff is invalid or expired', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_HANDOFF',
+            'Switch handoff is invalid or expired',
+            401
+          );
         }
 
         const activeSourceSession = await userRefreshTokenRepository.findActiveByFamily(
@@ -587,7 +594,11 @@ export class AuthService {
           transaction
         );
         if (!activeSourceSession) {
-          throw createConfiguredError('INVALID_SWITCH_HANDOFF', 'The source Super Admin session is no longer active', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_HANDOFF',
+            'The source Super Admin session is no longer active',
+            401
+          );
         }
 
         const originalUser = await userRepository.findById(handoff.userId, transaction);
@@ -601,7 +612,12 @@ export class AuthService {
 
         targetHostContext = await hostService.getSwitchHostContext(hostId, transaction, true);
         if (!targetHostContext) {
-          throw createConfiguredError('HOST_NOT_ELIGIBLE', 'Host is inactive, deleted, or unavailable', 404, 'NOT_FOUND');
+          throw createConfiguredError(
+            'HOST_NOT_ELIGIBLE',
+            'Host is inactive, deleted, or unavailable',
+            404,
+            'NOT_FOUND'
+          );
         }
 
         await handoff.update({ consumedAt: now, updatedAt: now }, { transaction });
@@ -669,7 +685,11 @@ export class AuthService {
         user = originalUser as unknown as AuthUser;
       } else {
         if (!context.switchSessionId || !context.userId || context.contextVersion === undefined) {
-          throw createConfiguredError('INVALID_SWITCH_SESSION', 'An active switch session is required', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_SESSION',
+            'An active switch session is required',
+            401
+          );
         }
 
         session = await adminSwitchSessionRepository.findBySwitchSessionId(
@@ -681,7 +701,11 @@ export class AuthService {
           session.userId !== context.userId ||
           session.contextVersion !== context.contextVersion
         ) {
-          throw createConfiguredError('STALE_SWITCH_CONTEXT', 'Switch context changed; retry with the current session', 409);
+          throw createConfiguredError(
+            'STALE_SWITCH_CONTEXT',
+            'Switch context changed; retry with the current session',
+            409
+          );
         }
 
         const originalUser = await userRepository.findById(session.userId, transaction);
@@ -705,7 +729,12 @@ export class AuthService {
 
         targetHostContext = await hostService.getSwitchHostContext(hostId, transaction, true);
         if (!targetHostContext) {
-          throw createConfiguredError('HOST_NOT_ELIGIBLE', 'Host is inactive, deleted, or unavailable', 404, 'NOT_FOUND');
+          throw createConfiguredError(
+            'HOST_NOT_ELIGIBLE',
+            'Host is inactive, deleted, or unavailable',
+            404,
+            'NOT_FOUND'
+          );
         }
 
         previousHostId = session.currentHostId;
@@ -738,7 +767,11 @@ export class AuthService {
           throw createConfiguredError('REFRESH_TOKEN_EXPIRED');
         }
         if (replacedRefresh.status !== 'REPLACED') {
-          throw createConfiguredError('STALE_SWITCH_CONTEXT', 'Switch context changed; retry with the current session', 409);
+          throw createConfiguredError(
+            'STALE_SWITCH_CONTEXT',
+            'Switch context changed; retry with the current session',
+            409
+          );
         }
 
         await adminSwitchSessionRepository.update(
@@ -805,17 +838,18 @@ export class AuthService {
   private async buildAdminSwitchResponse(
     user: AuthUser,
     hostContext: NonNullable<Awaited<ReturnType<typeof hostService.getSwitchHostContext>>>,
-    session: NonNullable<Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>>,
+    session: NonNullable<
+      Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>
+    >,
     tokens: AdminSessionTokens
   ): Promise<AdminSwitchAuthResponse> {
     const isReadOnly = hostContext.accessMode === 'SUPPORT_READ_ONLY';
-    const supportRole = await roleRepository.findActiveByHostAndCode(session.currentHostId, 'ADMIN');
+    const supportRole = await roleRepository.findActiveByHostAndCode(
+      session.currentHostId,
+      'ADMIN'
+    );
     const permissionsByModule = supportRole
-      ? await this.getPermissionsByModuleForUser(
-          session.currentHostId,
-          supportRole.id,
-          user.id
-        )
+      ? await this.getPermissionsByModuleForUser(session.currentHostId, supportRole.id, user.id)
       : [];
 
     return {
@@ -1096,15 +1130,14 @@ export class AuthService {
   }
 
   private async endAdminSwitchSession(
-    session: NonNullable<Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>>,
+    session: NonNullable<
+      Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>
+    >,
     reason: string,
     transaction: Transaction
   ): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
-    await session.update(
-      { isActive: 0, endedAt: now, updatedAt: now },
-      { transaction }
-    );
+    await session.update({ isActive: 0, endedAt: now, updatedAt: now }, { transaction });
     await userRefreshTokenRepository.revokeActiveForFamily(
       session.userId,
       session.tokenFamily,
@@ -1228,8 +1261,7 @@ export class AuthService {
   private isDeadlockError(error: unknown): boolean {
     const dbError = error as { parent?: { code?: string }; original?: { code?: string } };
     return (
-      dbError?.parent?.code === 'ER_LOCK_DEADLOCK' ||
-      dbError?.original?.code === 'ER_LOCK_DEADLOCK'
+      dbError?.parent?.code === 'ER_LOCK_DEADLOCK' || dbError?.original?.code === 'ER_LOCK_DEADLOCK'
     );
   }
 
