@@ -9,6 +9,29 @@ import db, {
 } from '../../../models';
 
 export class CustomerRepository {
+  async countCreatedByUser(
+    hostId: number,
+    userId: number,
+    reportDate: number,
+    nextReportDate: number,
+    transaction: Transaction
+  ): Promise<number> {
+    // Use a current read after locking the summary, not an earlier sync transaction snapshot.
+    const customers = await Customer.findAll({
+      attributes: ['id'],
+      where: {
+        hostId,
+        createdByUserId: userId,
+        createdByUserType: 'USER',
+        createdAt: { [Op.gte]: reportDate, [Op.lt]: nextReportDate },
+        isDeleted: 0,
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    return customers.length;
+  }
+
   async findByLocalId(
     hostId: number,
     localId: string,

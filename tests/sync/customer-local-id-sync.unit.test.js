@@ -7,10 +7,72 @@ process.env.DB_NAME_TEST = 'wd_sync_unit_test';
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { sequelize, BeatPlan, Customer, Order, User, Visit } = require('../../src/models');
+const { sequelize, BeatPlan, Customer, Order, User, Visit, UserDailySummary, Payment, Feedback, Image } = require('../../src/models');
+const { Op } = require('sequelize');
+const moment = require('moment-timezone');
+const { CONFIG } = require('../../src/config/constants');
 const { OrderProductRepository } = require('../../src/modules/sync/repositories/order-product.repository');
 const { SyncService } = require('../../src/modules/sync/services/sync.service');
 const visitPlanService = require('../../src/modules/staff/services/visit-plan.service').default;
+
+test('daily summary refresh counts app-created customers by creator and reporting day without incrementing on replay', async (t) => {
+  const tx = { LOCK: { UPDATE: 'UPDATE' } };
+  const reportDate = moment.tz('2026-12-15', CONFIG.REPORTING.TIMEZONE).startOf('day').unix();
+  const nextDate = moment.unix(reportDate).tz(CONFIG.REPORTING.TIMEZONE).add(1, 'day').unix();
+  let totalCustomersCreated = 0;
+  const summary = UserDailySummary.build({ id: 91 });
+  t.mock.method(summary, 'update', async (values) => {
+    if (values.totalCustomersCreated !== undefined) totalCustomersCreated = values.totalCustomersCreated;
+    return summary;
+  });
+  t.mock.method(UserDailySummary, 'findOne', async ({ where }) => {
+    if (where.id === 91) return summary;
+    assert.equal(where.hostId, 1);
+    assert.equal(where.userId, 7);
+    assert.equal(where.reportDate, reportDate);
+    return summary;
+  });
+  for (const model of [Visit, Order, Payment, Feedback, Image]) {
+    t.mock.method(model, 'findAll', async () => []);
+  }
+  const customerRows = [
+    { hostId: 1, createdByUserId: 7, createdByUserType: 'USER', createdAt: reportDate, isDeleted: 0 },
+    { hostId: 1, createdByUserId: 7, createdByUserType: 'USER', createdAt: nextDate - 1, isDeleted: 0 },
+    { hostId: 2, createdByUserId: 7, createdByUserType: 'USER', createdAt: reportDate, isDeleted: 0 },
+    { hostId: 1, createdByUserId: 8, createdByUserType: 'USER', createdAt: reportDate, isDeleted: 0 },
+    { hostId: 1, createdByUserId: 7, createdByUserType: 'ADMIN', createdAt: reportDate, isDeleted: 0 },
+    { hostId: 1, createdByUserId: 7, createdByUserType: 'USER', createdAt: nextDate, isDeleted: 0 },
+    { hostId: 1, createdByUserId: 7, createdByUserType: 'USER', createdAt: reportDate, isDeleted: 1 },
+  ];
+  t.mock.method(Customer, 'findAll', async ({ where, transaction, lock }) => {
+    assert.equal(transaction, tx);
+    assert.equal(lock, 'UPDATE');
+    assert.equal(where.createdByUserType, 'USER');
+    assert.equal(where.createdAt[Op.gte], reportDate);
+    assert.equal(where.createdAt[Op.lt], nextDate);
+    return customerRows.filter((row) =>
+      row.hostId === where.hostId && row.createdByUserId === where.createdByUserId &&
+      row.createdByUserType === where.createdByUserType && row.isDeleted === where.isDeleted &&
+      row.createdAt >= where.createdAt[Op.gte] && row.createdAt < where.createdAt[Op.lt]);
+  });
+  const service = new SyncService();
+  await service.refreshUserDailySummary(1, 7, reportDate, tx);
+  assert.equal(totalCustomersCreated, 2);
+  await service.syncUserDailySummary({
+    hostId: 1, userId: 7, attendanceTime: reportDate + 3600,
+    attendanceStatus: 'PRESENT', workingHours: 0,
+  }, tx);
+  assert.equal(totalCustomersCreated, 2);
+  await service.refreshUserDailySummary(1, 7, reportDate, tx);
+  assert.equal(totalCustomersCreated, 2);
+});
+
+test('customer totals wait for attendance when the daily summary is missing', async (t) => {
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
+  const lookup = t.mock.method(Customer, 'findAll', async () => assert.fail('No summary to update'));
+  await new SyncService().refreshUserDailySummary(1, 7, 100, { LOCK: { UPDATE: 'UPDATE' } });
+  assert.equal(lookup.mock.callCount(), 0);
+});
 
 test('shared sync data resolves customer local IDs and rejects unknown local IDs', async (t) => {
   const transaction = {};

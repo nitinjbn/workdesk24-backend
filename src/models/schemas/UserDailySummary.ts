@@ -22,6 +22,7 @@ class UserDailySummary extends Model<UserDailySummaryAttributes, UserDailySummar
   public paymentAmount?: number;
   public totalFeedbacks?: number;
   public totalImages?: number;
+  public totalCustomersCreated?: number;
   public createdAt?: number;
   public updatedAt?: number;
   public isDeleted?: number;
@@ -124,6 +125,11 @@ export function initUserDailySummary(sequelize: Sequelize): typeof UserDailySumm
       },
       totalImages: {
         type: DataTypes.SMALLINT.UNSIGNED,
+        allowNull: false,
+        defaultValue: 0,
+      },
+      totalCustomersCreated: {
+        type: DataTypes.INTEGER.UNSIGNED,
         allowNull: false,
         defaultValue: 0,
       },

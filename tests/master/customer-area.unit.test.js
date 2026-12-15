@@ -2,11 +2,15 @@ require('ts-node/register/transpile-only');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Area, Customer } = require('../../src/models');
+const { Area, Customer, UserDailySummary, sequelize } = require('../../src/models');
 const customerController = require('../../src/modules/master/controllers/customer.controller').default;
 const syncController = require('../../src/modules/sync/controllers/sync.controller').default;
 const customerRepository = require('../../src/modules/master/repositories/customer.repository').default;
 const migration = require('../../src/migrations/20261210190000-add-customer-area');
+const dailySummaryMigration = require('../../src/migrations/20261215220000-add-total-customers-created-to-daily-summary');
+const { Op } = require('sequelize');
+const moment = require('moment-timezone');
+const { CONFIG } = require('../../src/config/constants');
 
 async function request(controller, action, body, hostId = 1) {
   let response;
@@ -19,6 +23,8 @@ async function request(controller, action, body, hostId = 1) {
 }
 
 function mockCustomerWrites(t) {
+  t.mock.method(sequelize, 'transaction', async (work) => work({ LOCK: { UPDATE: 'UPDATE' } }));
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
   const area = t.mock.method(Area, 'findOne', async ({ where }) =>
     Number(where.hostId) === 1 && where.id === 9 && where.isDeleted === 0 ? { id: 9 } : null);
   const create = t.mock.method(Customer, 'create', async (values) => ({
@@ -97,4 +103,74 @@ test('customer area migration creates a nullable, host-scoped foreign key and to
   assert.equal(calls[0][3].allowNull, true);
   assert.deepEqual(calls[1][2], ['hostId', 'areaId']);
   assert.deepEqual(calls[2][2].references, { table: 'wd_areas', fields: ['hostId', 'id'] });
+});
+
+test('app customer creation recalculates the creator count in the same transaction', async (t) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  t.mock.method(sequelize, 'transaction', async (work) => work(transaction));
+  const writes = [];
+  t.mock.method(UserDailySummary, 'findOne', async (options) => {
+    assert.equal(options.where.hostId, 1);
+    assert.equal(options.where.userId, 2);
+    assert.equal(options.where.isDeleted, 0);
+    assert.equal(options.transaction, transaction);
+    assert.equal(options.lock, 'UPDATE');
+    return { update: async (values, options) => {
+      assert.equal(options.transaction, transaction);
+      writes.push(values);
+    } };
+  });
+  let createdAt;
+  t.mock.method(Customer, 'create', async (values, options) => {
+    createdAt = values.createdAt;
+    assert.equal(options.transaction, transaction);
+    return { id: 4, get: () => ({ id: 4, ...values }) };
+  });
+  t.mock.method(Customer, 'count', async ({ where, transaction: tx }) => {
+    assert.equal(tx, transaction);
+    assert.equal(where.hostId, 1);
+    assert.equal(where.createdByUserId, 2);
+    assert.equal(where.createdByUserType, 'USER');
+    assert.equal(where.isDeleted, 0);
+    const day = moment.unix(createdAt).tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
+    assert.equal(where.createdAt[Op.gte], day.unix());
+    assert.equal(where.createdAt[Op.lt], day.add(1, 'day').unix());
+    return 3;
+  });
+  const body = { hostId: 1, customerName: 'App customer' };
+  await request(syncController, 'createCustomer', body);
+  await request(syncController, 'createCustomer', body);
+  assert.deepEqual(writes.map((write) => write.totalCustomersCreated), [3, 3]);
+});
+
+test('a summary write failure rolls back app customer creation and is returned as an error', async (t) => {
+  let rolledBack = false;
+  t.mock.method(sequelize, 'transaction', async (work) => {
+    try { return await work({ LOCK: { UPDATE: 'UPDATE' } }); }
+    catch (error) { rolledBack = true; throw error; }
+  });
+  t.mock.method(UserDailySummary, 'findOne', async () => ({
+    update: async () => { throw new Error('summary update failed'); },
+  }));
+  t.mock.method(Customer, 'create', async () => ({ id: 4 }));
+  t.mock.method(Customer, 'count', async () => 1);
+  await assert.rejects(request(syncController, 'createCustomer', {
+    hostId: 1, customerName: 'App customer',
+  }), /summary update failed/);
+  assert.equal(rolledBack, true);
+});
+
+test('daily customer counter migration is retry-safe and defaults existing summaries to zero', async () => {
+  const columns = {};
+  const qi = {
+    describeTable: async () => columns,
+    addColumn: async (_table, name, definition) => { columns[name] = definition; },
+    removeColumn: async (_table, name) => { delete columns[name]; },
+  };
+  await dailySummaryMigration.up(qi, require('sequelize'));
+  await dailySummaryMigration.up(qi, require('sequelize'));
+  assert.equal(columns.totalCustomersCreated.defaultValue, 0);
+  assert.equal(columns.totalCustomersCreated.allowNull, false);
+  await dailySummaryMigration.down(qi);
+  assert.deepEqual(columns, {});
 });

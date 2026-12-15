@@ -1597,7 +1597,7 @@ export class SyncService {
       .unix();
     const dateRange = { [Op.gte]: reportDate, [Op.lt]: nextReportDate };
     const where = { hostId, userId };
-    const [visits, orders, payments, feedbacks, images] = await Promise.all([
+    const [visits, orders, payments, feedbacks, images, totalCustomersCreated] = await Promise.all([
       visitRepository.findAll({ where: { ...where, checkInTime: dateRange } as any, transaction }),
       orderRepository.findAll({ where: { ...where, orderTime: dateRange } as any, transaction }),
       paymentRepository.findAll({
@@ -1609,6 +1609,7 @@ export class SyncService {
         transaction,
       }),
       imageRepository.findAll({ where: { ...where, capturedAt: dateRange } as any, transaction }),
+      customerRepository.countCreatedByUser(hostId, userId, reportDate, nextReportDate, transaction),
     ]);
     const orderIds = orders.map((order) => order.id);
     const orderProducts = orderIds.length
@@ -1635,6 +1636,7 @@ export class SyncService {
         paymentAmount: total(payments, 'amount'),
         totalFeedbacks: feedbacks.length,
         totalImages: images.length,
+        totalCustomersCreated,
       } as any,
       transaction
     );

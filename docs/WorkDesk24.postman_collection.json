@@ -112,7 +112,7 @@
                  {
                      "name":  "App Routes",
                      "item":  [
-{"name":"Create Customer","request":{"method":"POST","description":"Optional areaId must be a positive integer identifying a non-deleted area in the authenticated host, or null.","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"hostId\": 1,\n  \"localId\": \"customer-local-1\",\n  \"customerName\": \"Example customer\",\n  \"areaId\": 9\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/sync/createCustomer","host":["{{BASE_URL}}"],"path":["api","v1","app","sync","createCustomer"]}},"response":[]},
+{"name":"Create Customer","request":{"method":"POST","description":"Optional areaId must be a positive integer identifying a non-deleted area in the authenticated host, or null. App-created customers update totalCustomersCreated in the authenticated creator's daily summary using the server creation date and reporting timezone. If attendance has not created a summary yet, the count is picked up on its next recalculation. Request and response shapes are unchanged.","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"hostId\": 1,\n  \"localId\": \"customer-local-1\",\n  \"customerName\": \"Example customer\",\n  \"areaId\": 9\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/sync/createCustomer","host":["{{BASE_URL}}"],"path":["api","v1","app","sync","createCustomer"]}},"response":[]},
 {
   "name": "Beat Plans",
   "description": "CUSTOMER plans generate eligible visits. AREA plans use schedule-level areaIds and never generate visits. See docs/BEAT_PLAN_API.md.",

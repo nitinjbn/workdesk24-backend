@@ -831,6 +831,7 @@ export interface UserDailySummaryAttributes {
   paymentAmount?: number;
   totalFeedbacks?: number;
   totalImages?: number;
+  totalCustomersCreated?: number;
   createdAt?: number;
   updatedAt?: number;
   isDeleted?: number;

@@ -11,7 +11,10 @@ import db, {
   Area,
   CustomerMedia,
   CustomerAttribute,
+  UserDailySummary,
 } from '../../../models';
+import moment from 'moment-timezone';
+import { CONFIG } from '../../../config/constants';
 import {
   GetCustomersPayload,
   GetAllCustomersPayload,
@@ -611,7 +614,7 @@ export class customerRepository {
       latitude,
       longitude,
     } = params;
-    const newCustomer = await Customer.create({
+    const data = {
       localId,
       hostId,
       customerCode,
@@ -640,9 +643,40 @@ export class customerRepository {
       latitude,
       longitude,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
-    });
+    };
 
-    return newCustomer;
+    if (createdByUserType !== 'USER') {
+      return Customer.create(data);
+    }
+
+    const reportDay = moment.unix(data.createdAt).tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
+    const reportDate = reportDay.unix();
+    const nextReportDate = reportDay.clone().add(1, 'day').unix();
+    return db.sequelize.transaction(async (transaction) => {
+      const summary = await UserDailySummary.findOne({
+        where: { hostId, userId: createdByUserId, reportDate, isDeleted: 0 },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const customer = await Customer.create(data, { transaction });
+      if (summary) {
+        const totalCustomersCreated = await Customer.count({
+          where: {
+            hostId,
+            createdByUserId,
+            createdByUserType: 'USER',
+            createdAt: { [Op.gte]: reportDate, [Op.lt]: nextReportDate },
+            isDeleted: 0,
+          },
+          transaction,
+        });
+        await summary.update(
+          { totalCustomersCreated, updatedAt: data.createdAt },
+          { transaction }
+        );
+      }
+      return customer;
+    });
   }
 
   async getCustomerMediaById(params: { hostId: number; mediaId: number }): Promise<any> {
