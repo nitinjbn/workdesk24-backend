@@ -1598,6 +1598,34 @@
       "name": "Admin",
       "description": "Admin portal endpoints - requires admin authentication",
       "item": [
+        {
+          "name": "Host Settings",
+          "item": [
+            {
+              "name": "Update Host Settings",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"allowOrderEdit\": 1,\n  \"orderShareHeaderText\": \"Order details\",\n  \"orderShareFooterText\": \"Thank you\\nPlease visit again\",\n  \"visitRequiredActions\": [\"IMAGE\", \"ORDER\"],\n  \"visitAtLeastOneRequiredActions\": []\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/host-settings/update",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "host-settings", "update"]
+                },
+                "description": "Updates only the supplied settings for the authenticated host. The response data contains the supplied settings. Empty action arrays clear those settings; unsupported fields are rejected."
+              },
+              "response": []
+            }
+          ]
+        },
 {
   "name": "Beat Plans",
   "description": "CUSTOMER plans generate eligible visits; AREA plans never do. Create AREA with selectionType AREA and areaIds inside each schedule. Manage memberships through areas/add, areas/remove and areas/list. See docs/BEAT_PLAN_API.md and Beat_Plan.postman_collection.json for examples.",

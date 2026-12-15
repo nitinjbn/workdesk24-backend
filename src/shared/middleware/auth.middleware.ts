@@ -231,7 +231,11 @@ export const authMiddleware = async (
         accessMode: hostContext.accessMode,
       };
       const supportRequestPath = (req.originalUrl || '').split('?')[0];
-      if (supportRequestPath !== '/api/v1/admin/switchUser') {
+      // This endpoint validates its entire body and scopes writes using req.user.hostId.
+      if (
+        supportRequestPath !== '/api/v1/admin/switchUser' &&
+        !/^\/api\/v1\/admin\/host-settings\/update\/?$/i.test(supportRequestPath)
+      ) {
         enforceSupportHostScope(req, session.currentHostId);
       }
 

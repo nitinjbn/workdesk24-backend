@@ -25,6 +25,7 @@ import teamRoutes from './teams.routes';
 import visitRoutes from './visits.routes';
 import beatPlanRoutes from './beat-plans.routes';
 import areasRoutes from './areas.routes';
+import hostSettingsRoutes from './host-settings.routes';
 import { apiLogRouteContext } from '../../../modules/api-logs';
 import { requireSupportReadOnlyPolicy } from '../../../shared/middleware/support-access.middleware';
 
@@ -92,5 +93,6 @@ router.use('/teams', apiLogRouteContext('admin', 'teams'), teamRoutes);
 router.use('/visits', apiLogRouteContext('admin', 'visits'), visitRoutes);
 router.use('/beat-plans', apiLogRouteContext('admin', 'visits'), beatPlanRoutes);
 router.use('/areas', apiLogRouteContext('admin', 'areas'), areasRoutes);
+router.use('/host-settings', apiLogRouteContext('admin', 'host-settings'), hostSettingsRoutes);
 
 export default router;
