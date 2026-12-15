@@ -53,6 +53,13 @@ export interface AreaPolygonRow {
   sequence: number | string;
 }
 
+export interface AreaRadiusRow {
+  id: number | string;
+  latitude: number | string | null;
+  longitude: number | string | null;
+  radiusMeters: number | string | null;
+}
+
 export interface LastOrderRow {
   customerId: number | string;
   orderId: number | string;

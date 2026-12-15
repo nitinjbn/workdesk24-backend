@@ -1,10 +1,16 @@
 import { DataTypes, Model, ModelStatic, Optional, Sequelize } from 'sequelize';
 
+export type AreaBoundaryType = 'RADIUS' | 'POLYGON';
+
 export interface AreaAttributes {
   id: number;
   hostId: number;
   name: string;
   description: string | null;
+  boundaryType: AreaBoundaryType;
+  latitude: number | null;
+  longitude: number | null;
+  radiusMeters: number | null;
   createdBy: number;
   isEnabled: number;
   isDeleted: number;
@@ -15,7 +21,7 @@ export interface AreaAttributes {
 
 type AreaCreationAttributes = Optional<
   AreaAttributes,
-  'id' | 'description' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'
+  'id' | 'description' | 'boundaryType' | 'latitude' | 'longitude' | 'radiusMeters' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'
 >;
 
 class Area extends Model<AreaAttributes, AreaCreationAttributes> implements AreaAttributes {
@@ -23,6 +29,10 @@ class Area extends Model<AreaAttributes, AreaCreationAttributes> implements Area
   public hostId!: number;
   public name!: string;
   public description!: string | null;
+  public boundaryType!: AreaBoundaryType;
+  public latitude!: number | null;
+  public longitude!: number | null;
+  public radiusMeters!: number | null;
   public createdBy!: number;
   public isEnabled!: number;
   public isDeleted!: number;
@@ -49,6 +59,10 @@ export function initArea(sequelize: Sequelize): typeof Area {
       hostId: { type: DataTypes.BIGINT, allowNull: false },
       name: { type: DataTypes.STRING(150), allowNull: false },
       description: { type: DataTypes.STRING(500), allowNull: true },
+      boundaryType: { type: DataTypes.ENUM('RADIUS', 'POLYGON'), allowNull: false, defaultValue: 'POLYGON' },
+      latitude: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
+      longitude: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
+      radiusMeters: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
       createdBy: { type: DataTypes.BIGINT, allowNull: false },
       isEnabled: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 1 },
       isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },

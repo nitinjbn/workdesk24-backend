@@ -45,6 +45,7 @@ export interface BeatActor {
 }
 
 type Body = Record<string, unknown>;
+type RadiusArea = ValidPoint & { radiusMeters: number };
 type Recurrence = {
   recurrenceType: 'WEEKLY' | 'INTERVAL';
   dayOfWeek: number | null;
@@ -1435,7 +1436,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v8',
+      version: 'v9',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1575,9 +1576,10 @@ export class BeatPlanService {
       ),
     ];
 
-    const [eligibleCustomers, areaPolygons] = await Promise.all([
+    const [eligibleCustomers, areaPolygons, areaRadii] = await Promise.all([
       this.repo.eligibleCustomers(actor.hostId, actor.id, customerIds, selectedAreaIds),
       this.repo.scheduleAreasWithPolygons(actor.hostId, selectedAreaIds),
+      selectedAreaIds.length ? this.repo.scheduleRadiusAreas(actor.hostId, selectedAreaIds) : Promise.resolve([]),
     ]);
     const customerById = new Map<number, CustomerRow>();
     for (const customer of eligibleCustomers) customerById.set(Number(customer.id), customer);
@@ -1590,6 +1592,16 @@ export class BeatPlanService {
       const list = polygonByArea.get(areaId) ?? [];
       list.push(polygon);
       polygonByArea.set(areaId, list);
+    }
+    const radiusByArea = new Map<number, RadiusArea>();
+    for (const row of areaRadii) {
+      const latitude = row.latitude === null ? NaN : Number(row.latitude);
+      const longitude = row.longitude === null ? NaN : Number(row.longitude);
+      const radiusMeters = row.radiusMeters === null ? NaN : Number(row.radiusMeters);
+      if (!validCoordinate(latitude, longitude) || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+        throw new Error(`Invalid radius boundary for area ${row.id}`);
+      }
+      radiusByArea.set(Number(row.id), { latitude, longitude, radiusMeters });
     }
 
     const membershipsBySchedule = new Map<number, Set<number>>();
@@ -1633,7 +1645,8 @@ export class BeatPlanService {
           const point = customerCoordinates(customer);
           if (!point) continue;
           for (const selectedAreaId of selectedAreaIdsForSchedule) {
-            let matched = false;
+            const radius = radiusByArea.get(selectedAreaId);
+            let matched = radius !== undefined && haversineDistance(point, radius) * 1000 <= radius.radiusMeters;
             for (const polygon of polygonByArea.get(selectedAreaId) ?? []) {
               if (pointInPolygon(point.latitude, point.longitude, polygon)) {
                 matched = true;
@@ -1701,14 +1714,18 @@ export class BeatPlanService {
       const period = periods.get(scheduleId)!;
       const customers = [...(scheduleCustomers.get(scheduleId)?.values() ?? [])];
       const schedulePolygons = new Map<number, GeoJSONPolygon[]>();
+      const scheduleRadii = new Map<number, RadiusArea>();
       for (const areaId of areasBySchedule.get(scheduleId) ?? []) {
         const polygons = polygonByArea.get(areaId);
         if (polygons) schedulePolygons.set(areaId, polygons);
+        const radius = radiusByArea.get(areaId);
+        if (radius) scheduleRadii.set(areaId, radius);
       }
       const ordered = this.orderApplicableCustomers(
         customers,
         { latitude, longitude },
         schedulePolygons,
+        scheduleRadii,
       );
       return {
         beatPlanId: Number(plan.beatPlanId),
@@ -1805,6 +1822,7 @@ export class BeatPlanService {
     customers: CustomerRow[],
     startingLocation: { latitude: number; longitude: number },
     polygonsByArea: Map<number, GeoJSONPolygon[]> = new Map(),
+    radiiByArea: Map<number, RadiusArea> = new Map(),
   ): CustomerRow[] {
     const withCoordinates = customers.map((customer) => ({
       customer,
@@ -1831,7 +1849,10 @@ export class BeatPlanService {
         ),
       );
     }
-    if (polygonsByArea.size > 0) {
+    for (const [areaId, radius] of radiiByArea) {
+      areaDistances.set(areaId, Math.max(0, haversineDistance(startingLocation, radius) - radius.radiusMeters / 1000));
+    }
+    if (areaDistances.size > 0) {
       invalid.sort((first, second) => {
         const firstAreaId = first.areaId == null ? null : Number(first.areaId);
         const secondAreaId = second.areaId == null ? null : Number(second.areaId);

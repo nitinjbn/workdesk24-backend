@@ -17,6 +17,7 @@ import type { BeatPlanScheduleRevisionAttributes } from '../../../models/schemas
 import type {
   ApplicableBeatPlanRow,
   AreaPolygonRow,
+  AreaRadiusRow,
   CustomerRow,
   CustomerVisitStatusRow,
   LastOrderRow,
@@ -530,11 +531,23 @@ export class BeatPlanRepository {
         AND area.id = polygon.areaId
         AND area.isEnabled = 1
         AND area.isDeleted = 0
+        AND area.boundaryType = 'POLYGON'
       WHERE polygon.hostId = :hostId
         AND polygon.areaId IN (:areaIds)
         AND polygon.isDeleted = 0
       ORDER BY polygon.areaId ASC, polygon.sequence ASC, polygon.id ASC
     `,
+      { replacements: { hostId, areaIds }, type: QueryTypes.SELECT }
+    );
+  }
+
+  scheduleRadiusAreas(hostId: number, areaIds: number[]) {
+    if (areaIds.length === 0) return Promise.resolve([] as AreaRadiusRow[]);
+    return sequelize.query<AreaRadiusRow>(
+      `SELECT id, latitude, longitude, radiusMeters
+       FROM wd_areas
+       WHERE hostId = :hostId AND id IN (:areaIds)
+         AND isEnabled = 1 AND isDeleted = 0 AND boundaryType = 'RADIUS'`,
       { replacements: { hostId, areaIds }, type: QueryTypes.SELECT }
     );
   }

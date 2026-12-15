@@ -50,7 +50,7 @@ export class AreaRepository {
 
   updateArea(
     area: AreaModel,
-    values: Partial<Pick<AreaAttributes, 'name' | 'description' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>>,
+    values: Partial<Pick<AreaAttributes, 'name' | 'description' | 'boundaryType' | 'latitude' | 'longitude' | 'radiusMeters' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>>,
     transaction: Transaction
   ) {
     return area.update(values, { transaction });
@@ -112,7 +112,7 @@ export class AreaRepository {
     if (query.isEnabled !== undefined) where.isEnabled = query.isEnabled;
 
     return Area.findAndCountAll({
-      attributes: ['id', 'hostId', 'name', 'description', 'createdBy', 'isEnabled', 'createdAt', 'updatedAt'],
+      attributes: ['id', 'hostId', 'name', 'description', 'boundaryType', 'latitude', 'longitude', 'radiusMeters', 'createdBy', 'isEnabled', 'createdAt', 'updatedAt'],
       where,
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit: query.limit,

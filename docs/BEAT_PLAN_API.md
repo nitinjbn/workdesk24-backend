@@ -222,7 +222,12 @@ customer, for example:
 `POST /api/v1/app/areas/list` returns all enabled, non-deleted areas for the
 authenticated user's host, without pagination. Each area contains only `id`,
 `hostId`, and `name`. Send `{}`; legacy pagination and filter fields are ignored.
-The admin area-list API is unchanged.
+The admin area-list API includes boundary type and radius fields. Area-based
+customer matching includes customers inside a radius area (including its edge),
+while explicit customer area assignments retain priority. Customers without
+coordinates are ordered by distance to their assigned area's boundary. As with
+polygon changes, cached applicable-customer results can remain until their TTL
+expires; use `force: true` to refresh them.
 
 Each returned Beat Plan includes its `frequency` for the report date. When
 `frequency` is `INTERVAL`, it also includes the numeric `intervalDays` for

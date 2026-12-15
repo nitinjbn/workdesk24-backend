@@ -1,5 +1,6 @@
 import { Transaction, UniqueConstraintError } from 'sequelize';
 import type Area from '../../../models/schemas/Area';
+import type { AreaBoundaryType } from '../../../models/schemas/Area';
 import type AreaPolygon from '../../../models/schemas/AreaPolygon';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
@@ -66,6 +67,40 @@ function areaDescription(value: unknown): string | null {
     throw fail('description must not exceed 500 characters');
   }
   return value.trim() || null;
+}
+
+function boundaryType(value: unknown): AreaBoundaryType {
+  if (value !== 'POLYGON' && value !== 'RADIUS') {
+    throw fail('boundaryType must be POLYGON or RADIUS');
+  }
+  return value;
+}
+
+function radiusBoundary(body: Body, current?: Area) {
+  const latitude = body.latitude === undefined ? current?.latitude : body.latitude;
+  const longitude = body.longitude === undefined ? current?.longitude : body.longitude;
+  const radiusMeters = body.radiusMeters === undefined ? current?.radiusMeters : body.radiusMeters;
+  if (typeof latitude !== 'number' || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    throw fail('latitude must be a number between -90 and 90');
+  }
+  if (typeof longitude !== 'number' || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    throw fail('longitude must be a number between -180 and 180');
+  }
+  if (typeof radiusMeters !== 'number' || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+    throw fail('radiusMeters must be a positive number');
+  }
+  return { latitude, longitude, radiusMeters };
+}
+
+function validateBoundaryFields(body: Body, type: AreaBoundaryType): void {
+  if (type === 'RADIUS' && Object.prototype.hasOwnProperty.call(body, 'polygons')) {
+    throw fail('polygons are not allowed for a radius area');
+  }
+  if (type === 'POLYGON' && ['latitude', 'longitude', 'radiusMeters'].some(
+    (key) => Object.prototype.hasOwnProperty.call(body, key)
+  )) {
+    throw fail('latitude, longitude and radiusMeters are not allowed for a polygon area');
+  }
 }
 
 function toPlain<T extends { toJSON?: () => unknown }>(value: T): Record<string, unknown> {
@@ -160,7 +195,12 @@ export class AreaService {
 
     const name = areaName(body.name);
     const description = areaDescription(body.description);
-    const polygons = validatePolygonCollection(body.polygons);
+    const type = boundaryType(body.boundaryType);
+    validateBoundaryFields(body, type);
+    const polygons = type === 'POLYGON' ? validatePolygonCollection(body.polygons) : [];
+    const radius = type === 'RADIUS'
+      ? radiusBoundary(body)
+      : { latitude: null, longitude: null, radiusMeters: null };
     const now = nowSeconds();
 
     return this.repo.transaction(async (transaction) => {
@@ -173,6 +213,8 @@ export class AreaService {
             hostId: actor.hostId,
             name,
             description,
+            boundaryType: type,
+            ...radius,
             createdBy: actor.id,
             createdAt: now,
           },
@@ -208,10 +250,8 @@ export class AreaService {
     const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
     const hasDescription = Object.prototype.hasOwnProperty.call(body, 'description');
     const hasPolygons = Object.prototype.hasOwnProperty.call(body, 'polygons');
-    if (!hasName && !hasDescription && !hasPolygons) {
-      throw fail('At least one area field or polygons collection must be supplied');
-    }
-
+    const type = boundaryType(body.boundaryType);
+    validateBoundaryFields(body, type);
     const name = hasName ? areaName(body.name) : undefined;
     const description = hasDescription ? areaDescription(body.description) : undefined;
     const polygons = hasPolygons ? validatePolygonCollection(body.polygons) : undefined;
@@ -220,6 +260,13 @@ export class AreaService {
     return this.repo.transaction(async (transaction) => {
       await this.requireActorExists(actor, transaction);
       const area = await this.findArea(actor, areaId, transaction);
+      const typeChanged = area.boundaryType !== type;
+      if (type === 'POLYGON' && typeChanged && !polygons) {
+        throw fail('polygons are required when changing to a polygon area');
+      }
+      const radius = type === 'RADIUS'
+        ? radiusBoundary(body, typeChanged ? undefined : area)
+        : { latitude: null, longitude: null, radiusMeters: null };
       if (name !== undefined) await this.ensureUniqueName(actor.hostId, name, transaction, areaId);
       try {
         await this.repo.updateArea(
@@ -227,12 +274,19 @@ export class AreaService {
           {
             ...(name === undefined ? {} : { name }),
             ...(hasDescription ? { description: description ?? null } : {}),
+            boundaryType: type,
+            ...radius,
             updatedAt: now,
           },
           transaction
         );
       } catch (error) {
         rethrowNameConflict(error);
+      }
+
+      if (type === 'RADIUS') {
+        if (typeChanged) await this.repo.softDeleteAreaPolygons(actor.hostId, areaId, now, transaction);
+        return this.areaWithPolygons(area, []);
       }
 
       const currentPolygons = await this.repo.findPolygons(

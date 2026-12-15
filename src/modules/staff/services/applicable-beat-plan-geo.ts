@@ -39,7 +39,8 @@ export function haversineDistance(first: ValidPoint, second: ValidPoint): number
   const secondLatitude = toRadians(second.latitude);
   const haversine = Math.sin(latitudeDelta / 2) ** 2 +
     Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
-  return earthRadiusKm * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+  const clamped = Math.max(0, Math.min(1, haversine));
+  return earthRadiusKm * 2 * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
 }
 
 export function distanceToPolygonKm(latitude: number, longitude: number, polygon: GeoJSONPolygon): number {

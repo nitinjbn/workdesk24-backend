@@ -78,6 +78,73 @@ test('customers without coordinates are ordered by distance to their area polygo
   assert.deepEqual(ordered.map((customer) => customer.id), [2, 1]);
 });
 
+test('customers without coordinates are ordered by distance to radius boundaries', () => {
+  const service = new BeatPlanService({});
+  const origin = { latitude: 28.6, longitude: 77.2 };
+  const ordered = service.orderApplicableCustomers([
+    { id: 1, areaId: 10, latitude: null, longitude: null },
+    { id: 2, areaId: 20, latitude: null, longitude: null },
+  ], origin, new Map(), new Map([
+    [10, { latitude: 28.8, longitude: 77.2, radiusMeters: 100 }],
+    [20, { latitude: 28.61, longitude: 77.2, radiusMeters: 2000 }],
+  ]));
+  assert.deepEqual(ordered.map((customer) => customer.id), [2, 1]);
+});
+
+test('area beat plans match unassigned customers inside radius, including the boundary', async () => {
+  const center = { latitude: 28.6, longitude: 77.2 };
+  const boundary = { latitude: 28.61, longitude: 77.2 };
+  const radiusMeters = haversineDistance(center, boundary) * 1000;
+  const service = new BeatPlanService({
+    applicablePlans: async () => [{
+      beatPlanId: 5, beatPlanName: 'Radius', assignedUserId: 42, selectionType: 'AREA',
+      timeZone: 'Asia/Kolkata', scheduleId: 50, recurrenceType: 'WEEKLY', dayOfWeek: 4,
+      intervalDays: null, startDate: moment.tz('2026-12-01', 'Asia/Kolkata').unix(),
+      endDate: null, scheduledTime: null,
+    }],
+    scheduleRevisions: async () => [],
+    scheduleCustomerMemberships: async () => [],
+    scheduleAreaMemberships: async () => [{ scheduleId: 50, areaId: 20, areaName: 'Radius' }],
+    eligibleCustomers: async () => [
+      { id: 1, customerName: 'Inside', areaId: null, ...center },
+      { id: 2, customerName: 'Boundary', areaId: null, ...boundary },
+      { id: 3, customerName: 'Outside', areaId: null, latitude: 28.7, longitude: 77.2 },
+      { id: 4, customerName: 'Assigned', areaId: 20, latitude: null, longitude: null },
+      { id: 5, customerName: 'Other area', areaId: 99, ...center },
+    ],
+    scheduleAreasWithPolygons: async () => [],
+    scheduleRadiusAreas: async (hostId, ids) => {
+      assert.equal(hostId, 7);
+      assert.deepEqual(ids, [20]);
+      return [{ id: 20, ...center, radiusMeters }];
+    },
+    latestOrders: async () => [],
+    latestVisits: async () => [],
+    userTimeZone: async () => null,
+    customerVisitsForStatus: async () => [],
+    latestVisitFeedbacks: async () => [],
+  }, async () => ({
+    timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm',
+    dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }), undefined, undefined, { get: async () => null, set: async () => true });
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', ...center },
+  );
+  assert.deepEqual(result.beatPlans[0].customers.map((customer) => customer.customerId), [1, 2, 4]);
+});
+
+test('radius area query is scoped to active areas and the authenticated host', async (t) => {
+  const query = t.mock.method(sequelize, 'query', async () => []);
+  await new BeatPlanRepository().scheduleRadiusAreas(7, [20]);
+  const [sql, options] = query.mock.calls[0].arguments;
+  assert.match(sql, /hostId = :hostId/);
+  assert.match(sql, /isEnabled = 1 AND isDeleted = 0 AND boundaryType = 'RADIUS'/);
+  assert.deepEqual(options.replacements, { hostId: 7, areaIds: [20] });
+  await new BeatPlanRepository().scheduleRadiusAreas(7, []);
+  assert.equal(query.mock.callCount(), 1);
+});
+
 test('nearest-neighbour ordering uses supplied location and appends invalid coordinates', () => {
   const service = new BeatPlanService(
     {},
@@ -248,6 +315,7 @@ test('applicable customers returns recurrence details from effective revisions a
     },
     eligibleCustomers: async () => [],
     scheduleAreasWithPolygons: async () => [],
+    scheduleRadiusAreas: async () => [],
     latestOrders: async () => [],
     latestVisits: async () => [],
     userTimeZone: async () => null,
@@ -286,7 +354,7 @@ test('applicable customers returns recurrence details from effective revisions a
     { scheduleId: 71, areaName: 'South' },
     { scheduleId: 72, areaName: '' },
   ]);
-  assert.match(keys[0], /v8/);
+  assert.match(keys[0], /v9/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);

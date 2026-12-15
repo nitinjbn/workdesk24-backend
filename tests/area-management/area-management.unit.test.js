@@ -11,6 +11,7 @@ const { AreaService } = areaService;
 const { AreaRepository } = require('../../src/modules/area-management/repositories/area.repository');
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const uniqueNameMigration = require('../../src/migrations/20261209110000-unique-area-names-per-host');
+const radiusMigration = require('../../src/migrations/20261215100000-add-area-boundary-type');
 const {
   validateGeoJSONPolygon,
   validatePolygonCollection,
@@ -179,6 +180,7 @@ test('creates an area and multiple polygons using only the authenticated tenant 
   const service = new AreaService(repo);
 
   const result = await service.create(actor, {
+    boundaryType: 'POLYGON',
     hostId: 999,
     createdBy: 999,
     name: ' North ',
@@ -198,6 +200,78 @@ test('creates an area and multiple polygons using only the authenticated tenant 
   assert.equal(repo.polygons.length, 2);
 });
 
+test('creates and partially updates radius areas and switches boundary types transactionally', async () => {
+  const repo = repository();
+  const service = new AreaService(repo, async () => dateTimeSettings);
+  const created = (await service.create(actor, {
+    name: 'Radius', boundaryType: 'RADIUS', latitude: 0, longitude: 77.123456789, radiusMeters: 250.5,
+  })).area;
+  assert.equal(created.boundaryType, 'RADIUS');
+  assert.equal(created.latitude, 0);
+  assert.equal(created.longitude, 77.123456789);
+  assert.equal(created.radiusMeters, 250.5);
+  assert.deepEqual(created.polygons, []);
+  assert.equal(repo.polygons.length, 0);
+
+  const updated = (await service.update(actor, {
+    areaId: created.id, boundaryType: 'RADIUS', radiusMeters: 500,
+  })).area;
+  assert.equal(updated.latitude, 0);
+  assert.equal(updated.longitude, 77.123456789);
+  assert.equal(updated.radiusMeters, 500);
+  assert.equal((await service.details(actor, { areaId: created.id })).area.radiusMeters, 500);
+
+  const polygonArea = (await service.update(actor, {
+    areaId: created.id, boundaryType: 'POLYGON', polygons: [{ boundary: polygon() }],
+  })).area;
+  assert.equal(polygonArea.latitude, null);
+  assert.equal(polygonArea.longitude, null);
+  assert.equal(polygonArea.radiusMeters, null);
+  assert.equal(polygonArea.polygons.length, 1);
+  const backToRadius = (await service.update(actor, {
+    areaId: created.id, boundaryType: 'RADIUS', latitude: 28.6, longitude: 77.2, radiusMeters: 100,
+  })).area;
+  assert.deepEqual(backToRadius.polygons, []);
+  assert.equal(repo.polygons[0].isDeleted, 1);
+  assert.ok(repo.polygons[0].deletedAt > 0);
+});
+
+test('validates boundary type, radius fields, incompatible fields and type switches', async () => {
+  const repo = repository();
+  const service = new AreaService(repo);
+  for (const body of [
+    { name: 'Missing', polygons: [{ boundary: polygon() }] },
+    { name: 'Invalid', boundaryType: 'CIRCLE' },
+    { name: 'Missing latitude', boundaryType: 'RADIUS', longitude: 0, radiusMeters: 1 },
+    { name: 'Latitude', boundaryType: 'RADIUS', latitude: 91, longitude: 0, radiusMeters: 1 },
+    { name: 'Longitude', boundaryType: 'RADIUS', latitude: 0, longitude: -181, radiusMeters: 1 },
+    { name: 'Radius', boundaryType: 'RADIUS', latitude: 0, longitude: 0, radiusMeters: 0 },
+    { name: 'Radius', boundaryType: 'RADIUS', latitude: 0, longitude: 0, radiusMeters: Infinity },
+    { name: 'Radius', boundaryType: 'RADIUS', latitude: 0, longitude: 0, radiusMeters: 1, polygons: [] },
+    { name: 'Polygon', boundaryType: 'POLYGON', latitude: 0, polygons: [{ boundary: polygon() }] },
+  ]) {
+    await assert.rejects(() => service.create(actor, body), { statusCode: 400, code: 'VALIDATION_ERROR' });
+  }
+  const area = (await service.create(actor, {
+    name: 'Polygon', boundaryType: 'POLYGON', polygons: [{ boundary: polygon() }],
+  })).area;
+  for (const body of [
+    { areaId: area.id, name: 'Missing boundaryType' },
+    { areaId: area.id, boundaryType: 'RADIUS', radiusMeters: 10 },
+    { areaId: area.id, boundaryType: 'POLYGON', radiusMeters: 10 },
+  ]) {
+    await assert.rejects(() => service.update(actor, body), { statusCode: 400 });
+  }
+  assert.equal(repo.areas[0].boundaryType, 'POLYGON');
+  assert.equal(repo.polygons[0].isDeleted, 0);
+  const radiusArea = (await service.create(actor, {
+    name: 'Radius', boundaryType: 'RADIUS', latitude: 28, longitude: 77, radiusMeters: 10,
+  })).area;
+  await assert.rejects(() => service.update(actor, {
+    areaId: radiusArea.id, boundaryType: 'POLYGON',
+  }), /polygons are required/);
+});
+
 test('requires boundary and rejects the old polygon-level coordinates key', async () => {
   const repo = repository();
   const service = new AreaService(repo);
@@ -207,16 +281,16 @@ test('requires boundary and rejects the old polygon-level coordinates key', asyn
     {},
     { boundary: { type: 'Polygon', coordinates: [] } },
   ]) {
-    await assert.rejects(() => service.create(actor, { name: 'North', polygons: [shape] }), { statusCode: 400 });
+    await assert.rejects(() => service.create(actor, { boundaryType: 'POLYGON', name: 'North', polygons: [shape] }), { statusCode: 400 });
   }
   assert.equal(repo.areas.length, 0);
 
-  const created = await service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] });
+  const created = await service.create(actor, { boundaryType: 'POLYGON', name: 'North', polygons: [{ boundary: polygon() }] });
   await assert.rejects(() => service.update(actor, {
-    areaId: created.area.id, polygons: [{ id: created.area.polygons[0].id, coordinates: polygon(1) }],
+    boundaryType: 'POLYGON', areaId: created.area.id, polygons: [{ id: created.area.polygons[0].id, coordinates: polygon(1) }],
   }), /use boundary/);
   assert.deepEqual(repo.polygons[0].coordinates, polygon());
-  const updated = await service.update(actor, { areaId: created.area.id, description: 'Unchanged polygon' });
+  const updated = await service.update(actor, { boundaryType: 'POLYGON', areaId: created.area.id, description: 'Unchanged polygon' });
   assert.deepEqual(updated.area.polygons[0].boundary, polygon());
   assert.equal(Object.hasOwn(updated.area.polygons[0], 'coordinates'), false);
 });
@@ -224,7 +298,7 @@ test('requires boundary and rejects the old polygon-level coordinates key', asyn
 test('area names are unique per host, excluding deleted areas and the record being edited', async () => {
   const repo = repository();
   const service = new AreaService(repo);
-  const create = (name) => service.create(actor, { name, polygons: [{ boundary: polygon() }] });
+  const create = (name) => service.create(actor, { boundaryType: 'POLYGON', name, polygons: [{ boundary: polygon() }] });
   const north = (await create(' North ')).area;
   const south = (await create('South')).area;
   repo.areas.find((area) => area.id === north.id).isEnabled = 0;
@@ -233,11 +307,11 @@ test('area names are unique per host, excluding deleted areas and the record bei
 
   await assert.rejects(() => create('north'), { code: 'AREA_NAME_EXISTS', statusCode: 409 });
   await assert.rejects(
-    () => service.update(actor, { areaId: south.id, name: ' NORTH ' }),
+    () => service.update(actor, { boundaryType: 'POLYGON', areaId: south.id, name: ' NORTH ' }),
     { code: 'AREA_NAME_EXISTS', statusCode: 409 }
   );
   assert.equal(repo.areas.find((area) => area.id === south.id).name, 'South');
-  assert.equal((await service.update(actor, { areaId: north.id, name: 'North' })).area.name, 'North');
+  assert.equal((await service.update(actor, { boundaryType: 'POLYGON', areaId: north.id, name: 'North' })).area.name, 'North');
   assert.equal((await create('West')).area.name, 'West');
   assert.equal((await create('East')).area.name, 'East');
 });
@@ -247,19 +321,19 @@ test('duplicate-name constraint violations return a conflict, while unrelated er
   const repo = repository({ createArea: async () => { throw conflict; } });
   const service = new AreaService(repo);
   await assert.rejects(
-    () => service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] }),
+    () => service.create(actor, { boundaryType: 'POLYGON', name: 'North', polygons: [{ boundary: polygon() }] }),
     { code: 'AREA_NAME_EXISTS', statusCode: 409 }
   );
   const otherError = new UniqueConstraintError({ fields: { other_index: 'value' } });
   repo.createArea = async () => { throw otherError; };
   await assert.rejects(
-    () => service.create(actor, { name: 'North', polygons: [{ boundary: polygon() }] }),
+    () => service.create(actor, { boundaryType: 'POLYGON', name: 'North', polygons: [{ boundary: polygon() }] }),
     (error) => error === otherError
   );
-  repo.areas.push(model({ id: 1, hostId: actor.hostId, name: 'South', isDeleted: 0 }));
+  repo.areas.push(model({ id: 1, hostId: actor.hostId, name: 'South', boundaryType: 'POLYGON', isDeleted: 0 }));
   repo.updateArea = async () => { throw conflict; };
   await assert.rejects(
-    () => service.update(actor, { areaId: 1, name: 'North' }),
+    () => service.update(actor, { boundaryType: 'POLYGON', areaId: 1, name: 'North' }),
     { code: 'AREA_NAME_EXISTS', statusCode: 409 }
   );
 });
@@ -289,6 +363,7 @@ test('rolls back a create operation when a polygon insert fails', async () => {
 
   await assert.rejects(() =>
     service.create(actor, {
+      boundaryType: 'POLYGON',
       name: 'North',
       polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
     })
@@ -300,6 +375,7 @@ test('replaces polygon collections while preserving submitted IDs and soft-delet
   const repo = repository();
   const service = new AreaService(repo);
   const created = await service.create(actor, {
+    boundaryType: 'POLYGON',
     name: 'North',
     polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
   });
@@ -307,6 +383,7 @@ test('replaces polygon collections while preserving submitted IDs and soft-delet
   const existing = created.area.polygons;
 
   const result = await service.update(actor, {
+    boundaryType: 'POLYGON',
     areaId,
     name: 'North East',
     polygons: [
@@ -333,6 +410,7 @@ test('rejects polygon IDs outside the active area collection without applying th
   const repo = repository();
   const service = new AreaService(repo);
   const created = await service.create(actor, {
+    boundaryType: 'POLYGON',
     name: 'North',
     polygons: [{ boundary: polygon() }],
   });
@@ -350,6 +428,7 @@ test('rejects polygon IDs outside the active area collection without applying th
   await assert.rejects(
     () =>
       service.update(actor, {
+        boundaryType: 'POLYGON',
         areaId: created.area.id,
         polygons: [{ id: 500, boundary: polygon() }],
       }),
@@ -404,6 +483,29 @@ test('returns paginated search results with polygon counts but no polygon coordi
   assert.equal(result.areas[0].polygonCount, 2);
   assert.equal(Object.hasOwn(result.areas[0], 'polygons'), false);
   assert.deepEqual(result.pagination, { page: 2, limit: 10, total: 5, totalPages: 1 });
+});
+
+test('admin area list selects and returns radius boundary fields', async (t) => {
+  const query = t.mock.method(Area, 'findAndCountAll', async () => ({ rows: [], count: 0 }));
+  await new AreaRepository().listAreas(actor.hostId, { page: 1, limit: 20, search: '' });
+  const options = query.mock.calls[0].arguments[0];
+  for (const field of ['boundaryType', 'latitude', 'longitude', 'radiusMeters']) {
+    assert.ok(options.attributes.includes(field));
+  }
+  assert.equal(options.where.hostId, actor.hostId);
+  const radiusArea = model({
+    id: 2, hostId: actor.hostId, name: 'Radius', boundaryType: 'RADIUS',
+    latitude: 28.6, longitude: 77.2, radiusMeters: 100, createdAt: 100,
+  });
+  const service = new AreaService(repository({
+    listAreas: async () => ({ rows: [radiusArea], count: 1 }),
+  }), async () => dateTimeSettings);
+  const listed = (await service.list(actor, {})).areas[0];
+  assert.equal(listed.boundaryType, 'RADIUS');
+  assert.equal(listed.latitude, 28.6);
+  assert.equal(listed.longitude, 77.2);
+  assert.equal(listed.radiusMeters, 100);
+  assert.equal(listed.polygonCount, 0);
 });
 
 test('list and details format area and polygon audit timestamps using host settings', async () => {
@@ -545,9 +647,11 @@ test('changes status and soft-deletes areas and their polygons', async () => {
   const repo = repository();
   const service = new AreaService(repo);
   const created = await service.create(actor, {
+    boundaryType: 'POLYGON',
     name: 'North',
     polygons: [{ boundary: polygon() }],
   });
+
   const areaId = created.area.id;
 
   const status = await service.changeStatus(actor, { areaId, isEnabled: 0 });
@@ -557,6 +661,27 @@ test('changes status and soft-deletes areas and their polygons', async () => {
   assert.equal(repo.areas[0].isDeleted, 1);
   assert.equal(repo.polygons[0].isDeleted, 1);
   assert.ok(repo.polygons[0].deletedAt > 0);
+});
+
+test('radius migration defaults existing areas to polygon and refuses lossy rollback', async () => {
+  const columns = {};
+  const added = [];
+  const qi = {
+    describeTable: async () => columns,
+    addColumn: async (_table, name, definition) => { columns[name] = definition; added.push(name); },
+    removeColumn: async (_table, name) => { delete columns[name]; },
+    sequelize: { query: async () => [[{ id: 1 }]] },
+  };
+  await radiusMigration.up(qi, require('sequelize'));
+  assert.deepEqual(added, ['boundaryType', 'latitude', 'longitude', 'radiusMeters']);
+  assert.equal(columns.boundaryType.defaultValue, 'POLYGON');
+  await radiusMigration.up(qi, require('sequelize'));
+  assert.equal(added.length, 4);
+  await assert.rejects(() => radiusMigration.down(qi), /radius data exists/);
+  assert.equal(Object.keys(columns).length, 4);
+  qi.sequelize.query = async () => [[]];
+  await radiusMigration.down(qi);
+  assert.deepEqual(columns, {});
 });
 
 test('registers only POST management routes under the authenticated admin router', () => {
