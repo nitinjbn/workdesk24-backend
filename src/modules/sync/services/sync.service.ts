@@ -45,6 +45,7 @@ import dashboardCacheInvalidationService, {
 } from '../../dashboard/services/dashboard-cache-invalidation.service';
 import visitPlanService from '../../staff/services/visit-plan.service';
 import beatPlanService from '../../staff/services/beat-plan.service';
+import userDirectoryService from '../../auth/services/user-directory.service';
 
 import { Country, State, City } from 'country-state-city';
 
@@ -1733,7 +1734,7 @@ export class SyncService {
   }
 
   async getUsers(hostId: number) {
-    return { users: await userRepository.getUsers({ hostId }) };
+    return { users: await userDirectoryService.getFieldUsers(hostId) };
   }
 
   async getProducts(payload: { userId: number; hostId: number }): Promise<any> {

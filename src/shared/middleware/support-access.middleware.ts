@@ -15,6 +15,7 @@ const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/users/getDesignations',
   '/users/getRoles',
   '/users/getUsers',
+  '/users/getAllUsers',
   '/users/getUserDetails',
   '/users/getDeviceHealth',
   '/users/checkCreateAppUserEligibility',

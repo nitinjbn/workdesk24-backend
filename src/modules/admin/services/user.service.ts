@@ -1,7 +1,12 @@
 import userRepository from '../../auth/repositories/user.repository';
 import { PaginationParams } from '../../../shared/types/base.types';
+import userDirectoryService from '../../auth/services/user-directory.service';
 
 export class UserService {
+  async getUserFilterOptions(hostId: number) {
+    return { users: await userDirectoryService.getFieldUsers(hostId) };
+  }
+
   async getAllUsers(params: PaginationParams) {
     return userRepository.paginate(params);
   }

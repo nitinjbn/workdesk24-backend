@@ -4,6 +4,33 @@ import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
 
 export class UserController {
+  async getUserFilterOptions(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const authenticatedHostId: unknown = req.user?.hostId;
+      const hostId = typeof authenticatedHostId === 'number' ||
+        (typeof authenticatedHostId === 'string' && /^[1-9]\d*$/.test(authenticatedHostId))
+        ? Number(authenticatedHostId)
+        : NaN;
+      if (!Number.isSafeInteger(hostId) || hostId <= 0) {
+        res.status(401).json({
+          success: false,
+          message: 'Valid authenticated host is required',
+          data: null,
+        } as ApiResponse);
+        return;
+      }
+
+      const result = await userService.getUserFilterOptions(hostId);
+      res.json({
+        success: true,
+        message: 'Users retrieved successfully',
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getAllUsers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const { page = 1, limit = 10 } = req.body;

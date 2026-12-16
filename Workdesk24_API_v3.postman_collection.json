@@ -2098,6 +2098,34 @@
           "description": "User management",
           "item": [
             {
+              "name": "Get All Users for Filters",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{}" },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/users/getAllUsers",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "users", "getAllUsers"]
+                },
+                "description": "Returns all non-deleted field-app users for the authenticated admin's host, including inactive users. Each entry contains userId and name, ordered by name ASC and userId ASC for ties. No pagination or filters; request fields cannot change host scope or results. Empty results return data.users: []. Available to read-only support sessions."
+              },
+              "response": [
+                {
+                  "name": "Users retrieved successfully",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Users retrieved successfully\",\n  \"data\": {\n    \"users\": [\n      { \"userId\": 7, \"name\": \"Alice\" },\n      { \"userId\": 8, \"name\": \"Bob\" }\n    ]\n  }\n}"
+                }
+              ]
+            },
+            {
               "name": "Get Device Health",
               "request": {
                 "method": "POST",

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import userController from '../../../modules/master/controllers/user.controller';
+import adminUserController from '../../../modules/admin/controllers/user.controller';
 import { supportHostScopeMiddleware } from '../../../shared/middleware/auth.middleware';
 
 const router = Router();
@@ -11,6 +12,7 @@ router.post('/users/updateDesignation', userController.updateDesignation.bind(us
 router.post('/users/getDesignations', userController.getDesignations.bind(userController));
 router.post('/users/getRoles', userController.getRoles.bind(userController));
 router.post('/users/getUsers', userController.getAppUsers.bind(userController));
+router.post('/users/getAllUsers', adminUserController.getUserFilterOptions.bind(adminUserController));
 router.post('/users/getUserDetails', userController.getUserDetails.bind(userController));
 router.post('/users/getDeviceHealth', userController.getDeviceHealth.bind(userController));
 

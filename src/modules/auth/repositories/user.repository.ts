@@ -11,6 +11,19 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     super(User as any);
   }
 
+  async getFieldUsers(hostId: number): Promise<Array<{ userId: number; name: string }>> {
+    const users = await User.findAll({
+      attributes: ['id', 'name'],
+      where: { hostId, isDeleted: 0, isFieldAppUser: 1 },
+      order: [
+        ['name', 'ASC'],
+        ['id', 'ASC'],
+      ],
+    });
+
+    return users.map((user) => ({ userId: user.id, name: user.name }));
+  }
+
   async create(data: Partial<typeof User.prototype>): Promise<typeof User.prototype> {
     // Set default values (password hashing handled by model hook)
     const now = Math.floor(Date.now() / 1000);
