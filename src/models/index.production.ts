@@ -74,6 +74,8 @@ import { initTaskTagMapping } from './schemas/TaskTagMapping';
 import { initTeam } from './schemas/Team';
 import { initTeamMember } from './schemas/TeamMember';
 import { initTeamAssignmentRule } from './schemas/TeamAssignmentRule';
+import { initEmployeeTarget } from './schemas/EmployeeTarget';
+import { initEmployeeTargetAssignment } from './schemas/EmployeeTargetAssignment';
 import { initTaskLogs } from './schemas/TaskLogs';
 import { initTaskComments } from './schemas/TaskComments';
 import { initTaskAttachments } from './schemas/TaskAttachments';
@@ -232,6 +234,8 @@ const TaskTagMapping = initTaskTagMapping(sequelize);
 const Team = initTeam(sequelize);
 const TeamMember = initTeamMember(sequelize);
 const TeamAssignmentRule = initTeamAssignmentRule(sequelize);
+const EmployeeTarget = initEmployeeTarget(sequelize);
+const EmployeeTargetAssignment = initEmployeeTargetAssignment(sequelize);
 const TaskLogs = initTaskLogs(sequelize);
 const TaskComments = initTaskComments(sequelize);
 const TaskAttachments = initTaskAttachments(sequelize);
@@ -308,6 +312,8 @@ const db: any = {
   Team,
   TeamMember,
   TeamAssignmentRule,
+  EmployeeTarget,
+  EmployeeTargetAssignment,
   TaskLogs,
   TaskComments,
   TaskAttachments,
@@ -446,6 +452,8 @@ export {
   Team,
   TeamMember,
   TeamAssignmentRule,
+  EmployeeTarget,
+  EmployeeTargetAssignment,
   TaskLogs,
   TaskComments,
   TaskAttachments,

@@ -1599,6 +1599,123 @@
       "description": "Admin portal endpoints - requires admin authentication",
       "item": [
         {
+          "name": "Employee Targets",
+          "item": [
+            {
+              "name": "Delete Employee Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/delete", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "delete"] },
+                "description": "Soft-deletes a target in the authenticated host. Assignment records are retained. Missing, already-deleted and other-host targets return 404."
+              },
+              "response": [
+                {
+                  "name": "Target deleted",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target deleted successfully\",\n  \"data\": { \"targetId\": 1 }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Employee Target Detail",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "detail"] },
+                "description": "Returns a non-deleted target for the authenticated host. All-user targets include current non-deleted host users; explicitly assigned targets include users with non-deleted assignments, including users subsequently soft-deleted. Users are ordered by name and ID. Period dates use YYYY-MM-DD and months use YYYY-MM in the target's stored timezone; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+              },
+              "response": [
+                {
+                  "name": "Target retrieved",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target retrieved successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"startDate\": \"2026-12-17\",\n      \"endDate\": \"\",\n      \"startMonth\": \"\",\n      \"endMonth\": \"\",\n      \"formattedStartDate\": \"17/12/2026\",\n      \"formattedEndDate\": \"\",\n      \"formattedStartMonth\": \"\",\n      \"formattedEndMonth\": \"\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"userIds\": [],\n      \"createdAt\": \"2026-12-17 00:00:00\",\n      \"updatedAt\": null,\n      \"users\": [{ \"userId\": 42, \"name\": \"Alex\" }]\n    }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "List Employee Targets",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"targetPeriod\": \"DAILY\",\n    \"search\": \"\",\n    \"userId\": null,\n    \"startDate\": \"\",\n    \"endDate\": \"\",\n    \"startMonth\": \"\",\n    \"endMonth\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "list"] },
+                "description": "Lists non-deleted targets for the authenticated host. All filters are optional; omit targetPeriod for both periods. Employee filtering includes all-user and explicitly assigned targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+              },
+              "response": [
+                {
+                  "name": "Targets retrieved",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Targets retrieved successfully\",\n  \"data\": {\n    \"targets\": [{\n      \"id\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"startDate\": \"2026-12-17\",\n      \"endDate\": \"\",\n      \"startMonth\": \"\",\n      \"endMonth\": \"\",\n      \"formattedStartDate\": \"17/12/2026\",\n      \"formattedEndDate\": \"\",\n      \"formattedStartMonth\": \"\",\n      \"formattedEndMonth\": \"\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"userIds\": [],\n      \"createdAt\": \"2026-12-17 00:00:00\",\n      \"updatedAt\": \"2026-12-17 00:00:00\"\n    }],\n    \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 1, \"totalPages\": 1 }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Create Daily Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Daily target\",\n  \"targetPeriod\": \"DAILY\",\n  \"applicableToAllUsers\": true,\n  \"userIds\": [],\n  \"startDate\": \"2026-12-17\",\n  \"endDate\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
+                "description": "Creates a daily target for all current and future host users; userIds is ignored. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
+              },
+              "response": [
+                {
+                  "name": "Target created",
+                  "status": "Created",
+                  "code": 201,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target created successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"hostId\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"userIds\": [],\n      \"startDate\": 1797445800,\n      \"endDate\": null,\n      \"startMonth\": null,\n      \"endMonth\": null,\n      \"timeZone\": \"Asia/Kolkata\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"createdBy\": 2,\n      \"createdAt\": 1797445800,\n      \"updatedAt\": 1797445800,\n      \"isDeleted\": 0,\n      \"deletedAt\": null\n    }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Create Monthly Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Monthly target\",\n  \"targetPeriod\": \"MONTHLY\",\n  \"applicableToAllUsers\": false,\n  \"userIds\": [90, 47],\n  \"startMonth\": \"2026-12\",\n  \"endMonth\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
+                "description": "Creates a monthly target for the selected non-deleted host users. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Host Settings",
           "item": [
             {
