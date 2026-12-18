@@ -1167,6 +1167,7 @@
                                                        "name":  "Get Orders Report",
                                                        "request":  {
                                                                        "method":  "POST",
+                                                                       "description":  "Each order's createdAt is returned in DD/MM/YYYY HH:mm format using the host timezone, regardless of its date and time format settings. Other date fields continue to use host settings.",
                                                                        "header":  [
                                                                                       {
                                                                                           "key":  "Authorization",

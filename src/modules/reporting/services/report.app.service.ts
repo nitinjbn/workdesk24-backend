@@ -69,7 +69,13 @@ export class ReportService {
       const order = item && typeof item.toJSON === 'function'
         ? item.toJSON()
         : item;
-      return order;
+      return {
+        ...order,
+        ...formatDateTimeFieldsBySettings(
+          { createdAt: order.createdAt },
+          { ...dateTimeSettings, dateTimeFormat: 'DD/MM/YYYY HH:mm' }
+        ),
+      };
     });
 
     return {
