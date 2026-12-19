@@ -56,6 +56,61 @@ function storedApplicability(value: unknown): boolean {
   throw new Error('Stored target has invalid applicability');
 }
 
+type ReportMetricKey = 'totalOrders' | 'orderAmount' | 'totalVisits' | 'newCustomers';
+
+interface ReportEmployee {
+  userId: number;
+  employeeName: string;
+  profileImage: string | null;
+}
+
+interface ReportTargetRow {
+  id: number;
+  applicableToAllUsers: boolean;
+  startDate: number | null;
+  endDate: number | null;
+  startMonth: number | null;
+  endMonth: number | null;
+  timeZone: string;
+  totalOrders: number;
+  totalOrderAmount: number;
+  totalVisits: number;
+  totalNewCustomers: number;
+}
+
+interface ReportSummaryRow {
+  userId: number | string;
+  reportDate: number | string;
+  totalOrders: number | string | null;
+  orderAmount: number | string | null;
+  totalVisits: number | string | null;
+  totalCustomersCreated: number | string | null;
+}
+
+const REPORT_METRICS: Array<{
+  key: ReportMetricKey;
+  label: string;
+  unit: 'COUNT' | 'CURRENCY';
+  targetField: 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers';
+  summaryField: 'totalOrders' | 'orderAmount' | 'totalVisits' | 'totalCustomersCreated';
+}> = [
+  { key: 'totalOrders', label: 'Orders', unit: 'COUNT', targetField: 'totalOrders', summaryField: 'totalOrders' },
+  { key: 'orderAmount', label: 'Order Amount', unit: 'CURRENCY', targetField: 'totalOrderAmount', summaryField: 'orderAmount' },
+  { key: 'totalVisits', label: 'Visits', unit: 'COUNT', targetField: 'totalVisits', summaryField: 'totalVisits' },
+  { key: 'newCustomers', label: 'New Customers', unit: 'COUNT', targetField: 'totalNewCustomers', summaryField: 'totalCustomersCreated' },
+];
+
+function reportStoredNumber(value: unknown, field: string): number {
+  const number = typeof value === 'number' ? value : typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
+  if (!Number.isFinite(number)) throw new Error(`Stored target has invalid ${field}`);
+  return number;
+}
+
+function reportPercentage(achieved: number, target: number): number {
+  if (target === 0) return 0;
+  return Math.round((achieved / target) * 100 * 100) / 100;
+}
+
 function targetData(row: EmployeeTarget, userIds: number[]) {
   const timestamp = (value: unknown, field: string) =>
     value == null ? null : storedInteger(value, field);
@@ -299,6 +354,591 @@ export class TargetService {
       }
       if (userIds.length) await this.repo.createAssignments(actor.hostId, targetId, userIds, now, transaction);
       return { target: { ...target.toJSON(), applicableToAllUsers: body.applicableToAllUsers, userIds } };
+    });
+  }
+
+  private validateReportActor(actor: TargetActor): void {
+    if (!Number.isSafeInteger(actor.hostId) || actor.hostId <= 0 ||
+        !Number.isSafeInteger(actor.id) || actor.id <= 0) {
+      throw createConfiguredError('AUTH_REQUIRED', 'Valid authenticated host and user are required', 401, 'AUTH_REQUIRED');
+    }
+  }
+
+  private validateReportFilters(body: Body): Body {
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    if (!isRecord(body.filters)) throw fail('filters must be an object');
+    return body.filters;
+  }
+
+  private positiveReportId(value: unknown, field: string): number {
+    return positiveInteger(value, field);
+  }
+
+  private reportUserIds(value: unknown): number[] | undefined {
+    if (value === undefined || value === null) return undefined;
+    const values = Array.isArray(value) ? value : [value];
+    if (values.length === 0 ||
+        values.some((id) => typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) {
+      throw fail('userId must be a positive employee ID or a non-empty array of positive employee IDs');
+    }
+    return [...new Set<number>(values)].sort((a, b) => a - b);
+  }
+
+  private async validateReportTeam(hostId: number, teamId: number | undefined): Promise<void> {
+    if (teamId === undefined) return;
+    const team = await this.repo.findReportTeam(hostId, teamId);
+    if (!team) throw createConfiguredError('TEAM_NOT_FOUND', 'Team not found', 404, 'TEAM_NOT_FOUND');
+  }
+
+  private normalizeReportEmployees(rows: Array<{ id: number | string; name?: string | null; profileImageUrl?: string | null }>): ReportEmployee[] {
+    return rows.map((row) => ({
+      userId: storedInteger(row.id, 'user ID'),
+      employeeName: typeof row.name === 'string' && row.name.trim() ? row.name : '',
+      profileImage: typeof row.profileImageUrl === 'string' ? row.profileImageUrl : null,
+    }));
+  }
+
+  private normalizeReportTargets(rows: EmployeeTarget[]): ReportTargetRow[] {
+    return rows.map((row) => ({
+      id: storedInteger(row.id, 'ID'),
+      applicableToAllUsers: storedApplicability(row.applicableToAllUsers),
+      startDate: row.startDate == null ? null : storedInteger(row.startDate, 'startDate'),
+      endDate: row.endDate == null ? null : storedInteger(row.endDate, 'endDate'),
+      startMonth: row.startMonth == null ? null : storedInteger(row.startMonth, 'startMonth'),
+      endMonth: row.endMonth == null ? null : storedInteger(row.endMonth, 'endMonth'),
+      timeZone: row.timeZone,
+      totalOrders: reportStoredNumber(row.totalOrders, 'totalOrders'),
+      totalOrderAmount: reportStoredNumber(row.totalOrderAmount, 'totalOrderAmount'),
+      totalVisits: reportStoredNumber(row.totalVisits, 'totalVisits'),
+      totalNewCustomers: reportStoredNumber(row.totalNewCustomers, 'totalNewCustomers'),
+    }));
+  }
+
+  private targetAppliesToUser(
+    target: ReportTargetRow,
+    userId: number,
+    assignments: Map<number, Set<number>>
+  ): boolean {
+    if (target.applicableToAllUsers) return true;
+    return assignments.get(target.id)?.has(userId) === true;
+  }
+
+  private resolveDailyMetric(
+    targets: ReportTargetRow[],
+    assignments: Map<number, Set<number>>,
+    userId: number,
+    reportDate: number,
+    targetField: 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers'
+  ): number | null {
+    const candidates = targets.filter((target) => {
+      if (!this.targetAppliesToUser(target, userId, assignments)) return false;
+      if (typeof target.timeZone !== 'string' || !moment.tz.zone(target.timeZone)) return false;
+      const date = moment.unix(reportDate).tz(target.timeZone).startOf('day').unix();
+      return target.startDate !== null && date >= target.startDate &&
+        (target.endDate === null || date <= target.endDate);
+    }).sort((a, b) => (b.startDate ?? 0) - (a.startDate ?? 0) || b.id - a.id);
+    return candidates.length ? reportStoredNumber(candidates[0][targetField], targetField) : null;
+  }
+
+  private resolveMonthlyMetric(
+    targets: ReportTargetRow[],
+    assignments: Map<number, Set<number>>,
+    userId: number,
+    reportMonth: number,
+    targetField: 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers'
+  ): number | null {
+    const candidates = targets.filter((target) =>
+      this.targetAppliesToUser(target, userId, assignments) &&
+      target.startMonth !== null &&
+      reportMonth >= target.startMonth &&
+      (target.endMonth === null || reportMonth <= target.endMonth)
+    ).sort((a, b) => (b.startMonth ?? 0) - (a.startMonth ?? 0) || b.id - a.id);
+    return candidates.length ? reportStoredNumber(candidates[0][targetField], targetField) : null;
+  }
+
+  private numberValue(value: unknown): number {
+    return typeof value === 'number' ? value : Number(value ?? 0) || 0;
+  }
+
+  private summaryMap(rows: ReportSummaryRow[]): Map<string, number[]> {
+    const map = new Map<string, number[]>();
+    for (const row of rows) {
+      const key = `${Number(row.userId)}:${Number(row.reportDate)}`;
+      map.set(key, [
+        this.numberValue(row.totalOrders),
+        this.numberValue(row.orderAmount),
+        this.numberValue(row.totalVisits),
+        this.numberValue(row.totalCustomersCreated),
+      ]);
+    }
+    return map;
+  }
+
+  private dailyEmployeeValues(
+    targets: ReportTargetRow[],
+    assignments: Map<number, Set<number>>,
+    summaries: Map<string, number[]>,
+    employee: ReportEmployee,
+    reportDate: number
+  ): Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null> {
+    const result = {} as Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null>;
+    const summary = summaries.get(`${employee.userId}:${reportDate}`) ?? [0, 0, 0, 0];
+    REPORT_METRICS.forEach((metric, index) => {
+      const target = this.resolveDailyMetric(targets, assignments, employee.userId, reportDate, metric.targetField);
+      if (target === null) {
+        result[metric.key] = null;
+        return;
+      }
+      const achieved = summary[index];
+      result[metric.key] = {
+        target,
+        achieved,
+        remaining: Math.max(target - achieved, 0),
+        achievementPercentage: reportPercentage(achieved, target),
+      };
+    });
+    return result;
+  }
+
+  private monthlyEmployeeValues(
+    targets: ReportTargetRow[],
+    assignments: Map<number, Set<number>>,
+    summaryTotals: Record<number, number[]>,
+    employee: ReportEmployee,
+    reportMonth: number
+  ): Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null> {
+    const result = {} as Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null>;
+    const totals = summaryTotals[employee.userId] ?? [0, 0, 0, 0];
+    REPORT_METRICS.forEach((metric, index) => {
+      const target = this.resolveMonthlyMetric(targets, assignments, employee.userId, reportMonth, metric.targetField);
+      if (target === null) {
+        result[metric.key] = null;
+        return;
+      }
+      const achieved = totals[index];
+      result[metric.key] = {
+        target,
+        achieved,
+        remaining: Math.max(target - achieved, 0),
+        achievementPercentage: reportPercentage(achieved, target),
+      };
+    });
+    return result;
+  }
+
+  private aggregateCharts(
+    employeeRows: Array<{ targets: Record<ReportMetricKey, { target: number; achieved: number } | null> }>
+  ) {
+    const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; target: number; achieved: number; achievementPercentage: number }> = {};
+    REPORT_METRICS.forEach((metric) => {
+      let target = 0;
+      let achieved = 0;
+      for (const employee of employeeRows) {
+        const value = employee.targets[metric.key];
+        if (value) {
+          target += value.target;
+          achieved += value.achieved;
+        }
+      }
+      charts[metric.key] = {
+        label: metric.label,
+        unit: metric.unit,
+        target,
+        achieved,
+        achievementPercentage: reportPercentage(achieved, target),
+      };
+    });
+    return charts;
+  }
+
+  async dailyReport(actor: TargetActor, body: Body) {
+    this.validateReportActor(actor);
+    const filters = this.validateReportFilters(body);
+    const settings = await this.settings(actor.hostId);
+    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
+      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
+    }
+    const reportDateText = filters.reportDate;
+    if (typeof reportDateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reportDateText)) {
+      throw fail('reportDate must be YYYY-MM-DD');
+    }
+    const reportMoment = moment.tz(reportDateText, 'YYYY-MM-DD', true, settings.timeZone);
+    if (!reportMoment.isValid() || reportMoment.format('YYYY-MM-DD') !== reportDateText) throw fail('Invalid reportDate');
+    const reportDate = reportMoment.startOf('day').unix();
+    const teamId = filters.teamId === undefined || filters.teamId === null
+      ? undefined : this.positiveReportId(filters.teamId, 'teamId');
+    const userIds = this.reportUserIds(filters.userId);
+    const page = filters.page === undefined ? 1 : positiveInteger(filters.page, 'page');
+    const limit = filters.limit === undefined ? 20 : positiveInteger(filters.limit, 'limit');
+    if (limit > 100) throw fail('Pagination is out of range; limit must not exceed 100');
+    await this.validateReportTeam(actor.hostId, teamId);
+
+    const result = await this.repo.readTransaction(async (transaction) => {
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId);
+      if (userIds?.length) {
+        const found = new Set(users.map((row) => Number(row.id)));
+        if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
+      }
+      const targetRows = await this.repo.findReportTargets(actor.hostId, 'DAILY', transaction);
+      const assignments = await this.repo.findReportAssignments(
+        actor.hostId,
+        targetRows.map((row) => storedInteger(row.id, 'ID')),
+        transaction
+      );
+      const assignmentMap = new Map<number, Set<number>>();
+      for (const assignment of assignments) {
+        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
+        const userId = storedInteger(assignment.userId, 'assignment user ID');
+        const set = assignmentMap.get(targetId) ?? new Set<number>();
+        set.add(userId);
+        assignmentMap.set(targetId, set);
+      }
+      const targets = this.normalizeReportTargets(targetRows);
+      const employees = this.normalizeReportEmployees(users);
+      const applicableEmployees = employees.filter((employee) =>
+        REPORT_METRICS.some((metric) =>
+          this.resolveDailyMetric(targets, assignmentMap, employee.userId, reportDate, metric.targetField) !== null
+        )
+      );
+      const summaries = applicableEmployees.length
+        ? await this.repo.findReportSummaries(
+            actor.hostId,
+            applicableEmployees.map((employee) => employee.userId),
+            reportDate,
+            reportDate + 86400
+          )
+        : [];
+      const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
+      const employeeRows = applicableEmployees.map((employee) => ({
+        ...employee,
+        targets: this.dailyEmployeeValues(targets, assignmentMap, summaryMap, employee, reportDate),
+      }));
+      const offset = (page - 1) * limit;
+      if (!Number.isSafeInteger(offset)) throw fail('Pagination is out of range');
+      const paged = employeeRows.slice(offset, offset + limit);
+      return {
+        reportDate: reportDateText,
+        summary: { totalEmployees: employeeRows.length },
+        pagination: {
+          page,
+          limit,
+          totalRecords: employeeRows.length,
+          totalPages: Math.ceil(employeeRows.length / limit),
+        },
+        employees: paged.map((row) => ({
+          userId: row.userId,
+          employeeName: row.employeeName,
+          profileImage: row.profileImage,
+          targets: row.targets,
+        })),
+        charts: this.aggregateCharts(employeeRows),
+      };
+    });
+    return result;
+  }
+
+  async dailyHistory(actor: TargetActor, body: Body) {
+    this.validateReportActor(actor);
+    const filters = this.validateReportFilters(body);
+    const settings = await this.settings(actor.hostId);
+    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
+      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
+    }
+    const userId = this.positiveReportId(filters.userId, 'userId');
+    const teamId = filters.teamId === undefined || filters.teamId === null
+      ? undefined : this.positiveReportId(filters.teamId, 'teamId');
+    if (typeof filters.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filters.startDate)) {
+      throw fail('startDate must be YYYY-MM-DD');
+    }
+    if (typeof filters.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+      throw fail('endDate must be YYYY-MM-DD');
+    }
+    const startMoment = moment.tz(filters.startDate, 'YYYY-MM-DD', true, settings.timeZone);
+    const endMoment = moment.tz(filters.endDate, 'YYYY-MM-DD', true, settings.timeZone);
+    if (!startMoment.isValid() || startMoment.format('YYYY-MM-DD') !== filters.startDate) throw fail('Invalid startDate');
+    if (!endMoment.isValid() || endMoment.format('YYYY-MM-DD') !== filters.endDate) throw fail('Invalid endDate');
+    if (startMoment.unix() > endMoment.unix()) throw fail('startDate must not be greater than endDate');
+    await this.validateReportTeam(actor.hostId, teamId);
+
+    return this.repo.readTransaction(async (transaction) => {
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId);
+      if (users.length !== 1 || Number(users[0].id) !== userId) {
+        throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+      }
+      const employee = this.normalizeReportEmployees(users)[0];
+      const targetRows = await this.repo.findReportTargets(actor.hostId, 'DAILY', transaction);
+      const assignments = await this.repo.findReportAssignments(
+        actor.hostId,
+        targetRows.map((row) => storedInteger(row.id, 'ID')),
+        transaction
+      );
+      const assignmentMap = new Map<number, Set<number>>();
+      for (const assignment of assignments) {
+        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
+        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
+        const set = assignmentMap.get(targetId) ?? new Set<number>();
+        set.add(assignedUserId);
+        assignmentMap.set(targetId, set);
+      }
+      const targets = this.normalizeReportTargets(targetRows);
+      const startDate = startMoment.clone().startOf('day').unix();
+      const endDateExclusive = endMoment.clone().startOf('day').add(1, 'day').unix();
+      const summaries = await this.repo.findReportSummaries(
+        actor.hostId,
+        [userId],
+        startDate,
+        endDateExclusive
+      );
+      const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
+      const dailyData: Array<{ reportDate: string; targets: Record<ReportMetricKey, { target: number; achieved: number } | null> }> = [];
+      for (let cursor = startMoment.clone().startOf('day'); cursor.unix() <= endMoment.clone().startOf('day').unix(); cursor.add(1, 'day')) {
+        const reportDate = cursor.clone().unix();
+        const targetsForDate = {} as Record<ReportMetricKey, { target: number; achieved: number } | null>;
+        let hasTarget = false;
+        REPORT_METRICS.forEach((metric, index) => {
+          const target = this.resolveDailyMetric(targets, assignmentMap, userId, reportDate, metric.targetField);
+          if (target === null) {
+            targetsForDate[metric.key] = null;
+            return;
+          }
+          hasTarget = true;
+          const achieved = (summaryMap.get(`${userId}:${reportDate}`) ?? [0, 0, 0, 0])[index];
+          targetsForDate[metric.key] = { target, achieved };
+        });
+        if (hasTarget) dailyData.push({ reportDate: cursor.format('YYYY-MM-DD'), targets: targetsForDate });
+      }
+      const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ date: string; target: number; achieved: number }> }> = {};
+      REPORT_METRICS.forEach((metric) => {
+        const data = dailyData.flatMap((row) => {
+          const value = row.targets[metric.key];
+          return value ? [{ date: row.reportDate, target: value.target, achieved: value.achieved }] : [];
+        });
+        charts[metric.key] = { label: metric.label, unit: metric.unit, data };
+      });
+      return {
+        userId,
+        employeeName: employee.employeeName,
+        filters: { startDate: filters.startDate, endDate: filters.endDate },
+        summary: { totalTargetDays: dailyData.length },
+        dailyData,
+        charts,
+      };
+    });
+  }
+
+  async monthlyReport(actor: TargetActor, body: Body) {
+    this.validateReportActor(actor);
+    const filters = this.validateReportFilters(body);
+    const settings = await this.settings(actor.hostId);
+    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
+      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
+    }
+    if (typeof filters.reportMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.reportMonth)) {
+      throw fail('reportMonth must be YYYY-MM');
+    }
+    const reportMonthMoment = moment.tz(`${filters.reportMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
+    if (!reportMonthMoment.isValid() || reportMonthMoment.format('YYYY-MM') !== filters.reportMonth) throw fail('Invalid reportMonth');
+    const reportMonth = reportMonthMoment.startOf('month').unix();
+    const teamId = filters.teamId === undefined || filters.teamId === null
+      ? undefined : this.positiveReportId(filters.teamId, 'teamId');
+    const userIds = this.reportUserIds(filters.userId);
+    const page = filters.page === undefined ? 1 : positiveInteger(filters.page, 'page');
+    const limit = filters.limit === undefined ? 20 : positiveInteger(filters.limit, 'limit');
+    if (limit > 100) throw fail('Pagination is out of range; limit must not exceed 100');
+    await this.validateReportTeam(actor.hostId, teamId);
+
+    return this.repo.readTransaction(async (transaction) => {
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId);
+      if (userIds?.length) {
+        const found = new Set(users.map((row) => Number(row.id)));
+        if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
+      }
+      const targetRows = await this.repo.findReportTargets(actor.hostId, 'MONTHLY', transaction);
+      const assignments = await this.repo.findReportAssignments(
+        actor.hostId,
+        targetRows.map((row) => storedInteger(row.id, 'ID')),
+        transaction
+      );
+      const assignmentMap = new Map<number, Set<number>>();
+      for (const assignment of assignments) {
+        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
+        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
+        const set = assignmentMap.get(targetId) ?? new Set<number>();
+        set.add(assignedUserId);
+        assignmentMap.set(targetId, set);
+      }
+      const targets = this.normalizeReportTargets(targetRows);
+      const employees = this.normalizeReportEmployees(users);
+      const applicableEmployees = employees.filter((employee) =>
+        REPORT_METRICS.some((metric) =>
+          this.resolveMonthlyMetric(targets, assignmentMap, employee.userId, reportMonth, metric.targetField) !== null
+        )
+      );
+      const hostNow = moment.tz(settings.timeZone).startOf('day');
+      const monthEnd = reportMonthMoment.clone().add(1, 'month').startOf('month');
+      const startRange = reportMonthMoment.clone().startOf('month');
+      let endRange: moment.Moment;
+      if (reportMonthMoment.isSame(hostNow, 'month')) {
+        endRange = hostNow.clone().add(1, 'day');
+      } else if (reportMonthMoment.isBefore(hostNow, 'month')) {
+        endRange = monthEnd;
+      } else {
+        endRange = startRange;
+      }
+      const summaries = applicableEmployees.length
+        ? await this.repo.findReportSummaries(
+            actor.hostId,
+            applicableEmployees.map((employee) => employee.userId),
+            startRange.unix(),
+            endRange.unix()
+          )
+        : [];
+      const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
+      const totalsByUser: Record<number, number[]> = {};
+      for (const row of applicableEmployees) totalsByUser[row.userId] = [0, 0, 0, 0];
+      for (const row of summaries as ReportSummaryRow[]) {
+        const userId = Number(row.userId);
+        const totals = totalsByUser[userId] ?? [0, 0, 0, 0];
+        totals[0] += this.numberValue(row.totalOrders);
+        totals[1] += this.numberValue(row.orderAmount);
+        totals[2] += this.numberValue(row.totalVisits);
+        totals[3] += this.numberValue(row.totalCustomersCreated);
+        totalsByUser[userId] = totals;
+      }
+      const employeeRows = applicableEmployees.map((employee) => ({
+        ...employee,
+        targets: this.monthlyEmployeeValues(targets, assignmentMap, totalsByUser, employee, reportMonth),
+      }));
+      const offset = (page - 1) * limit;
+      if (!Number.isSafeInteger(offset)) throw fail('Pagination is out of range');
+      const paged = employeeRows.slice(offset, offset + limit);
+      return {
+        reportMonth: filters.reportMonth,
+        summary: { totalEmployees: employeeRows.length },
+        pagination: {
+          page,
+          limit,
+          totalRecords: employeeRows.length,
+          totalPages: Math.ceil(employeeRows.length / limit),
+        },
+        employees: paged.map((row) => ({
+          userId: row.userId,
+          employeeName: row.employeeName,
+          profileImage: row.profileImage,
+          targets: row.targets,
+        })),
+        charts: this.aggregateCharts(employeeRows),
+      };
+    });
+  }
+
+  async monthlyHistory(actor: TargetActor, body: Body) {
+    this.validateReportActor(actor);
+    const filters = this.validateReportFilters(body);
+    const settings = await this.settings(actor.hostId);
+    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
+      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
+    }
+    const userId = this.positiveReportId(filters.userId, 'userId');
+    const teamId = filters.teamId === undefined || filters.teamId === null
+      ? undefined : this.positiveReportId(filters.teamId, 'teamId');
+    if (typeof filters.startMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.startMonth)) throw fail('startMonth must be YYYY-MM');
+    if (typeof filters.endMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.endMonth)) throw fail('endMonth must be YYYY-MM');
+    const startMoment = moment.tz(`${filters.startMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
+    const endMoment = moment.tz(`${filters.endMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
+    if (!startMoment.isValid() || startMoment.format('YYYY-MM') !== filters.startMonth) throw fail('Invalid startMonth');
+    if (!endMoment.isValid() || endMoment.format('YYYY-MM') !== filters.endMonth) throw fail('Invalid endMonth');
+    if (startMoment.unix() > endMoment.unix()) throw fail('startMonth must not be greater than endMonth');
+    await this.validateReportTeam(actor.hostId, teamId);
+
+    return this.repo.readTransaction(async (transaction) => {
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId);
+      if (users.length !== 1 || Number(users[0].id) !== userId) {
+        throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+      }
+      const employee = this.normalizeReportEmployees(users)[0];
+      const targetRows = await this.repo.findReportTargets(actor.hostId, 'MONTHLY', transaction);
+      const assignments = await this.repo.findReportAssignments(
+        actor.hostId,
+        targetRows.map((row) => storedInteger(row.id, 'ID')),
+        transaction
+      );
+      const assignmentMap = new Map<number, Set<number>>();
+      for (const assignment of assignments) {
+        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
+        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
+        const set = assignmentMap.get(targetId) ?? new Set<number>();
+        set.add(assignedUserId);
+        assignmentMap.set(targetId, set);
+      }
+      const targets = this.normalizeReportTargets(targetRows);
+      const hostNow = moment.tz(settings.timeZone).startOf('day');
+      const monthlyData: Array<{ reportMonth: string; targets: Record<ReportMetricKey, { target: number; achieved: number } | null> }> = [];
+      const rangeStart = startMoment.clone().startOf('month').unix();
+      const finalMonthEnd = endMoment.clone().add(1, 'month').startOf('month');
+      const rangeEnd = endMoment.isSame(hostNow, 'month')
+        ? hostNow.clone().add(1, 'day').unix()
+        : endMoment.isBefore(hostNow, 'month')
+          ? finalMonthEnd.unix()
+          : rangeStart;
+      const rangeSummaries = await this.repo.findReportSummaries(
+        actor.hostId,
+        [userId],
+        rangeStart,
+        rangeEnd
+      ) as ReportSummaryRow[];
+      for (let cursor = startMoment.clone().startOf('month'); cursor.unix() <= endMoment.clone().startOf('month').unix(); cursor.add(1, 'month')) {
+        const reportMonth = cursor.clone().startOf('month').unix();
+        const targetsForMonth = {} as Record<ReportMetricKey, { target: number; achieved: number } | null>;
+        let hasTarget = false;
+        let totals: number[] | null = null;
+        REPORT_METRICS.forEach((metric) => {
+          const target = this.resolveMonthlyMetric(targets, assignmentMap, userId, reportMonth, metric.targetField);
+          if (target === null) {
+            targetsForMonth[metric.key] = null;
+            return;
+          }
+          hasTarget = true;
+        });
+        if (hasTarget) {
+          const monthEnd = cursor.clone().add(1, 'month').startOf('month');
+          const endRange = cursor.isSame(hostNow, 'month')
+            ? hostNow.clone().add(1, 'day')
+            : cursor.isBefore(hostNow, 'month') ? monthEnd : cursor.clone();
+          totals = [0, 0, 0, 0];
+          const monthStart = cursor.clone().startOf('month').unix();
+          const monthEndExclusive = endRange.unix();
+          for (const row of rangeSummaries) {
+            const reportDate = Number(row.reportDate);
+            if (reportDate < monthStart || reportDate >= monthEndExclusive) continue;
+            totals[0] += this.numberValue(row.totalOrders);
+            totals[1] += this.numberValue(row.orderAmount);
+            totals[2] += this.numberValue(row.totalVisits);
+            totals[3] += this.numberValue(row.totalCustomersCreated);
+          }
+          REPORT_METRICS.forEach((metric, index) => {
+            const target = this.resolveMonthlyMetric(targets, assignmentMap, userId, reportMonth, metric.targetField);
+            targetsForMonth[metric.key] = target === null ? null : { target, achieved: totals?.[index] ?? 0 };
+          });
+          monthlyData.push({ reportMonth: cursor.format('YYYY-MM'), targets: targetsForMonth });
+        }
+      }
+      const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ month: string; target: number; achieved: number }> }> = {};
+      REPORT_METRICS.forEach((metric) => {
+        const data = monthlyData.flatMap((row) => {
+          const value = row.targets[metric.key];
+          return value ? [{ month: row.reportMonth, target: value.target, achieved: value.achieved }] : [];
+        });
+        charts[metric.key] = { label: metric.label, unit: metric.unit, data };
+      });
+      return {
+        userId,
+        employeeName: employee.employeeName,
+        filters: { startMonth: filters.startMonth, endMonth: filters.endMonth },
+        summary: { totalTargetMonths: monthlyData.length },
+        monthlyData,
+        charts,
+      };
     });
   }
 }

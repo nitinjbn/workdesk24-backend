@@ -3,6 +3,54 @@ import type { AuthRequest } from '../../../shared/types/auth.types';
 import targetService from '../services/target.service';
 
 export class TargetController {
+  async dailyReport(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.dailyReport({
+        hostId: Number(req.user?.hostId),
+        id: Number(req.user?.id),
+      }, req.body ?? {});
+      res.json({ success: true, message: 'Daily target report retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async dailyHistory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.dailyHistory({
+        hostId: Number(req.user?.hostId),
+        id: Number(req.user?.id),
+      }, req.body ?? {});
+      res.json({ success: true, message: 'Daily target history retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async monthlyReport(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.monthlyReport({
+        hostId: Number(req.user?.hostId),
+        id: Number(req.user?.id),
+      }, req.body ?? {});
+      res.json({ success: true, message: 'Monthly target report retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async monthlyHistory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.monthlyHistory({
+        hostId: Number(req.user?.hostId),
+        id: Number(req.user?.id),
+      }, req.body ?? {});
+      res.json({ success: true, message: 'Monthly target history retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async delete(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await targetService.delete({

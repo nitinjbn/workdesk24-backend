@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import reportController from '../../../modules/reporting/controllers/report.controller';
+import targetController from '../../../modules/targets/controllers/target.controller';
 
 const router = Router();
 
@@ -27,6 +28,14 @@ router.post(
 router.post(
   '/reports/getEmployeePerformance',
   reportController.getEmployeePerformance.bind(reportController)
+);
+
+router.post('/reports/dailyTargets', targetController.dailyReport.bind(targetController));
+router.post('/reports/dailyTargetsHistory', targetController.dailyHistory.bind(targetController));
+router.post('/reports/monthlyTargets', targetController.monthlyReport.bind(targetController));
+router.post(
+  '/reports/monthlyTargetsHistory',
+  targetController.monthlyHistory.bind(targetController)
 );
 
 export default router;

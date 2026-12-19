@@ -1712,6 +1712,70 @@
                 "description": "Creates a monthly target for the selected non-deleted host users. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
               },
               "response": []
+            },
+            {
+              "name": "Daily Consolidated Target Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56],\n    \"page\": 1,\n    \"limit\": 20\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/daily", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "daily"] },
+                "description": "Returns paginated employees with applicable daily targets for the selected date. Charts and summary totals cover the complete filtered employee set."
+              },
+              "response": []
+            },
+            {
+              "name": "Daily Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/daily/history", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "daily", "history"] },
+                "description": "Returns date-wise effective daily targets and achievements for one authenticated-host employee."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Consolidated Target Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56],\n    \"page\": 1,\n    \"limit\": 20\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/monthly", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "monthly"] },
+                "description": "Returns paginated employees with applicable monthly targets. Completed months use the full month and the current month uses month-to-date achievement."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/monthly/history", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "monthly", "history"] },
+                "description": "Returns month-wise effective monthly targets and achievements for one authenticated-host employee."
+              },
+              "response": []
             }
           ]
         },

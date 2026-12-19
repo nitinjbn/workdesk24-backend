@@ -1,5 +1,13 @@
 import { Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
-import { EmployeeTarget, EmployeeTargetAssignment, User, sequelize } from '../../../models';
+import {
+  EmployeeTarget,
+  EmployeeTargetAssignment,
+  Team,
+  TeamMember,
+  User,
+  UserDailySummary,
+  sequelize,
+} from '../../../models';
 import type { EmployeeTargetAttributes } from '../../../models/schemas/EmployeeTarget';
 
 const targetAttributes = ['id', 'name', 'targetPeriod', 'applicableToAllUsers', 'startDate', 'endDate',
@@ -7,6 +15,87 @@ const targetAttributes = ['id', 'name', 'targetPeriod', 'applicableToAllUsers', 
   'totalNewCustomers', 'createdAt', 'updatedAt'];
 
 export class TargetRepository {
+  findReportTeam(hostId: number, teamId: number, transaction?: Transaction) {
+    return Team.findOne({
+      attributes: ['id'],
+      where: { id: teamId, hostId, isDeleted: 0, isEnabled: 1 },
+      transaction,
+    });
+  }
+
+  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined) {
+    const membersPromise = teamId === undefined
+      ? Promise.resolve<number[] | undefined>(undefined)
+      : TeamMember.findAll({
+          attributes: ['userId'],
+          where: { hostId, teamId, isEnabled: 1 },
+          order: [['userId', 'ASC']],
+          raw: true,
+        }).then((rows) => rows.map((row) => Number(row.userId)).filter(Number.isSafeInteger));
+    return membersPromise.then((teamUserIds) => {
+      const allowedIds = teamUserIds === undefined
+        ? userIds
+        : userIds?.length
+          ? userIds.filter((id) => teamUserIds.includes(id))
+          : teamUserIds;
+      if (allowedIds && allowedIds.length === 0) return [];
+      return User.findAll({
+        attributes: ['id', 'name', 'profileImageUrl'],
+        where: {
+          hostId,
+          isDeleted: 0,
+          ...(allowedIds ? { id: { [Op.in]: allowedIds } } : {}),
+        },
+        order: [['name', 'ASC'], ['id', 'ASC']],
+      });
+    });
+  }
+
+  findReportTargets(hostId: number, targetPeriod: 'DAILY' | 'MONTHLY', transaction?: Transaction) {
+    return EmployeeTarget.findAll({
+      attributes: targetAttributes,
+      where: { hostId, targetPeriod, isDeleted: 0 },
+      order: [['createdAt', 'ASC'], ['id', 'ASC']],
+      transaction,
+    });
+  }
+
+  findReportAssignments(hostId: number, targetIds: number[], transaction?: Transaction) {
+    if (!targetIds.length) return Promise.resolve([]);
+    return EmployeeTargetAssignment.findAll({
+      attributes: ['targetId', 'userId'],
+      where: { hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0 },
+      order: [['targetId', 'ASC'], ['userId', 'ASC']],
+      transaction,
+    });
+  }
+
+  findReportSummaries(
+    hostId: number,
+    userIds: number[],
+    startReportDate: number,
+    endReportDateExclusive: number
+  ) {
+    if (!userIds.length) return Promise.resolve([]);
+    return UserDailySummary.findAll({
+      attributes: [
+        'userId',
+        'reportDate',
+        'totalOrders',
+        'orderAmount',
+        'totalVisits',
+        'totalCustomersCreated',
+      ],
+      where: {
+        hostId,
+        userId: { [Op.in]: userIds },
+        reportDate: { [Op.gte]: startReportDate, [Op.lt]: endReportDateExclusive },
+        isDeleted: 0,
+      },
+      order: [['userId', 'ASC'], ['reportDate', 'ASC']],
+    });
+  }
+
   transaction<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
     return sequelize.transaction(work);
   }
