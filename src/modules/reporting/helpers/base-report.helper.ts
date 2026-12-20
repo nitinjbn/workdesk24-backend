@@ -1,44 +1,13 @@
 import { Op } from 'sequelize';
-import { CreatedAtRangeFilter, ReportPaginationMeta, ReportPaginationParams, ReportSortDirection, ReportSortDirectionInput } from '../types/report.types';
+import { CreatedAtRangeFilter, ReportPaginationMeta, ReportSortDirection, ReportSortDirectionInput } from '../types/report.types';
+import { ReportPaginationHelper } from '../../../shared/utils/report-pagination.util';
 
-const DEFAULT_PAGE = 1;
-const DEFAULT_LIMIT = 10;
-const MAX_LIMIT = 100;
+export type { NormalizedPagination } from '../../../shared/utils/report-pagination.util';
 
-export interface NormalizedPagination {
-  page: number;
-  limit: number;
-  offset: number;
-}
-
-export class BaseReportHelper {
-  normalizePagination(params: ReportPaginationParams): NormalizedPagination {
-    const page = this.normalizePage(params.page);
-    const limit = this.normalizeLimit(params.limit);
-
-    return {
-      page,
-      limit,
-      offset: (page - 1) * limit,
-    };
-  }
-
+export class BaseReportHelper extends ReportPaginationHelper {
   buildPagination(total: number, page: number, limit: number): ReportPaginationMeta {
     console.log("################## ", total, page, limit);
-    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
-    const hasNextPage = page < totalPages;
-    const hasPreviousPage = page > 1 && total > 0;
-
-    return {
-      total,
-      page,
-      limit,
-      totalPages,
-      hasNextPage,
-      hasPreviousPage,
-      nextPage: hasNextPage ? page + 1 : null,
-      previousPage: hasPreviousPage ? page - 1 : null,
-    };
+    return super.buildPagination(total, page, limit);
   }
 
   parseNumber(value?: number | string | null): number | null {
@@ -100,22 +69,6 @@ export class BaseReportHelper {
     return undefined;
   }
 
-  private normalizePage(page?: number): number {
-    if (!page || Number.isNaN(Number(page))) {
-      return DEFAULT_PAGE;
-    }
-
-    return Math.max(DEFAULT_PAGE, Math.floor(Number(page)));
-  }
-
-  private normalizeLimit(limit?: number): number {
-    if (!limit || Number.isNaN(Number(limit))) {
-      return DEFAULT_LIMIT;
-    }
-
-    const normalizedLimit = Math.floor(Number(limit));
-    return Math.min(Math.max(1, normalizedLimit), MAX_LIMIT);
-  }
 }
 
 export default new BaseReportHelper();

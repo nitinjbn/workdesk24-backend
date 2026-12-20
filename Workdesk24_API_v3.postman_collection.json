@@ -1723,9 +1723,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56],\n    \"page\": 1,\n    \"limit\": 20\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/daily", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "daily"] },
-                "description": "Returns paginated employees with applicable daily targets for the selected date. Charts and summary totals cover the complete filtered employee set."
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargets"] },
+                "description": "Returns paginated employees with applicable daily targets for the selected date. Page and limit default to 1 and 10; limit is capped at 100. Pagination contains total, page, limit, totalPages, hasNextPage, hasPreviousPage, nextPage and previousPage. Charts and summary totals cover the complete filtered employee set."
               },
               "response": []
             },
@@ -1739,9 +1739,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/daily/history", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "daily", "history"] },
-                "description": "Returns date-wise effective daily targets and achievements for one authenticated-host employee."
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargetsHistory"] },
+                "description": "Returns paginated date-wise history for one authenticated-host employee. dailyData.reportDate uses the host's configured date format and timezone; chart dates remain YYYY-MM-DD. Each applicable target includes target, achieved, remaining and achievementPercentage. Page and limit default to 1 and 10; limit is capped at 100. Summary and charts cover the complete filtered history."
               },
               "response": []
             },
@@ -1755,9 +1755,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56],\n    \"page\": 1,\n    \"limit\": 20\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/monthly", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "monthly"] },
-                "description": "Returns paginated employees with applicable monthly targets. Completed months use the full month and the current month uses month-to-date achievement."
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargets"] },
+                "description": "Returns paginated employees with applicable monthly targets. Page and limit default to 1 and 10; limit is capped at 100. Pagination contains total, page, limit, totalPages, hasNextPage, hasPreviousPage, nextPage and previousPage. Charts and summary totals cover the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
               },
               "response": []
             },
@@ -1771,9 +1771,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
-                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/targets/monthly/history", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "targets", "monthly", "history"] },
-                "description": "Returns month-wise effective monthly targets and achievements for one authenticated-host employee."
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargetsHistory"] },
+                "description": "Returns paginated month-wise history for one authenticated-host employee. monthlyData.reportMonth uses MMM YYYY in the host timezone; chart months remain YYYY-MM. Each applicable target includes target, achieved, remaining and achievementPercentage. Page and limit default to 1 and 10; limit is capped at 100. Summary and charts cover the complete filtered history."
               },
               "response": []
             }

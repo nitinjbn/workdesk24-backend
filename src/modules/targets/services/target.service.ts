@@ -3,6 +3,7 @@ import { Op, WhereOptions } from 'sequelize';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
+import reportPagination from '../../../shared/utils/report-pagination.util';
 import type { HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import targetRepository, { TargetRepository } from '../repositories/target.repository';
 import type EmployeeTarget from '../../../models/schemas/EmployeeTarget';
@@ -58,6 +59,13 @@ function storedApplicability(value: unknown): boolean {
 
 type ReportMetricKey = 'totalOrders' | 'orderAmount' | 'totalVisits' | 'newCustomers';
 
+interface ReportMetricValue {
+  target: number;
+  achieved: number;
+  remaining: number;
+  achievementPercentage: number;
+}
+
 interface ReportEmployee {
   userId: number;
   employeeName: string;
@@ -109,6 +117,15 @@ function reportStoredNumber(value: unknown, field: string): number {
 function reportPercentage(achieved: number, target: number): number {
   if (target === 0) return 0;
   return Math.round((achieved / target) * 100 * 100) / 100;
+}
+
+function reportMetricValue(target: number, achieved: number): ReportMetricValue {
+  return {
+    target,
+    achieved,
+    remaining: Math.max(target - achieved, 0),
+    achievementPercentage: reportPercentage(achieved, target),
+  };
 }
 
 function targetData(row: EmployeeTarget, userIds: number[]) {
@@ -370,6 +387,22 @@ export class TargetService {
     return body.filters;
   }
 
+  private reportPagination(body: Body) {
+    const paginationValue = (value: unknown, field: string): number | string | null | undefined => {
+      if (value === undefined || value === null) return undefined;
+      if (typeof value === 'number' || typeof value === 'string') return value;
+      throw fail(`${field} must be a number`);
+    };
+    const pagination = reportPagination.normalizePagination({
+      page: paginationValue(body.page, 'page'),
+      limit: paginationValue(body.limit, 'limit'),
+    });
+    if (!Number.isSafeInteger(pagination.page) || !Number.isSafeInteger(pagination.offset)) {
+      throw fail('Pagination is out of range');
+    }
+    return pagination;
+  }
+
   private positiveReportId(value: unknown, field: string): number {
     return positiveInteger(value, field);
   }
@@ -480,8 +513,8 @@ export class TargetService {
     summaries: Map<string, number[]>,
     employee: ReportEmployee,
     reportDate: number
-  ): Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null> {
-    const result = {} as Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null>;
+  ): Record<ReportMetricKey, ReportMetricValue | null> {
+    const result = {} as Record<ReportMetricKey, ReportMetricValue | null>;
     const summary = summaries.get(`${employee.userId}:${reportDate}`) ?? [0, 0, 0, 0];
     REPORT_METRICS.forEach((metric, index) => {
       const target = this.resolveDailyMetric(targets, assignments, employee.userId, reportDate, metric.targetField);
@@ -490,12 +523,7 @@ export class TargetService {
         return;
       }
       const achieved = summary[index];
-      result[metric.key] = {
-        target,
-        achieved,
-        remaining: Math.max(target - achieved, 0),
-        achievementPercentage: reportPercentage(achieved, target),
-      };
+      result[metric.key] = reportMetricValue(target, achieved);
     });
     return result;
   }
@@ -506,8 +534,8 @@ export class TargetService {
     summaryTotals: Record<number, number[]>,
     employee: ReportEmployee,
     reportMonth: number
-  ): Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null> {
-    const result = {} as Record<ReportMetricKey, { target: number; achieved: number; remaining: number; achievementPercentage: number } | null>;
+  ): Record<ReportMetricKey, ReportMetricValue | null> {
+    const result = {} as Record<ReportMetricKey, ReportMetricValue | null>;
     const totals = summaryTotals[employee.userId] ?? [0, 0, 0, 0];
     REPORT_METRICS.forEach((metric, index) => {
       const target = this.resolveMonthlyMetric(targets, assignments, employee.userId, reportMonth, metric.targetField);
@@ -516,12 +544,7 @@ export class TargetService {
         return;
       }
       const achieved = totals[index];
-      result[metric.key] = {
-        target,
-        achieved,
-        remaining: Math.max(target - achieved, 0),
-        achievementPercentage: reportPercentage(achieved, target),
-      };
+      result[metric.key] = reportMetricValue(target, achieved);
     });
     return result;
   }
@@ -568,9 +591,7 @@ export class TargetService {
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
     const userIds = this.reportUserIds(filters.userId);
-    const page = filters.page === undefined ? 1 : positiveInteger(filters.page, 'page');
-    const limit = filters.limit === undefined ? 20 : positiveInteger(filters.limit, 'limit');
-    if (limit > 100) throw fail('Pagination is out of range; limit must not exceed 100');
+    const { page, limit, offset } = this.reportPagination(body);
     await this.validateReportTeam(actor.hostId, teamId);
 
     const result = await this.repo.readTransaction(async (transaction) => {
@@ -613,18 +634,11 @@ export class TargetService {
         ...employee,
         targets: this.dailyEmployeeValues(targets, assignmentMap, summaryMap, employee, reportDate),
       }));
-      const offset = (page - 1) * limit;
-      if (!Number.isSafeInteger(offset)) throw fail('Pagination is out of range');
       const paged = employeeRows.slice(offset, offset + limit);
       return {
         reportDate: reportDateText,
         summary: { totalEmployees: employeeRows.length },
-        pagination: {
-          page,
-          limit,
-          totalRecords: employeeRows.length,
-          totalPages: Math.ceil(employeeRows.length / limit),
-        },
+        pagination: reportPagination.buildPagination(employeeRows.length, page, limit),
         employees: paged.map((row) => ({
           userId: row.userId,
           employeeName: row.employeeName,
@@ -640,6 +654,7 @@ export class TargetService {
   async dailyHistory(actor: TargetActor, body: Body) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
+    const { page, limit, offset } = this.reportPagination(body);
     const settings = await this.settings(actor.hostId);
     if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
       throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
@@ -690,10 +705,10 @@ export class TargetService {
         endDateExclusive
       );
       const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
-      const dailyData: Array<{ reportDate: string; targets: Record<ReportMetricKey, { target: number; achieved: number } | null> }> = [];
+      const dailyData: Array<{ reportDate: number; targets: Record<ReportMetricKey, ReportMetricValue | null> }> = [];
       for (let cursor = startMoment.clone().startOf('day'); cursor.unix() <= endMoment.clone().startOf('day').unix(); cursor.add(1, 'day')) {
         const reportDate = cursor.clone().unix();
-        const targetsForDate = {} as Record<ReportMetricKey, { target: number; achieved: number } | null>;
+        const targetsForDate = {} as Record<ReportMetricKey, ReportMetricValue | null>;
         let hasTarget = false;
         REPORT_METRICS.forEach((metric, index) => {
           const target = this.resolveDailyMetric(targets, assignmentMap, userId, reportDate, metric.targetField);
@@ -703,15 +718,19 @@ export class TargetService {
           }
           hasTarget = true;
           const achieved = (summaryMap.get(`${userId}:${reportDate}`) ?? [0, 0, 0, 0])[index];
-          targetsForDate[metric.key] = { target, achieved };
+          targetsForDate[metric.key] = reportMetricValue(target, achieved);
         });
-        if (hasTarget) dailyData.push({ reportDate: cursor.format('YYYY-MM-DD'), targets: targetsForDate });
+        if (hasTarget) dailyData.push({ reportDate, targets: targetsForDate });
       }
       const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ date: string; target: number; achieved: number }> }> = {};
       REPORT_METRICS.forEach((metric) => {
         const data = dailyData.flatMap((row) => {
           const value = row.targets[metric.key];
-          return value ? [{ date: row.reportDate, target: value.target, achieved: value.achieved }] : [];
+          return value ? [{
+            date: moment.unix(row.reportDate).tz(settings.timeZone).format('YYYY-MM-DD'),
+            target: value.target,
+            achieved: value.achieved,
+          }] : [];
         });
         charts[metric.key] = { label: metric.label, unit: metric.unit, data };
       });
@@ -720,7 +739,8 @@ export class TargetService {
         employeeName: employee.employeeName,
         filters: { startDate: filters.startDate, endDate: filters.endDate },
         summary: { totalTargetDays: dailyData.length },
-        dailyData,
+        pagination: reportPagination.buildPagination(dailyData.length, page, limit),
+        dailyData: formatDateTimeFieldsBySettings(dailyData.slice(offset, offset + limit), settings),
         charts,
       };
     });
@@ -742,9 +762,7 @@ export class TargetService {
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
     const userIds = this.reportUserIds(filters.userId);
-    const page = filters.page === undefined ? 1 : positiveInteger(filters.page, 'page');
-    const limit = filters.limit === undefined ? 20 : positiveInteger(filters.limit, 'limit');
-    if (limit > 100) throw fail('Pagination is out of range; limit must not exceed 100');
+    const { page, limit, offset } = this.reportPagination(body);
     await this.validateReportTeam(actor.hostId, teamId);
 
     return this.repo.readTransaction(async (transaction) => {
@@ -809,18 +827,11 @@ export class TargetService {
         ...employee,
         targets: this.monthlyEmployeeValues(targets, assignmentMap, totalsByUser, employee, reportMonth),
       }));
-      const offset = (page - 1) * limit;
-      if (!Number.isSafeInteger(offset)) throw fail('Pagination is out of range');
       const paged = employeeRows.slice(offset, offset + limit);
       return {
         reportMonth: filters.reportMonth,
         summary: { totalEmployees: employeeRows.length },
-        pagination: {
-          page,
-          limit,
-          totalRecords: employeeRows.length,
-          totalPages: Math.ceil(employeeRows.length / limit),
-        },
+        pagination: reportPagination.buildPagination(employeeRows.length, page, limit),
         employees: paged.map((row) => ({
           userId: row.userId,
           employeeName: row.employeeName,
@@ -835,6 +846,7 @@ export class TargetService {
   async monthlyHistory(actor: TargetActor, body: Body) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
+    const { page, limit, offset } = this.reportPagination(body);
     const settings = await this.settings(actor.hostId);
     if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
       throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
@@ -873,7 +885,7 @@ export class TargetService {
       }
       const targets = this.normalizeReportTargets(targetRows);
       const hostNow = moment.tz(settings.timeZone).startOf('day');
-      const monthlyData: Array<{ reportMonth: string; targets: Record<ReportMetricKey, { target: number; achieved: number } | null> }> = [];
+      const monthlyData: Array<{ reportMonth: number; targets: Record<ReportMetricKey, ReportMetricValue | null> }> = [];
       const rangeStart = startMoment.clone().startOf('month').unix();
       const finalMonthEnd = endMoment.clone().add(1, 'month').startOf('month');
       const rangeEnd = endMoment.isSame(hostNow, 'month')
@@ -889,7 +901,7 @@ export class TargetService {
       ) as ReportSummaryRow[];
       for (let cursor = startMoment.clone().startOf('month'); cursor.unix() <= endMoment.clone().startOf('month').unix(); cursor.add(1, 'month')) {
         const reportMonth = cursor.clone().startOf('month').unix();
-        const targetsForMonth = {} as Record<ReportMetricKey, { target: number; achieved: number } | null>;
+        const targetsForMonth = {} as Record<ReportMetricKey, ReportMetricValue | null>;
         let hasTarget = false;
         let totals: number[] | null = null;
         REPORT_METRICS.forEach((metric) => {
@@ -918,16 +930,20 @@ export class TargetService {
           }
           REPORT_METRICS.forEach((metric, index) => {
             const target = this.resolveMonthlyMetric(targets, assignmentMap, userId, reportMonth, metric.targetField);
-            targetsForMonth[metric.key] = target === null ? null : { target, achieved: totals?.[index] ?? 0 };
+            targetsForMonth[metric.key] = target === null ? null : reportMetricValue(target, totals?.[index] ?? 0);
           });
-          monthlyData.push({ reportMonth: cursor.format('YYYY-MM'), targets: targetsForMonth });
+          monthlyData.push({ reportMonth, targets: targetsForMonth });
         }
       }
       const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ month: string; target: number; achieved: number }> }> = {};
       REPORT_METRICS.forEach((metric) => {
         const data = monthlyData.flatMap((row) => {
           const value = row.targets[metric.key];
-          return value ? [{ month: row.reportMonth, target: value.target, achieved: value.achieved }] : [];
+          return value ? [{
+            month: moment.unix(row.reportMonth).tz(settings.timeZone).format('YYYY-MM'),
+            target: value.target,
+            achieved: value.achieved,
+          }] : [];
         });
         charts[metric.key] = { label: metric.label, unit: metric.unit, data };
       });
@@ -936,7 +952,8 @@ export class TargetService {
         employeeName: employee.employeeName,
         filters: { startMonth: filters.startMonth, endMonth: filters.endMonth },
         summary: { totalTargetMonths: monthlyData.length },
-        monthlyData,
+        pagination: reportPagination.buildPagination(monthlyData.length, page, limit),
+        monthlyData: formatDateTimeFieldsBySettings(monthlyData.slice(offset, offset + limit), settings),
         charts,
       };
     });
