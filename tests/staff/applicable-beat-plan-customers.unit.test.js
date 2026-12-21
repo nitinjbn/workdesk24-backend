@@ -17,6 +17,7 @@ const { BeatPlanService } = require('../../src/modules/staff/services/beat-plan.
 const { BeatPlanRepository } = require('../../src/modules/staff/repositories/beat-plan.repository');
 const { sequelize } = require('../../src/models');
 const { buildTenantCacheKey } = require('../../src/shared/cache');
+const { logger } = require('../../src/config/database');
 
 const squarePolygon = {
   type: 'Polygon',
@@ -91,7 +92,14 @@ test('customers without coordinates are ordered by distance to radius boundaries
   assert.deepEqual(ordered.map((customer) => customer.id), [2, 1]);
 });
 
-test('area beat plans match unassigned customers inside radius, including the boundary', async () => {
+test('area beat plans match unassigned customers inside radius, including the boundary', async (t) => {
+  const previousDebug = process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+  t.after(() => {
+    if (previousDebug === undefined) delete process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+    else process.env.BEAT_PLAN_CUSTOMERS_DEBUG = previousDebug;
+  });
+  delete process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+  const log = t.mock.method(logger, 'info', () => {});
   const center = { latitude: 28.6, longitude: 77.2 };
   const boundary = { latitude: 28.61, longitude: 77.2 };
   const radiusMeters = haversineDistance(center, boundary) * 1000;
@@ -105,13 +113,17 @@ test('area beat plans match unassigned customers inside radius, including the bo
     scheduleRevisions: async () => [],
     scheduleCustomerMemberships: async () => [],
     scheduleAreaMemberships: async () => [{ scheduleId: 50, areaId: 20, areaName: 'Radius' }],
-    eligibleCustomers: async () => [
-      { id: 1, customerName: 'Inside', areaId: null, ...center },
-      { id: 2, customerName: 'Boundary', areaId: null, ...boundary },
-      { id: 3, customerName: 'Outside', areaId: null, latitude: 28.7, longitude: 77.2 },
-      { id: 4, customerName: 'Assigned', areaId: 20, latitude: null, longitude: null },
-      { id: 5, customerName: 'Other area', areaId: 99, ...center },
-    ],
+    eligibleCustomers: async (hostId, userId, customerIds, areaIds) => {
+      assert.deepEqual([hostId, userId, customerIds, areaIds], [7, 42, [], [20]]);
+      return [
+        { id: 1, customerName: 'Inside', areaId: null, ...center },
+        { id: 2, customerName: 'Boundary', areaId: null, ...boundary },
+        { id: 3, customerName: 'Outside', areaId: null, latitude: '28.7', longitude: '77.2' },
+        { id: 4, customerName: 'Assigned', areaId: 20, latitude: null, longitude: null },
+        { id: 5, customerName: 'Other area', areaId: 99, ...center },
+        { id: 6, customerName: 'Invalid coordinates', areaId: null, latitude: null, longitude: null },
+      ];
+    },
     scheduleAreasWithPolygons: async () => [],
     scheduleRadiusAreas: async (hostId, ids) => {
       assert.equal(hostId, 7);
@@ -132,6 +144,158 @@ test('area beat plans match unassigned customers inside radius, including the bo
     { reportDate: '2026-12-10', ...center },
   );
   assert.deepEqual(result.beatPlans[0].customers.map((customer) => customer.customerId), [1, 2, 4]);
+  assert.equal(log.mock.callCount(), 0);
+  process.env.BEAT_PLAN_CUSTOMERS_DEBUG = 'true';
+  const debugResult = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', ...center },
+  );
+  assert.deepEqual(debugResult, result);
+  const events = log.mock.calls.map((call) => call.arguments[1]);
+  const candidates = events.find((event) => event.event === 'candidates_loaded');
+  assert.equal(candidates.eligibleCustomerCount, 6);
+  const decisions = events.filter((event) => event.event === 'customer_decision');
+  assert.deepEqual(decisions.map(({ customerId, reason }) => [customerId, reason]), [
+    [1, 'inside_area_boundary'],
+    [2, 'inside_area_boundary'],
+    [3, 'outside_area_boundaries'],
+    [4, 'assigned_area_matches'],
+    [5, 'assigned_area_not_selected'],
+    [6, 'missing_or_invalid_coordinates'],
+  ]);
+  assert.equal(events.find((event) => event.event === 'schedule_customers_resolved').customerCount, 3);
+  assert.equal(events.find((event) => event.event === 'customers_resolved').uniqueCustomerCount, 3);
+  const area = events.find((event) => event.event === 'schedule_area');
+  assert.deepEqual({ areaId: area.areaId, areaName: area.areaName, boundaryTypes: area.boundaryTypes, radiusMeters: area.radiusMeters }, {
+    areaId: 20, areaName: 'Radius', boundaryTypes: ['RADIUS'], radiusMeters,
+  });
+  const radiusChecks = events.filter((event) => event.event === 'area_boundary_check');
+  assert.deepEqual(radiusChecks.map(({ customerId, boundaryType, matched }) => [customerId, boundaryType, matched]), [
+    [1, 'RADIUS', true], [2, 'RADIUS', true], [3, 'RADIUS', false],
+  ]);
+  assert.equal(radiusChecks[1].distanceMeters, radiusMeters);
+  assert.equal(radiusChecks[2].distanceMeters, haversineDistance(center, { latitude: 28.7, longitude: 77.2 }) * 1000);
+  assert.ok(Math.abs(radiusChecks[2].distanceMeters - 11119.49) < 0.02);
+  assert.deepEqual({
+    customerLatitude: radiusChecks[2].customerLatitude,
+    customerLongitude: radiusChecks[2].customerLongitude,
+    areaLatitude: radiusChecks[2].areaLatitude,
+    areaLongitude: radiusChecks[2].areaLongitude,
+  }, {
+    customerLatitude: 28.7, customerLongitude: 77.2, areaLatitude: 28.6, areaLongitude: 77.2,
+  });
+  assert.equal(area.areaLatitude, 28.6);
+  assert.equal(area.areaLongitude, 77.2);
+  assert.ok(radiusChecks[2].distanceMeters > radiusChecks[2].radiusMeters);
+  assert.equal(decisions.find((event) => event.customerId === 5).boundaryChecked, false);
+  assert.equal(JSON.stringify(events).includes('customerName'), false);
+});
+
+test('debug logs polygon comparisons and areas without valid boundaries', async (t) => {
+  const previousDebug = process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+  t.after(() => {
+    if (previousDebug === undefined) delete process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+    else process.env.BEAT_PLAN_CUSTOMERS_DEBUG = previousDebug;
+  });
+  const log = t.mock.method(logger, 'info', () => {});
+  const service = new BeatPlanService({
+    applicablePlans: async () => [{
+      beatPlanId: 5, beatPlanName: 'Polygon', assignedUserId: 42, selectionType: 'AREA',
+      timeZone: 'Asia/Kolkata', scheduleId: 50, recurrenceType: 'WEEKLY', dayOfWeek: 4,
+      intervalDays: null, startDate: moment.tz('2026-12-01', 'Asia/Kolkata').unix(),
+      endDate: null, scheduledTime: null,
+    }],
+    scheduleRevisions: async () => [],
+    scheduleCustomerMemberships: async () => [],
+    scheduleAreaMemberships: async () => [
+      { scheduleId: 50, areaId: 21, areaName: 'No boundary' },
+      { scheduleId: 50, areaId: 20, areaName: 'Square' },
+    ],
+    eligibleCustomers: async () => [
+      { id: 1, customerName: 'Inside', areaId: null, latitude: 28.6, longitude: 77.2 },
+      { id: 2, customerName: 'Outside', areaId: null, latitude: 28.9, longitude: 77.2 },
+    ],
+    scheduleAreasWithPolygons: async () => [{ id: 200, areaId: 20, coordinates: squarePolygon, sequence: 1 }],
+    scheduleRadiusAreas: async () => [],
+    latestOrders: async () => [],
+    latestVisits: async () => [],
+    userTimeZone: async () => null,
+    customerVisitsForStatus: async () => [],
+    latestVisitFeedbacks: async () => [],
+  }, async () => ({
+    timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm',
+    dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }), undefined, undefined, { get: async () => null, set: async () => true });
+  const actor = { id: 42, hostId: 7, scope: 'app', isAdmin: false };
+  const request = { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2 };
+  delete process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+  const result = await service.applicableCustomers(actor, request);
+  assert.equal(log.mock.callCount(), 0);
+  process.env.BEAT_PLAN_CUSTOMERS_DEBUG = 'true';
+  assert.deepEqual(await service.applicableCustomers(actor, request), result);
+  assert.deepEqual(result.beatPlans[0].customers.map((customer) => customer.customerId), [1]);
+  const events = log.mock.calls.map((call) => call.arguments[1]);
+  const area = events.find((event) => event.event === 'schedule_area' && event.areaId === 20);
+  assert.deepEqual(area.boundaryTypes, ['POLYGON']);
+  assert.deepEqual(area.polygonIds, [200]);
+  const checks = events.filter((event) => event.event === 'area_boundary_check');
+  assert.deepEqual(checks.map(({ customerId, areaId, boundaryType, matched }) =>
+    [customerId, areaId, boundaryType, matched]), [
+    [1, 21, 'NONE', false], [1, 20, 'POLYGON', true],
+    [2, 21, 'NONE', false], [2, 20, 'POLYGON', false],
+  ]);
+  assert.equal(checks[0].reason, 'no_valid_boundary');
+  assert.equal(checks[1].polygonId, 200);
+  assert.equal(checks[1].approximateDistanceToBoundaryMeters, 0);
+  assert.equal(checks[3].areaName, 'Square');
+  assert.equal(checks[3].customerLatitude, 28.9);
+  assert.equal(checks[3].customerLongitude, 77.2);
+  assert.equal(checks[3].approximateDistanceToBoundaryMeters, distanceToPolygonKm(28.9, 77.2, squarePolygon) * 1000);
+  assert.ok(checks[3].approximateDistanceToBoundaryMeters > 0);
+});
+
+test('debug logs identify customer memberships excluded by the eligibility query', async (t) => {
+  const previousDebug = process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+  t.after(() => {
+    if (previousDebug === undefined) delete process.env.BEAT_PLAN_CUSTOMERS_DEBUG;
+    else process.env.BEAT_PLAN_CUSTOMERS_DEBUG = previousDebug;
+  });
+  process.env.BEAT_PLAN_CUSTOMERS_DEBUG = 'true';
+  const log = t.mock.method(logger, 'info', () => {});
+  const service = new BeatPlanService({
+    applicablePlans: async () => [{
+      beatPlanId: 5, beatPlanName: 'Route', assignedUserId: 42, selectionType: 'CUSTOMER',
+      timeZone: 'Asia/Kolkata', scheduleId: 50, recurrenceType: 'WEEKLY', dayOfWeek: 4,
+      intervalDays: null, startDate: moment.tz('2026-12-01', 'Asia/Kolkata').unix(),
+      endDate: null, scheduledTime: null,
+    }],
+    scheduleRevisions: async () => [],
+    scheduleCustomerMemberships: async () => [{ scheduleId: 50, customerId: 101 }, { scheduleId: 50, customerId: 102 }],
+    scheduleAreaMemberships: async () => [],
+    eligibleCustomers: async (hostId, userId, customerIds, areaIds) => {
+      assert.deepEqual([hostId, userId, customerIds, areaIds], [7, 42, [101, 102], []]);
+      return [{ id: 101, customerName: 'Selected', areaId: null, latitude: null, longitude: null }];
+    },
+    scheduleAreasWithPolygons: async () => [],
+    latestOrders: async () => [],
+    latestVisits: async () => [],
+    userTimeZone: async () => null,
+    customerVisitsForStatus: async () => [],
+    latestVisitFeedbacks: async () => [],
+  }, async () => ({
+    timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm',
+    dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }), undefined, undefined, { get: async () => null, set: async () => true });
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2 },
+  );
+  assert.deepEqual(result.beatPlans[0].customers.map((customer) => customer.customerId), [101]);
+  const decisions = log.mock.calls.map((call) => call.arguments[1])
+    .filter((event) => event.event === 'customer_decision');
+  assert.deepEqual(decisions.map(({ customerId, reason }) => [customerId, reason]), [
+    [101, 'customer_membership'], [102, 'excluded_by_eligibility_query'],
+  ]);
 });
 
 test('radius area query is scoped to active areas and the authenticated host', async (t) => {
@@ -279,6 +443,39 @@ test('cache hit returns cache true', async () => {
   assert.equal(result.cache, true);
 });
 
+test('cached results from the temporary all-customer query are not reused', async () => {
+  const previousKey = buildTenantCacheKey({
+    version: 'v9',
+    module: 'staff',
+    resource: 'beat-plan-customers',
+    hostId: 7,
+    userId: 42,
+    date: '2026-12-10',
+    identifier: 'lat-28.6-lng-77.2',
+  });
+  let writtenKey;
+  const service = new BeatPlanService(
+    { applicablePlans: async () => [] },
+    async () => ({ timeZone: 'Asia/Kolkata', dateTimeFormat: 'DD-MM-YYYY', dateFormat: 'DD-MM-YYYY', timeFormat: 'HH:mm' }),
+    undefined,
+    undefined,
+    {
+      get: async (key) => key === previousKey
+        ? { reportDate: '2026-12-10', beatPlans: [{ stale: true }] }
+        : null,
+      set: async (key) => { writtenKey = key; return true; },
+    },
+  );
+  const result = await service.applicableCustomers(
+    { id: 42, hostId: 7, scope: 'app', isAdmin: false },
+    { reportDate: '2026-12-10', latitude: 28.6, longitude: 77.2 },
+  );
+  assert.deepEqual(result.beatPlans, []);
+  assert.equal(result.cache, false);
+  assert.ok(writtenKey);
+  assert.notEqual(writtenKey, previousKey);
+});
+
 test('applicable customers returns recurrence details from effective revisions and fallback schedules', async () => {
   const zone = 'Asia/Kolkata';
   const day = (value) => moment.tz(value, 'YYYY-MM-DD', true, zone).startOf('day').unix();
@@ -354,7 +551,7 @@ test('applicable customers returns recurrence details from effective revisions a
     { scheduleId: 71, areaName: 'South' },
     { scheduleId: 72, areaName: '' },
   ]);
-  assert.match(keys[0], /v9/);
+  assert.match(keys[0], /v10/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);

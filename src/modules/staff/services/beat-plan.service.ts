@@ -1,5 +1,6 @@
 import moment from 'moment-timezone';
 import { Op, Transaction, WhereOptions } from 'sequelize';
+import { logger } from '../../../config/database';
 import type BeatPlan from '../../../models/schemas/BeatPlan';
 import type BeatPlanSchedule from '../../../models/schemas/BeatPlanSchedule';
 import type BeatPlanScheduleRevision from '../../../models/schemas/BeatPlanScheduleRevision';
@@ -1398,6 +1399,14 @@ export class BeatPlanService {
   }
 
   async applicableCustomers(actor: BeatActor, body: Body) {
+    const debug = process.env.BEAT_PLAN_CUSTOMERS_DEBUG === 'true';
+    const debugLog = (event: string, details: Record<string, unknown> = {}) => {
+      if (debug) {
+        logger.info('Applicable beat plan customers', {
+          hostId: actor.hostId, userId: actor.id, event, ...details,
+        });
+      }
+    };
     this.requireActor(actor);
     const requestBody = object(body, 'Request body');
     const latitude = requestBody.latitude;
@@ -1436,7 +1445,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v9',
+      version: 'v10',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1451,7 +1460,12 @@ export class BeatPlanService {
           beatPlans: unknown[];
           cache?: boolean;
         }>(cacheKey);
-    if (cached !== null) return { ...cached, cache: true };
+    if (cached !== null) {
+      if (debug) {
+        debugLog('cache_hit', { reportDate: normalizedDate, beatPlanCount: cached.beatPlans.length });
+      }
+      return { ...cached, cache: true };
+    }
 
     const [plans, planZones] = await Promise.all([
       this.repo.applicablePlans(actor.hostId, actor.id),
@@ -1473,8 +1487,13 @@ export class BeatPlanService {
           ? planDateRows[0].reportDate
           : normalizedDate
         : normalizedDate;
+    debugLog('plans_loaded', {
+      reportDate: topReportDate, force, planCount: plans.length,
+      planIds: plans.map((plan) => Number(plan.beatPlanId)),
+    });
 
     if (plans.length === 0) {
+      debugLog('no_active_assigned_plans');
       const empty = { reportDate: topReportDate, beatPlans: [], cache: false };
       await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
       return empty;
@@ -1509,7 +1528,10 @@ export class BeatPlanService {
       const effectiveReportDate =
         reportDate ?? moment.tz(Date.now(), plan.timeZone).format('YYYY-MM-DD');
       const day = moment.tz(effectiveReportDate, 'YYYY-MM-DD', true, plan.timeZone);
-      if (!day.isValid() || day.format('YYYY-MM-DD') !== effectiveReportDate) continue;
+      if (!day.isValid() || day.format('YYYY-MM-DD') !== effectiveReportDate) {
+        debugLog('schedule_skipped', { scheduleId, reportDate: effectiveReportDate, reason: 'invalid_plan_date' });
+        continue;
+      }
       const reportDay = day.startOf('day').unix();
       const scheduleRevisions = revisionsBySchedule.get(scheduleId);
       const fallbackRevision = {
@@ -1542,10 +1564,17 @@ export class BeatPlanService {
           dayOfWeek: revision.dayOfWeek == null ? null : Number(revision.dayOfWeek),
           intervalDays: revision.intervalDays == null ? null : Number(revision.intervalDays),
         });
+        debugLog('schedule_selected', { scheduleId, reportDate: effectiveReportDate });
+      } else {
+        debugLog('schedule_skipped', {
+          scheduleId, reportDate: effectiveReportDate,
+          reason: revision ? 'not_a_beat_cycle' : 'no_effective_revision',
+        });
       }
     }
 
     if (applicableSchedules.length === 0) {
+      debugLog('no_applicable_schedules', { scheduleCount: plans.length });
       const empty = { reportDate: topReportDate, beatPlans: [], cache: false };
       await this.cacheService.set(cacheKey, empty, cacheConfig.beatPlanCustomersTtl);
       return empty;
@@ -1581,17 +1610,30 @@ export class BeatPlanService {
       this.repo.scheduleAreasWithPolygons(actor.hostId, selectedAreaIds),
       selectedAreaIds.length ? this.repo.scheduleRadiusAreas(actor.hostId, selectedAreaIds) : Promise.resolve([]),
     ]);
+    debugLog('candidates_loaded', {
+      applicableScheduleCount: applicableSchedules.length,
+      selectedCustomerCount: customerIds.length,
+      selectedAreaIds,
+      eligibleCustomerCount: eligibleCustomers.length,
+      polygonCount: areaPolygons.length,
+      radiusCount: areaRadii.length,
+    });
     const customerById = new Map<number, CustomerRow>();
     for (const customer of eligibleCustomers) customerById.set(Number(customer.id), customer);
 
     const polygonByArea = new Map<number, GeoJSONPolygon[]>();
+    const polygonIds = new Map<GeoJSONPolygon, number>();
     for (const row of areaPolygons) {
       const polygon = parseGeoJSONPolygon(row.coordinates);
-      if (!polygon) continue;
+      if (!polygon) {
+        debugLog('polygon_skipped', { areaId: Number(row.areaId), reason: 'invalid_polygon' });
+        continue;
+      }
       const areaId = Number(row.areaId);
       const list = polygonByArea.get(areaId) ?? [];
       list.push(polygon);
       polygonByArea.set(areaId, list);
+      if (debug) polygonIds.set(polygon, Number(row.id));
     }
     const radiusByArea = new Map<number, RadiusArea>();
     for (const row of areaRadii) {
@@ -1632,40 +1674,125 @@ export class BeatPlanService {
         for (const customerId of membershipsBySchedule.get(scheduleId) ?? []) {
           const customer = customerById.get(customerId);
           if (customer) resolved.set(customerId, customer);
+          debugLog('customer_decision', {
+            scheduleId, customerId, selected: Boolean(customer),
+            reason: customer ? 'customer_membership' : 'excluded_by_eligibility_query',
+          });
+        }
+        if (debug) {
+          const members = membershipsBySchedule.get(scheduleId);
+          for (const customer of eligibleCustomers) {
+            const customerId = Number(customer.id);
+            if (!members?.has(customerId)) {
+              debugLog('customer_decision', {
+                scheduleId, customerId, selected: false, reason: 'not_a_schedule_member',
+              });
+            }
+          }
         }
       } else {
         const selectedAreaIdsForSchedule = areasBySchedule.get(scheduleId) ?? new Set<number>();
+        if (debug) {
+          for (const areaId of selectedAreaIdsForSchedule) {
+            const radius = radiusByArea.get(areaId);
+            const polygons = polygonByArea.get(areaId) ?? [];
+            debugLog('schedule_area', {
+              scheduleId, areaId, areaName: areaNamesBySchedule.get(scheduleId)?.get(areaId),
+              radiusMeters: radius?.radiusMeters ?? null,
+              areaLatitude: radius?.latitude ?? null,
+              areaLongitude: radius?.longitude ?? null,
+              polygonIds: polygons.map((polygon) => polygonIds.get(polygon)),
+              boundaryTypes: [
+                ...(radius ? ['RADIUS'] : []),
+                ...(polygons.length ? ['POLYGON'] : []),
+              ],
+            });
+          }
+        }
         for (const customer of eligibleCustomers) {
           const customerId = Number(customer.id);
           const customerAreaId = customer.areaId == null ? null : Number(customer.areaId);
           if (customerAreaId != null) {
-            if (selectedAreaIdsForSchedule.has(customerAreaId)) resolved.set(customerId, customer);
+            const matched = selectedAreaIdsForSchedule.has(customerAreaId);
+            if (matched) resolved.set(customerId, customer);
+            debugLog('customer_decision', {
+              scheduleId, customerId, customerAreaId, selected: matched,
+              reason: matched ? 'assigned_area_matches' : 'assigned_area_not_selected',
+              boundaryChecked: false,
+            });
             continue;
           }
           const point = customerCoordinates(customer);
-          if (!point) continue;
+          if (!point) {
+            debugLog('customer_decision', {
+              scheduleId, customerId, selected: false, reason: 'missing_or_invalid_coordinates',
+            });
+            continue;
+          }
+          let matchedAreaId: number | null = null;
           for (const selectedAreaId of selectedAreaIdsForSchedule) {
             const radius = radiusByArea.get(selectedAreaId);
-            let matched = radius !== undefined && haversineDistance(point, radius) * 1000 <= radius.radiusMeters;
-            for (const polygon of polygonByArea.get(selectedAreaId) ?? []) {
-              if (pointInPolygon(point.latitude, point.longitude, polygon)) {
+            const polygons = polygonByArea.get(selectedAreaId) ?? [];
+            const areaName = areaNamesBySchedule.get(scheduleId)?.get(selectedAreaId);
+            let matched = false;
+            if (radius) {
+              const distanceMeters = haversineDistance(point, radius) * 1000;
+              matched = distanceMeters <= radius.radiusMeters;
+              debugLog('area_boundary_check', {
+                scheduleId, customerId, areaId: selectedAreaId, areaName, boundaryType: 'RADIUS',
+                customerLatitude: point.latitude, customerLongitude: point.longitude,
+                areaLatitude: radius.latitude, areaLongitude: radius.longitude,
+                radiusMeters: radius.radiusMeters, distanceMeters, matched,
+              });
+            }
+            if (debug && !radius && polygons.length === 0) {
+              debugLog('area_boundary_check', {
+                scheduleId, customerId, areaId: selectedAreaId, areaName,
+                customerLatitude: point.latitude, customerLongitude: point.longitude,
+                boundaryType: 'NONE', matched: false, reason: 'no_valid_boundary',
+              });
+            }
+            for (const polygon of polygons) {
+              const inside = pointInPolygon(point.latitude, point.longitude, polygon);
+              if (debug) {
+                const distanceMeters = inside
+                  ? 0
+                  : distanceToPolygonKm(point.latitude, point.longitude, polygon) * 1000;
+                debugLog('area_boundary_check', {
+                  scheduleId, customerId, areaId: selectedAreaId, areaName, boundaryType: 'POLYGON',
+                  customerLatitude: point.latitude, customerLongitude: point.longitude,
+                  polygonId: polygonIds.get(polygon), matched: inside,
+                  approximateDistanceToBoundaryMeters: Number.isFinite(distanceMeters) ? distanceMeters : null,
+                });
+              }
+              if (inside) {
                 matched = true;
                 break;
               }
             }
             if (matched) {
               resolved.set(customerId, customer);
+              matchedAreaId = selectedAreaId;
               break;
             }
           }
+          debugLog('customer_decision', {
+            scheduleId, customerId, selected: matchedAreaId !== null, matchedAreaId,
+            reason: matchedAreaId !== null ? 'inside_area_boundary' : 'outside_area_boundaries',
+          });
         }
       }
       scheduleCustomers.set(scheduleId, resolved);
+      debugLog('schedule_customers_resolved', {
+        scheduleId, selectionType: plan.selectionType, customerCount: resolved.size,
+        selectedAreaIds: [...(areasBySchedule.get(scheduleId) ?? [])],
+      });
     }
 
     const uniqueCustomerIds = [
       ...new Set([...scheduleCustomers.values()].flatMap((customers) => [...customers.keys()])),
     ].sort((first, second) => first - second);
+    debugLog('customers_resolved', { uniqueCustomerCount: uniqueCustomerIds.length });
 
     const periods = new Map<number, { start: number; end: number }>();
     for (const plan of applicableSchedules) {
@@ -1814,6 +1941,12 @@ export class BeatPlanService {
       { reportDate: topReportDate, beatPlans, cache: false },
       responseSettings
     );
+    debugLog('response_ready', {
+      beatPlanCount: beatPlans.length,
+      customerCounts: beatPlans.map((plan) => ({
+        scheduleId: plan.scheduleId, customerCount: plan.customers.length,
+      })),
+    });
     await this.cacheService.set(cacheKey, result, cacheConfig.beatPlanCustomersTtl);
     return result;
   }
