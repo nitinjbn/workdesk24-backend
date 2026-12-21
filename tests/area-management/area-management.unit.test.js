@@ -581,6 +581,74 @@ test('area list validates filters and supports omitted filters and disabled stat
   }
 });
 
+test('admin getAllAreas returns all id/name pairs using only the authenticated host', async () => {
+  const calls = [];
+  const areas = Array.from({ length: 125 }, (_, index) => ({
+    id: index + 1, name: `Area ${index + 1}`, hostId: 12, description: 'Private detail',
+  }));
+  const service = new AreaService(repository({
+    getAllAreas: async (hostId) => {
+      calls.push(hostId);
+      return areas;
+    },
+  }), async () => { throw new Error('getAllAreas must not request date settings'); });
+
+  const result = await service.getAllAreas(actor, {});
+  assert.deepEqual(result, { areas: areas.map(({ id, name }) => ({ id, name })) });
+  assert.equal(result.areas.length, 125);
+  assert.deepEqual(await service.getAllAreas(actor, { hostId: 999, page: 2, limit: 5 }), result);
+  assert.deepEqual(calls, [12, 12]);
+  await assert.rejects(() => service.getAllAreas({ ...actor, isAdmin: false }, {}), { statusCode: 403 });
+  await assert.rejects(() => service.getAllAreas({ ...actor, hostId: 0 }, {}), { statusCode: 400 });
+  await assert.rejects(() => service.getAllAreas(actor, null), { statusCode: 400 });
+  const emptyService = new AreaService(repository({ getAllAreas: async () => [] }));
+  assert.deepEqual(await emptyService.getAllAreas(actor, {}), { areas: [] });
+});
+
+test('admin getAllAreas queries active non-deleted host areas by name ascending without pagination', async (t) => {
+  const findAll = t.mock.method(Area, 'findAll', async () => []);
+  await new AreaRepository().getAllAreas(12);
+  assert.deepEqual(findAll.mock.calls[0].arguments[0], {
+    attributes: ['id', 'name'],
+    where: { hostId: 12, isEnabled: 1, isDeleted: 0 },
+    order: [['name', 'ASC'], ['id', 'ASC']],
+    raw: true,
+  });
+});
+
+test('admin getAllAreas forwards the authenticated actor and returns the expected response', async (t) => {
+  const route = areaRoutes.stack.find((layer) => layer.route.path === '/getAllAreas').route;
+  const result = { areas: [{ id: 12, name: 'Artha SEZ Greater Noida West' }] };
+  const getAllAreas = t.mock.method(areaService.default, 'getAllAreas', async () => result);
+  const handler = route.stack[0].handle;
+  let response;
+  await handler(
+    { user: { id: 7, hostId: 12, isAdminUser: 1 }, body: {} },
+    { status(code) { assert.equal(code, 200); return this; }, json(value) { response = value; } },
+    (error) => { throw error; }
+  );
+  assert.deepEqual(getAllAreas.mock.calls[0].arguments, [actor, {}]);
+  assert.deepEqual(response, { success: true, message: 'Area request completed successfully', data: result });
+  let error;
+  await handler({ body: {} }, {}, (value) => { error = value; });
+  assert.equal(error.statusCode, 401);
+  await handler(
+    { user: { id: 7, hostId: 12, isAdminUser: 1 }, body: [] },
+    {},
+    (value) => { error = value; }
+  );
+  assert.equal(error.statusCode, 400);
+  assert.equal(getAllAreas.mock.callCount(), 1);
+  const failure = new Error('Area query failed');
+  getAllAreas.mock.mockImplementation(async () => { throw failure; });
+  await handler(
+    { user: { id: 7, hostId: 12, isAdminUser: 1 }, body: {} },
+    {},
+    (value) => { error = value; }
+  );
+  assert.equal(error, failure);
+});
+
 test('app area list returns all limited fields for the authenticated host without granting admin access', async () => {
   const calls = [];
   const areas = Array.from({ length: 125 }, (_, index) => ({
@@ -687,7 +755,7 @@ test('radius migration defaults existing areas to polygon and refuses lossy roll
 test('registers only POST management routes under the authenticated admin router', () => {
   assert.deepEqual(
     areaRoutes.stack.map((layer) => layer.route.path),
-    ['/create', '/update', '/list', '/details', '/changeStatus', '/delete']
+    ['/create', '/update', '/list', '/getAllAreas', '/details', '/changeStatus', '/delete']
   );
   for (const layer of areaRoutes.stack) {
     assert.deepEqual(Object.keys(layer.route.methods), ['post']);

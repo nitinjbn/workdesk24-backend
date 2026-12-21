@@ -141,6 +141,38 @@
           "response": []
         },
         {
+          "name": "Get All Areas",
+          "request": {
+            "description": "Send an empty JSON object. Returns all enabled, non-deleted areas for the authenticated user's host, ordered by name ascending (then ID ascending). Only id and name are returned; no pagination or filters are applied. hostId is never read from the payload.",
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+              { "key": "Cookie", "value": "{{ADMIN_CSRF_COOKIE_NAME}}={{ADMIN_CSRF_TOKEN}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/admin/areas/getAllAreas",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "admin", "areas", "getAllAreas"]
+            }
+          },
+          "response": [
+            {
+              "name": "Get All Areas Success",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Area request completed successfully\",\n  \"data\": {\n    \"areas\": [\n      { \"id\": 12, \"name\": \"Artha SEZ Greater Noida West\" },\n      { \"id\": 10, \"name\": \"Chipiyana Buzurg\" }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
           "name": "Area Details",
           "request": {
             "description": "Includes boundaryType, latitude, longitude and radiusMeters. Polygon areas return GeoJSON under polygons[].boundary; radius areas return an empty polygons array. Area and polygon timestamps use the authenticated host's date-time settings.",

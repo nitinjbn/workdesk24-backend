@@ -120,6 +120,15 @@ export class AreaRepository {
     });
   }
 
+  getAllAreas(hostId: number) {
+    return Area.findAll({
+      attributes: ['id', 'name'],
+      where: { hostId, isEnabled: 1, isDeleted: 0 },
+      order: [['name', 'ASC'], ['id', 'ASC']],
+      raw: true,
+    });
+  }
+
   listAppAreas(hostId: number) {
     return Area.findAll({
       attributes: ['id', 'hostId', 'name'],
