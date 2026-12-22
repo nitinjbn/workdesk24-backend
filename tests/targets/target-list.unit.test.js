@@ -30,7 +30,8 @@ function setup(t, settings = async () => ({
       createdAt INTEGER, updatedAt INTEGER, isDeleted INTEGER
     );
     CREATE TABLE wd_employee_target_assignments (
-      id INTEGER, hostId INTEGER, targetId INTEGER, userId INTEGER, isDeleted INTEGER
+      id INTEGER, hostId INTEGER, targetId INTEGER, userId INTEGER, isDeleted INTEGER,
+      effectiveFrom INTEGER DEFAULT 0, effectiveTo INTEGER DEFAULT NULL
     );
   `);
   const insert = db.prepare('INSERT INTO wd_employee_targets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 2, 3, 4, 1704067200, NULL, ?)');
@@ -44,7 +45,7 @@ function setup(t, settings = async () => ({
   insert.run(8, 7, 'Daily west', 'DAILY', 1, epoch('2026-12-10', 'America/Los_Angeles'), epoch('2026-12-10', 'America/Los_Angeles'), null, null, 'America/Los_Angeles', 0);
   db.exec('UPDATE wd_employee_targets SET updatedAt = 1704070800 WHERE id = 8');
   db.exec(`
-    INSERT INTO wd_employee_target_assignments VALUES
+    INSERT INTO wd_employee_target_assignments (id, hostId, targetId, userId, isDeleted) VALUES
       (1, 7, 2, 42, 0), (2, 7, 3, 43, 0), (3, 7, 4, 42, 0),
       (4, 9, 3, 42, 0), (5, 7, 3, 42, 1), (6, 7, 1, 42, 0),
       (7, 7, 2, 44, 0);
@@ -82,6 +83,37 @@ test('employee filter includes dynamic and explicit targets but excludes other a
   assert.deepEqual(result.targets.find((target) => target.id === 2).userIds, [42, 44]);
   assert.equal(statements.filter((sql) => sql.includes('FROM `wd_employee_target_assignments`')).length, 1);
   assert.deepEqual(ids(await service.list(actor, { filters: { userId: 999 } })), [8, 7, 1]);
+});
+
+test('list and user filtering use unique currently effective assignments without breaking pagination', async (t) => {
+  const { service, db } = setup(t);
+  const now = epoch('2026-12-22 12:00:00');
+  t.mock.method(Date, 'now', () => now * 1000);
+  db.exec(`
+    UPDATE wd_employee_target_assignments SET effectiveTo = ${now} WHERE id = 1;
+    INSERT INTO wd_employee_target_assignments VALUES
+      (8, 7, 2, 45, 0, ${now + 1}, NULL),
+      (9, 7, 2, 46, 0, NULL, NULL),
+      (10, 7, 2, 47, 1, ${now - 100}, NULL);
+  `);
+  assert.deepEqual((await service.list(actor, { filters: { search: 'Daily Alice' } })).targets[0].userIds, [44]);
+  assert.ok(!ids(await service.list(actor, { filters: { userId: 42 } })).includes(2));
+  assert.ok(!ids(await service.list(actor, { filters: { userId: 45 } })).includes(2));
+  assert.ok(!ids(await service.list(actor, { filters: { userId: 46 } })).includes(2));
+  db.exec(`
+    INSERT INTO wd_employee_target_assignments VALUES
+      (11, 7, 2, 42, 0, ${now}, NULL),
+      (12, 7, 2, 42, 0, ${now - 1}, NULL);
+  `);
+  const first = await service.list(actor, { filters: { userId: 42 }, page: 1, limit: 2 });
+  const second = await service.list(actor, { filters: { userId: 42 }, page: 2, limit: 2 });
+  assert.deepEqual(ids(first), [8, 7]);
+  assert.deepEqual(ids(second), [4, 2]);
+  assert.equal(first.pagination.total, 5);
+  assert.equal(second.pagination.total, 5);
+  assert.deepEqual(second.targets[1].userIds, [42, 44]);
+  t.mock.method(Date, 'now', () => (now + 1) * 1000);
+  assert.deepEqual((await service.list(actor, { filters: { search: 'Daily Alice' } })).targets[0].userIds, [42, 44, 45]);
 });
 
 test('date and month overlap uses each target timezone, inclusive endpoints and open ends', async (t) => {

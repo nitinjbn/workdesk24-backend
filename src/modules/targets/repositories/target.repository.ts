@@ -326,19 +326,20 @@ export class TargetRepository {
     );
   }
 
-  listTargetUsers(hostId: number, targetId: number, allUsers: boolean, transaction: Transaction) {
+  listTargetUsers(hostId: number, targetId: number, allUsers: boolean, asOf: number, transaction: Transaction) {
     const sql = allUsers
       ? `SELECT u.id AS userId, u.name
          FROM wd_users AS u
          WHERE u.hostId = :hostId AND u.isDeleted = 0
          ORDER BY u.name ASC, u.id ASC`
-      : `SELECT u.id AS userId, u.name
+      : `SELECT DISTINCT u.id AS userId, u.name
          FROM wd_employee_target_assignments AS a
          INNER JOIN wd_users AS u ON u.id = a.userId AND u.hostId = a.hostId
          WHERE a.hostId = :hostId AND a.targetId = :targetId AND a.isDeleted = 0
+           AND a.effectiveFrom <= :asOf AND (a.effectiveTo IS NULL OR a.effectiveTo > :asOf)
          ORDER BY u.name ASC, u.id ASC`;
     return sequelize.query<{ userId: number | string; name: string }>(sql, {
-      replacements: allUsers ? { hostId } : { hostId, targetId },
+      replacements: allUsers ? { hostId } : { hostId, targetId, asOf },
       type: QueryTypes.SELECT,
       transaction,
     });
@@ -350,6 +351,7 @@ export class TargetRepository {
     page: number,
     limit: number,
     userId: number | undefined,
+    asOf: number,
     transaction: Transaction
   ) {
     return EmployeeTarget.findAndCountAll({
@@ -359,18 +361,19 @@ export class TargetRepository {
           where,
           { hostId, isDeleted: 0 },
           ...(userId === undefined ? [] : [{
-            [Op.or]: [{ applicableToAllUsers: true }, { '$assignments.id$': { [Op.ne]: null } }],
+            [Op.or]: [
+              { applicableToAllUsers: true },
+              sequelize.literal(`EXISTS (
+                SELECT 1 FROM wd_employee_target_assignments AS a
+                WHERE a.hostId = EmployeeTarget.hostId AND a.targetId = EmployeeTarget.id
+                  AND a.userId = ${sequelize.escape(userId)} AND a.isDeleted = 0
+                  AND a.effectiveFrom <= ${sequelize.escape(asOf)}
+                  AND (a.effectiveTo IS NULL OR a.effectiveTo > ${sequelize.escape(asOf)})
+              )`),
+            ],
           }]),
         ],
       },
-      ...(userId === undefined ? {} : {
-        include: [{
-          model: EmployeeTargetAssignment, as: 'assignments', attributes: [], required: false,
-          where: { hostId, userId, isDeleted: 0 },
-        }],
-        distinct: true,
-        subQuery: false,
-      }),
       order: [['id', 'DESC']],
       limit,
       offset: (page - 1) * limit,
@@ -378,10 +381,15 @@ export class TargetRepository {
     });
   }
 
-  listAssignments(hostId: number, targetIds: number[], transaction: Transaction) {
+  listAssignments(hostId: number, targetIds: number[], asOf: number, transaction: Transaction) {
     return EmployeeTargetAssignment.findAll({
       attributes: ['targetId', 'userId'],
-      where: { hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0 },
+      where: {
+        hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0,
+        effectiveFrom: { [Op.lte]: asOf },
+        [Op.or]: [{ effectiveTo: null }, { effectiveTo: { [Op.gt]: asOf } }],
+      },
+      group: ['targetId', 'userId'],
       order: [['targetId', 'ASC'], ['userId', 'ASC']],
       transaction,
     });

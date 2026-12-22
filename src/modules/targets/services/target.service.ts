@@ -247,6 +247,7 @@ export class TargetService {
       (range.end !== undefined && range.end !== null && range.end !== '');
 
     const result = await this.repo.readTransaction(async (transaction) => {
+      const asOf = Math.floor(Date.now() / 1000);
       const filteredPeriods = periods.filter((period) => hasRange(ranges[period]));
       const timeZones = filteredPeriods.length
         ? await this.repo.findTimeZones(actor.hostId, filteredPeriods, transaction)
@@ -283,11 +284,11 @@ export class TargetService {
         [Op.or]: branches,
         ...(search ? { name: { [Op.like]: `%${search.replace(/[\\%_]/g, '\\$&')}%` } } : {}),
       };
-      const { rows, count } = await this.repo.listTargets(actor.hostId, where, page, limit, userId, transaction);
+      const { rows, count } = await this.repo.listTargets(actor.hostId, where, page, limit, userId, asOf, transaction);
       const explicitIds = rows.filter((row) => !storedApplicability(row.applicableToAllUsers))
         .map((row) => storedInteger(row.id, 'ID'));
       const assignments = explicitIds.length
-        ? await this.repo.listAssignments(actor.hostId, explicitIds, transaction)
+        ? await this.repo.listAssignments(actor.hostId, explicitIds, asOf, transaction)
         : [];
       const usersByTarget = new Map<number, number[]>();
       for (const assignment of assignments) {
@@ -321,10 +322,11 @@ export class TargetService {
     if (!isRecord(body)) throw fail('Request body must be an object');
     const targetId = positiveInteger(body.targetId, 'targetId');
     const result = await this.repo.readTransaction(async (transaction) => {
+      const asOf = Math.floor(Date.now() / 1000);
       const target = await this.repo.findTarget(actor.hostId, targetId, transaction);
       if (!target) throw createConfiguredError('TARGET_NOT_FOUND', 'Target not found', 404, 'TARGET_NOT_FOUND');
       const allUsers = storedApplicability(target.applicableToAllUsers);
-      const rows = await this.repo.listTargetUsers(actor.hostId, targetId, allUsers, transaction);
+      const rows = await this.repo.listTargetUsers(actor.hostId, targetId, allUsers, asOf, transaction);
       const users = rows.map((row) => ({ userId: storedInteger(row.userId, 'user ID'), name: row.name }));
       const userIds = allUsers ? [] : users.map((user) => user.userId).sort((a, b) => a - b);
       return { target: targetData(target, userIds), users };

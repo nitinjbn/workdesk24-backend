@@ -24,7 +24,8 @@ function setup(t, timeZone = 'Asia/Kolkata', dateFormat = 'YYYY-MM-DD') {
       createdAt INTEGER, updatedAt INTEGER, isDeleted INTEGER
     );
     CREATE TABLE wd_employee_target_assignments (
-      id INTEGER, hostId INTEGER, targetId INTEGER, userId INTEGER, isDeleted INTEGER
+      id INTEGER, hostId INTEGER, targetId INTEGER, userId INTEGER, isDeleted INTEGER,
+      effectiveFrom INTEGER DEFAULT 0, effectiveTo INTEGER DEFAULT NULL
     );
     CREATE TABLE wd_users (
       id INTEGER, hostId INTEGER, name TEXT, accountStatus TEXT, isFieldAppUser INTEGER, isDeleted INTEGER
@@ -40,7 +41,7 @@ function setup(t, timeZone = 'Asia/Kolkata', dateFormat = 'YYYY-MM-DD') {
       (44, 7, 'Alice', 'INACTIVE', 0, 0),
       (99, 7, 'Former', 'INACTIVE', 1, 1),
       (51, 9, 'Other host', 'ACTIVE', 1, 0);
-    INSERT INTO wd_employee_target_assignments VALUES
+    INSERT INTO wd_employee_target_assignments (id, hostId, targetId, userId, isDeleted) VALUES
       (1, 7, 2, 42, 0), (2, 7, 2, 44, 0), (3, 7, 2, 99, 0),
       (4, 7, 2, 51, 0), (5, 7, 2, 42, 1), (6, 9, 2, 51, 0);
   `);
@@ -110,6 +111,26 @@ test('assigned target returns scoped assignments, including inactive and histori
   assert.equal(result.target.updatedAt, '2024-01-01 06:30:00');
   assert.equal(sqls.length, 2);
   assert.deepEqual((await service.detail(actor, { targetId: 5 })).target.users, []);
+});
+
+test('detail returns each currently effective assigned user once', async (t) => {
+  const { service, db } = setup(t);
+  const now = 1800000000;
+  t.mock.method(Date, 'now', () => now * 1000);
+  db.exec(`
+    UPDATE wd_employee_target_assignments SET effectiveTo = ${now} WHERE id = 1;
+    UPDATE wd_employee_target_assignments SET effectiveFrom = NULL WHERE id = 2;
+    INSERT INTO wd_employee_target_assignments VALUES
+      (7, 7, 2, 42, 0, ${now + 1}, NULL),
+      (8, 7, 2, 44, 0, ${now}, NULL),
+      (9, 7, 2, 44, 0, ${now - 1}, NULL);
+  `);
+  const target = (await service.detail(actor, { targetId: 2 })).target;
+  assert.deepEqual(target.users, [{ userId: 44, name: 'Alice' }, { userId: 99, name: 'Former' }]);
+  assert.deepEqual(target.userIds, [44, 99]);
+  t.mock.method(Date, 'now', () => (now + 1) * 1000);
+  const updated = (await service.detail(actor, { targetId: 2 })).target;
+  assert.deepEqual(updated.userIds, [42, 44, 99]);
 });
 
 test('invalid IDs and missing, deleted or other-host targets do not expose data', async (t) => {

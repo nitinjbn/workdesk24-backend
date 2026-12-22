@@ -88,12 +88,12 @@ not modify legacy assignment boundaries. Keep an audit of approvals and changes.
 
 The update endpoint's feature gate is currently commented out in the controller.
 Do not deploy updates until reporting data is reconciled and target
-list/detail compatibility is addressed. List/detail still use current target
-columns and non-deleted assignments without interpreting effective dates.
-Updates write the latest requested metrics and applicability to the target
-immediately, even when a monthly revision is scheduled for next month. Thus
-list/detail can display scheduled values early and include closed assignments.
-The gate does not alter those reads.
+list/detail compatibility is addressed. List/detail show unique non-deleted
+assignments effective at the request time; unknown starts are excluded. Their
+employee filter uses the same interval. They still use current target columns:
+updates write the latest requested metrics and applicability immediately, even
+when a monthly revision is scheduled for next month. Thus list/detail can display
+scheduled metrics or all-user applicability early. The gate does not alter those reads.
 
 The forward applicability migration adds `applicableToAllUsers` to revisions.
 It fills null snapshots from each matching target's current flag; that is an
