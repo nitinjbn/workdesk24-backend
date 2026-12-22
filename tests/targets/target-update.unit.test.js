@@ -420,22 +420,70 @@ test('name-only, assignment-only and no-op updates do not add revisions', async 
   assert.ok(!state.events.slice(events).some((event) => event.endsWith('update') || event.endsWith('create')));
 });
 
-test('daily removal and re-addition preserve history and reject same-day reversals', async (t) => {
+test('daily removal and re-addition preserve earlier history across repeated same-day changes', async (t) => {
   const { state, service, start } = fixture(t);
   await service.update(actor, { targetId: 10, userIds: [90] });
   assert.deepEqual([state.assignments[0].effectiveFrom, state.assignments[0].effectiveTo], [start, at('2026-03-10')]);
-  await assert.rejects(service.update(actor, { targetId: 10, userIds: [47, 90] }), /already effective/);
-  t.mock.method(Date, 'now', () => Date.parse('2026-03-11T12:00:00Z'));
   await service.update(actor, { targetId: 10, userIds: [47, 90] });
-  assert.equal(state.assignments[2].effectiveFrom, at('2026-03-11'));
-  await assert.rejects(service.update(actor, { targetId: 10, userIds: [90] }), /already effective/);
-  t.mock.method(Date, 'now', () => Date.parse('2026-03-12T12:00:00Z'));
+  assert.equal(state.assignments[2].effectiveFrom, at('2026-03-10'));
   await service.update(actor, { targetId: 10, userIds: [90] });
-  assert.equal(state.assignments[2].effectiveTo, at('2026-03-12'));
-  t.mock.method(Date, 'now', () => Date.parse('2026-03-13T12:00:00Z'));
+  assert.equal(state.assignments[2].isDeleted, 1);
+  assert.equal(state.assignments[2].deletedAt, now / 1000);
+  assert.equal(state.assignments[2].effectiveTo, null);
+  assert.equal(state.assignments[0].effectiveTo, at('2026-03-10'));
   await service.update(actor, { targetId: 10, userIds: [47, 90] });
-  assert.equal(state.assignments[3].effectiveFrom, at('2026-03-13'));
+  assert.equal(state.assignments[3].effectiveFrom, at('2026-03-10'));
   assert.equal(state.assignments[3].isDeleted, 0);
+  assert.deepEqual(state.assignments.filter((row) => row.userId === 47 && !row.isDeleted)
+    .map((row) => [row.effectiveFrom, row.effectiveTo]), [
+    [start, at('2026-03-10')], [at('2026-03-10'), null],
+  ]);
+  const noOp = await service.update(actor, { targetId: 10, userIds: [47, 90] });
+  assert.equal(noOp.updated, false);
+  assert.equal(state.assignments.length, 4);
+});
+
+test('daily replacement closes earlier assignments and soft-deletes today assignments', async (t) => {
+  const { state, service, start } = fixture(t);
+  await service.update(actor, { targetId: 10, userIds: [47, 90] });
+  await service.update(actor, { targetId: 10, userIds: [91] });
+  assert.deepEqual([state.assignments[0].effectiveFrom, state.assignments[0].effectiveTo],
+    [start, at('2026-03-10')]);
+  assert.equal(state.assignments[0].isDeleted, 0);
+  assert.equal(state.assignments[1].isDeleted, 1);
+  assert.equal(state.assignments[1].deletedAt, now / 1000);
+  assert.equal(state.assignments[2].userId, 91);
+  assert.equal(state.assignments[2].effectiveFrom, at('2026-03-10'));
+  await service.update(actor, { targetId: 10, userIds: [90, 91] });
+  assert.equal(state.assignments[3].userId, 90);
+  assert.equal(state.assignments[3].effectiveFrom, at('2026-03-10'));
+  assert.equal(state.assignments[3].isDeleted, 0);
+});
+
+test('daily same-day removal rolls back if inserting the replacement fails', async (t) => {
+  const { state, repo, service } = fixture(t);
+  await service.update(actor, { targetId: 10, userIds: [47, 90] });
+  const before = structuredClone(state);
+  repo.createAssignments = async () => { throw new Error('assignment insert failed'); };
+  await assert.rejects(service.update(actor, { targetId: 10, userIds: [47, 91] }), /assignment insert failed/);
+  assert.deepEqual(state, before);
+});
+
+test('changing to all users soft-deletes daily assignments that started today', async (t) => {
+  const { state, service } = fixture(t);
+  await service.update(actor, { targetId: 10, userIds: [47, 90] });
+  await service.update(actor, { targetId: 10, applicableToAllUsers: true });
+  assert.equal(state.assignments[0].effectiveTo, at('2026-03-10'));
+  assert.equal(state.assignments[1].isDeleted, 1);
+  assert.equal(state.revisions[1].applicableToAllUsers, true);
+});
+
+test('moving an upcoming monthly target to the current month preserves effective boundary protection', async (t) => {
+  const { state, service } = fixture(t, { period: 'MONTHLY', future: true });
+  const before = structuredClone(state);
+  await assert.rejects(service.update(actor, { targetId: 10, startMonth: '2026-03', userIds: [90] }),
+    /assignment.*already effective/);
+  assert.deepEqual(state, before);
 });
 
 test('independent daily additions do not change already-effective assignments or revisions', async (t) => {
@@ -475,15 +523,17 @@ test('pending monthly history becomes effective and subsequent changes use the n
   assert.equal(state.assignments.find((row) => row.userId === 91).effectiveFrom, at('2026-05-01'));
 });
 
-test('a newly effective daily revision is editable but assignment start-boundary protection remains', async (t) => {
+test('a newly effective daily revision and assignments can be updated at the start boundary', async (t) => {
   const { state, service, start } = fixture(t, { future: true });
   t.mock.method(Date, 'now', () => start * 1000);
   await service.update(actor, { targetId: 10, totalOrders: 2 });
   assert.equal(state.revisions.length, 1);
   assert.equal(state.revisions[0].totalOrders, 2);
-  const before = structuredClone(state);
-  await assert.rejects(service.update(actor, { targetId: 10, userIds: [90] }), /assignment.*already effective/);
-  assert.deepEqual(state, before);
+  await service.update(actor, { targetId: 10, userIds: [90] });
+  assert.equal(state.assignments[0].isDeleted, 1);
+  assert.equal(state.assignments[0].deletedAt, start);
+  assert.equal(state.assignments[1].userId, 90);
+  assert.equal(state.assignments[1].effectiveFrom, start);
 });
 
 test('all-user transitions snapshot applicability and preserve earlier assignments', async (t) => {
@@ -507,14 +557,17 @@ test('all-user target requires host users when switching to individual assignmen
   assert.deepEqual(state.assignments.map((row) => row.userId), [90]);
 });
 
-test('daily applicability changes cannot be reversed after their boundary is effective', async (t) => {
+test('daily applicability changes can be reversed at the effective boundary', async (t) => {
   const { state, service } = fixture(t);
   await service.update(actor, { targetId: 10, applicableToAllUsers: true });
-  const before = structuredClone(state);
-  await assert.rejects(service.update(actor, {
+  await service.update(actor, {
     targetId: 10, applicableToAllUsers: false, userIds: [47, 90],
-  }), /assignment.*already effective/);
-  assert.deepEqual(state, before);
+  });
+  assert.equal(state.revisions[1].applicableToAllUsers, false);
+  assert.equal(state.assignments[0].effectiveTo, at('2026-03-10'));
+  assert.deepEqual(state.assignments.slice(1).map((row) => [row.userId, row.effectiveFrom]), [
+    [47, at('2026-03-10')], [90, at('2026-03-10')],
+  ]);
 });
 
 test('assignment-only changes preserve employee applicability on both sides of the boundary', async (t) => {

@@ -67,6 +67,20 @@ test('mocked index plan adds both active-only indexes before removing old indexe
   assert.equal(h.events.length, eventCount);
 });
 
+test('active-only assignment index replaces the original host-target-user unique index', async () => {
+  const h = harness();
+  h.states.wd_employee_target_assignments.indexes.push({
+    name: 'uq_target_assignments_host_target_user',
+    unique: true,
+    fields: ['hostId', 'targetId', 'userId'],
+  });
+  await migration.up(h.qi);
+  assert.deepEqual(h.states.wd_employee_target_assignments.indexes.map((index) => index.name),
+    ['uq_target_assignment_active_start']);
+  assert.ok(h.events.indexOf('add:uq_target_assignment_active_start') <
+    h.events.indexOf('remove:uq_target_assignments_host_target_user'));
+});
+
 test('mocked index plan stops before DDL when duplicate active starts exist', async () => {
   const h = harness();
   h.setDuplicate();

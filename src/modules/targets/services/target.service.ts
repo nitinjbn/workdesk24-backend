@@ -593,7 +593,7 @@ export class TargetService {
       if ((revisionChanged || assignmentChanged) && nextEnd !== null && effectiveFrom > nextEnd) {
         throw conflict('Changes would take effect after the target has ended');
       }
-      if (effectiveFrom <= now) {
+      if (!daily && effectiveFrom <= now) {
         if (removed.some((row) => storedInteger(row.effectiveFrom, 'assignment start') === effectiveFrom) ||
             additions.some((userId) => endedAtBoundary.has(userId))) {
           throw conflict('An assignment change for this effective boundary is already effective');

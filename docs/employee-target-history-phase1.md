@@ -139,16 +139,18 @@ assignments are changed in that transaction, with existing overlap validation
 used for inserts. A not-yet-effective revision can be updated in place; a
 future scheduled revision reverted to the preceding snapshot is soft-deleted
 and the preceding revision reopened. A not-yet-effective assignment can be
-removed at its start by soft-deleting it. Repeated DAILY metric/applicability
+removed at its start by soft-deleting it. A DAILY assignment starting today can
+also be removed by soft-deleting it, so it does not apply to any part of today.
+Repeated DAILY metric/applicability
 edits update today's revision in place, even after it becomes effective, subject
 to assignment protections. Reports use the latest configuration for the whole
 day; earlier same-day values are not preserved. Revisions for earlier days
 remain unchanged. Date columns are written only when their parsed values change.
-Once an assignment boundary has passed or is equal to the current time, an
-assignment starting there cannot be removed there.
-Re-adding an employee whose assignment ended at that already-effective
-boundary is also rejected. These conflicts return 409 rather than overwriting
-history or creating empty intervals. Other removed assignments are closed, and
+An already-effective MONTHLY assignment cannot be removed at its start boundary,
+and re-adding an employee whose MONTHLY assignment ended at that boundary is
+rejected. DAILY employees can be re-added on the same day: a new interval
+starts at today's boundary, adjacent to any earlier interval and leaving
+soft-deleted assignments unchanged. Other removed assignments are closed, and
 re-additions create new intervals.
 For a selected-user list replacement, any non-deleted unknown assignment start
 blocks the membership change because its membership at the boundary cannot be
