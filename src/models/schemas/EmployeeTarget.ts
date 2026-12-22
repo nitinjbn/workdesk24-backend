@@ -49,6 +49,7 @@ class EmployeeTarget extends Model<EmployeeTargetAttributes, CreationAttributes>
     EmployeeTarget.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host' });
     EmployeeTarget.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator' });
     EmployeeTarget.hasMany(models.EmployeeTargetAssignment, { foreignKey: 'targetId', as: 'assignments' });
+    EmployeeTarget.hasMany(models.EmployeeTargetRevision, { foreignKey: 'targetId', as: 'revisions', constraints: false });
   }
 }
 

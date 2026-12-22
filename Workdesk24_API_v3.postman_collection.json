@@ -1602,6 +1602,30 @@
           "name": "Employee Targets",
           "item": [
             {
+              "name": "Update Employee Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1,\n  \"name\": \"Updated target\",\n  \"endDate\": \"2027-12-31\",\n  \"totalOrders\": 50,\n  \"applicableToAllUsers\": false,\n  \"userIds\": [47, 90]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "update"] },
+                "description": "The controller's update feature gate is currently commented out. Optional editable fields include name, metrics, applicableToAllUsers, userIds (the complete selected-user list), and DAILY startDate/endDate (YYYY-MM-DD) or MONTHLY startMonth/endMonth (YYYY-MM). Unchanged dates are not rewritten. Repeated DAILY metric/applicability edits update today's revision in place; the latest configuration applies to the whole day, while earlier days remain unchanged. Assignment same-boundary protections still apply. Fields for the other period may be omitted, empty strings or null and are ignored; nonblank values for the other period are rejected. The applicable start field must be valid when supplied. Resending unchanged selected users with unchanged applicability leaves assignments untouched, even for open-ended legacy rows with NULL starts. Actual membership or applicability changes still require reconciliation of unknown starts; unknown-start rows with an end remain blocked. Only upcoming targets can move their start to the current or a future period (today for DAILY, this month for MONTHLY); initial history must be safely movable. Running targets cannot change their start, including moving it to the future, but may resend an unchanged start. An inclusive end may be current or future, null or empty to clear; completed targets and an end preceding scheduled history are rejected. Dates use the saved target timezone. The response effectiveFrom is the history boundary in UTC Unix seconds. Reports require reconciled history; target list/detail are not history-aware."
+              },
+              "response": [
+                {
+                  "name": "Target updated",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target updated successfully\",\n  \"data\": { \"targetId\": 1, \"effectiveFrom\": 1797445800, \"updated\": true }\n}"
+                }
+              ]
+            },
+            {
               "name": "Delete Employee Target",
               "request": {
                 "method": "POST",
@@ -1685,7 +1709,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"name\": \"Daily target\",\n  \"targetPeriod\": \"DAILY\",\n  \"applicableToAllUsers\": true,\n  \"userIds\": [],\n  \"startDate\": \"2026-12-17\",\n  \"endDate\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
-                "description": "Creates a daily target for all current and future host users; userIds is ignored. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
+                "description": "Creates a daily target and its initial metric revision atomically for all current and future host users; userIds is ignored and no individual assignments are created. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
               },
               "response": [
                 {
@@ -1709,7 +1733,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"name\": \"Monthly target\",\n  \"targetPeriod\": \"MONTHLY\",\n  \"applicableToAllUsers\": false,\n  \"userIds\": [90, 47],\n  \"startMonth\": \"2026-12\",\n  \"endMonth\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
-                "description": "Creates a monthly target for the selected non-deleted host users. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
+                "description": "Creates a monthly target, its initial metric revision, and assignments for the selected non-deleted host users atomically. Revision and assignment effective dates start at the target's starting month. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
               },
               "response": []
             },
@@ -1725,7 +1749,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargets"] },
-                "description": "Returns paginated employees with applicable daily targets for the selected date. Page and limit default to 1 and 10; limit is capped at 100. Pagination contains total, page, limit, totalPages, hasNextPage, hasPreviousPage, nextPage and previousPage. Charts and summary totals cover the complete filtered employee set."
+                "description": "Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
               },
               "response": []
             },
@@ -1741,7 +1765,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargetsHistory"] },
-                "description": "Returns paginated date-wise history for one authenticated-host employee. dailyData.reportDate uses the host's configured date format and timezone; chart dates remain YYYY-MM-DD. Each applicable target includes target, achieved, remaining and achievementPercentage. Page and limit default to 1 and 10; limit is capped at 100. Summary and charts cover the complete filtered history."
+                "description": "Returns paginated revision-aware daily history for one authenticated-host employee. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             },
@@ -1757,7 +1781,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargets"] },
-                "description": "Returns paginated employees with applicable monthly targets. Page and limit default to 1 and 10; limit is capped at 100. Pagination contains total, page, limit, totalPages, hasNextPage, hasPreviousPage, nextPage and previousPage. Charts and summary totals cover the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
+                "description": "Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
               },
               "response": []
             },
@@ -1773,7 +1797,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargetsHistory"] },
-                "description": "Returns paginated month-wise history for one authenticated-host employee. monthlyData.reportMonth uses MMM YYYY in the host timezone; chart months remain YYYY-MM. Each applicable target includes target, achieved, remaining and achievementPercentage. Page and limit default to 1 and 10; limit is capped at 100. Summary and charts cover the complete filtered history."
+                "description": "Returns paginated revision-aware month-wise history for one authenticated-host employee. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             }

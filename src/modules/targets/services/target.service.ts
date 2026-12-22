@@ -1,5 +1,6 @@
 import moment from 'moment-timezone';
-import { Op, WhereOptions } from 'sequelize';
+import { Op, Transaction, WhereOptions } from 'sequelize';
+import { CONFIG } from '../../../config/constants';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
@@ -74,16 +75,34 @@ interface ReportEmployee {
 
 interface ReportTargetRow {
   id: number;
+  start: number;
+  end: number | null;
+  revisions: ReportRevision[];
+  assignments: ReportAssignment[];
+}
+
+interface ReportRevision {
+  effectiveFrom: number;
+  effectiveTo: number | null;
   applicableToAllUsers: boolean;
-  startDate: number | null;
-  endDate: number | null;
-  startMonth: number | null;
-  endMonth: number | null;
-  timeZone: string;
   totalOrders: number;
   totalOrderAmount: number;
   totalVisits: number;
   totalNewCustomers: number;
+}
+
+type ReportTargetMetrics = Pick<ReportRevision,
+  'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers'>;
+
+interface ReportAssignment {
+  userId: number;
+  effectiveFrom: number | null;
+  effectiveTo: number | null;
+}
+
+interface ResolvedReportTarget {
+  revision: ReportRevision;
+  users: Set<number> | null;
 }
 
 interface ReportSummaryRow {
@@ -108,9 +127,22 @@ const REPORT_METRICS: Array<{
   { key: 'newCustomers', label: 'New Customers', unit: 'COUNT', targetField: 'totalNewCustomers', summaryField: 'totalCustomersCreated' },
 ];
 
+const reportHistoryError = (message: string) =>
+  createConfiguredError('TARGET_HISTORY_INTEGRITY', message, 409, 'TARGET_HISTORY_INTEGRITY');
+
+function parseStoredNumber(value: unknown): number {
+  return typeof value === 'number' ? value : typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
+}
+
 function reportStoredNumber(value: unknown, field: string): number {
-  const number = typeof value === 'number' ? value : typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
+  const number = parseStoredNumber(value);
   if (!Number.isFinite(number)) throw new Error(`Stored target has invalid ${field}`);
+  return number;
+}
+
+function reportRevisionMetric(value: unknown, field: string): number {
+  const number = parseStoredNumber(value);
+  if (!Number.isFinite(number) || number < 0) throw reportHistoryError(`Target revision has invalid ${field}`);
   return number;
 }
 
@@ -369,8 +401,264 @@ export class TargetService {
       if (!Number.isSafeInteger(targetId) || targetId <= 0) {
         throw new Error('Stored target has an invalid ID');
       }
-      if (userIds.length) await this.repo.createAssignments(actor.hostId, targetId, userIds, now, transaction);
+      await this.repo.createRevision({
+        hostId: actor.hostId, targetId, effectiveFrom: start, effectiveTo: null,
+        applicableToAllUsers: data.applicableToAllUsers,
+        ...totals, createdBy: actor.id, createdAt: now, updatedAt: now,
+      }, transaction);
+      if (userIds.length) await this.repo.createAssignments(actor.hostId, targetId, userIds, start, null, now, transaction);
       return { target: { ...target.toJSON(), applicableToAllUsers: body.applicableToAllUsers, userIds } };
+    });
+  }
+
+  async update(actor: TargetActor, body: Body) {
+    if (!Number.isSafeInteger(actor.hostId) || actor.hostId <= 0 ||
+        !Number.isSafeInteger(actor.id) || actor.id <= 0) {
+      throw createConfiguredError('AUTH_REQUIRED', 'Valid authenticated host and user are required', 401, 'AUTH_REQUIRED');
+    }
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const allowed = new Set(['targetId', 'name', 'totalOrders', 'totalOrderAmount',
+      'totalVisits', 'totalNewCustomers', 'applicableToAllUsers', 'userIds',
+      'startDate', 'endDate', 'startMonth', 'endMonth']);
+    if (Object.keys(body).some((key) => !allowed.has(key))) throw fail('Request contains unsupported fields');
+    const targetId = positiveInteger(body.targetId, 'targetId');
+    if (body.name !== undefined &&
+        (typeof body.name !== 'string' || !body.name.trim() || Array.from(body.name.trim()).length > 150)) {
+      throw fail('name must contain 1 to 150 characters');
+    }
+    if (body.applicableToAllUsers !== undefined && typeof body.applicableToAllUsers !== 'boolean') {
+      throw fail('applicableToAllUsers must be a boolean');
+    }
+    let requestedUsers: number[] | undefined;
+    if (body.userIds !== undefined) {
+      if (!Array.isArray(body.userIds) ||
+          body.userIds.some((id) => typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) {
+        throw fail('userIds must contain valid user IDs');
+      }
+      requestedUsers = [...new Set<number>(body.userIds)].sort((a, b) => a - b);
+    }
+    const metricKeys = ['totalOrders', 'totalOrderAmount', 'totalVisits', 'totalNewCustomers'] as const;
+    const requestedMetrics: Partial<Pick<EmployeeTargetAttributes, typeof metricKeys[number]>> = {};
+    for (const key of metricKeys) {
+      if (body[key] !== undefined) requestedMetrics[key] = metric(body[key], key);
+    }
+    const conflict = (message: string) =>
+      createConfiguredError('TARGET_HISTORY_CONFLICT', message, 409, 'TARGET_HISTORY_CONFLICT');
+
+    return this.repo.transaction(async (transaction) => {
+      const target = await this.repo.lockHistoryTarget(actor.hostId, targetId, transaction);
+      const now = Math.floor(Date.now() / 1000);
+      if (!moment.tz.zone(target.timeZone)) throw new Error('Stored target has an invalid timezone');
+      if (target.targetPeriod !== 'DAILY' && target.targetPeriod !== 'MONTHLY') {
+        throw new Error('Stored target has an invalid period');
+      }
+      const daily = target.targetPeriod === 'DAILY';
+      const unit = daily ? 'day' : 'month';
+      const start = storedInteger(daily ? target.startDate : target.startMonth, 'start');
+      const endValue = daily ? target.endDate : target.endMonth;
+      const end = endValue === null ? null : storedInteger(endValue, 'end');
+      const boundary = (value: number) => moment.unix(value).tz(target.timeZone).startOf(unit).unix();
+      if (boundary(start) !== start || (end !== null && (boundary(end) !== end || end < start))) {
+        throw conflict('Target has invalid calendar boundaries');
+      }
+      const today = moment.unix(now).tz(target.timeZone).startOf(unit).unix();
+      if (end !== null && today > end) throw conflict('Completed targets cannot be updated');
+      const future = today < start;
+      const startField = daily ? 'startDate' : 'startMonth';
+      const endField = daily ? 'endDate' : 'endMonth';
+      const otherPeriodFields = daily ? ['startMonth', 'endMonth'] : ['startDate', 'endDate'];
+      if (otherPeriodFields.some((field) =>
+        body[field] !== undefined && body[field] !== null && body[field] !== '')) {
+        throw fail('Date fields must match the target period');
+      }
+      const nextStart = body[startField] === undefined ? start :
+        periodValue(body[startField], startField, daily ? 'YYYY-MM-DD' : 'YYYY-MM', target.timeZone, true);
+      const nextEnd = body[endField] === undefined ? end :
+        periodValue(body[endField], endField, daily ? 'YYYY-MM-DD' : 'YYYY-MM', target.timeZone, false);
+      if (nextStart === null) throw fail('Start of period is required');
+      const startChanged = nextStart !== start;
+      const endChanged = nextEnd !== end;
+      if (startChanged && (!future || nextStart < today)) {
+        throw conflict('Start can only be changed to the current or a future period before the target starts');
+      }
+      if (nextEnd !== null && nextEnd < today) throw conflict('End cannot be before the current period');
+      if (nextEnd !== null && nextEnd < nextStart) throw fail('End of period must not precede start');
+      const effectiveFrom = future ? nextStart : daily ? today :
+        moment.unix(today).tz(target.timeZone).add(1, 'month').startOf('month').unix();
+      const revisions = await this.repo.findHistoryRevisions(actor.hostId, targetId, transaction);
+      if (!revisions.length) throw conflict('Target revision history is missing');
+      let expectedStart = start;
+      for (let i = 0; i < revisions.length; i++) {
+        const revision = revisions[i];
+        const from = storedInteger(revision.effectiveFrom, 'revision start');
+        const to = revision.effectiveTo === null ? null : storedInteger(revision.effectiveTo, 'revision end');
+        if (from !== expectedStart || boundary(from) !== from ||
+            (to !== null && (to <= from || boundary(to) !== to)) ||
+            (to === null && i !== revisions.length - 1) ||
+            (to !== null && i === revisions.length - 1)) {
+          throw conflict('Target revision history has gaps, overlaps, or invalid periods');
+        }
+        if (to !== null) expectedStart = to;
+      }
+      const current = revisions[revisions.length - 1];
+      const currentFrom = storedInteger(current.effectiveFrom, 'revision start');
+      if (!startChanged && currentFrom > effectiveFrom) throw conflict('Target has a later scheduled revision');
+      const currentAll = storedApplicability(current.applicableToAllUsers);
+      const nextAll = typeof body.applicableToAllUsers === 'boolean' ? body.applicableToAllUsers : currentAll;
+      if (nextAll && requestedUsers?.length) throw fail('userIds must be empty for an all-user target');
+      if (!nextAll && currentAll && !requestedUsers?.length) {
+        throw fail('userIds must contain at least one valid user ID when selecting users');
+      }
+      if (!nextAll && requestedUsers && !requestedUsers.length) throw fail('userIds must contain at least one valid user ID');
+      const totals = {
+        totalOrders: requestedMetrics.totalOrders ?? reportStoredNumber(current.totalOrders, 'totalOrders'),
+        totalOrderAmount: requestedMetrics.totalOrderAmount ?? reportStoredNumber(current.totalOrderAmount, 'totalOrderAmount'),
+        totalVisits: requestedMetrics.totalVisits ?? reportStoredNumber(current.totalVisits, 'totalVisits'),
+        totalNewCustomers: requestedMetrics.totalNewCustomers ?? reportStoredNumber(current.totalNewCustomers, 'totalNewCustomers'),
+      };
+      const revisionChanged = currentAll !== nextAll ||
+        metricKeys.some((key) => totals[key] !== reportStoredNumber(current[key], key));
+      const name = typeof body.name === 'string' ? body.name.trim() : target.name;
+      const assignmentsRequested = currentAll !== nextAll || (!nextAll && requestedUsers !== undefined);
+      if ((revisionChanged || assignmentsRequested) &&
+          (storedApplicability(target.applicableToAllUsers) !== currentAll ||
+           metricKeys.some((key) => reportStoredNumber(target[key], key) !== reportStoredNumber(current[key], key)))) {
+        throw conflict('Target and latest revision disagree; reconcile them before updating history');
+      }
+      if (requestedUsers?.length) {
+        const users = await this.repo.findUsers(actor.hostId, requestedUsers, transaction);
+        if (users.length !== requestedUsers.length) throw fail('One or more users are unavailable in this host');
+      }
+
+      let removed: Awaited<ReturnType<TargetRepository['findHistoryAssignments']>> = [];
+      let additions: number[] = [];
+      const endedAtBoundary = new Set<number>();
+      const historyAssignments = assignmentsRequested || startChanged || (endChanged && nextEnd !== null)
+        ? await this.repo.findHistoryAssignments(actor.hostId, targetId, transaction) : [];
+      if (startChanged) {
+        if (revisions.length !== 1 || currentFrom !== start || current.effectiveTo !== null ||
+            historyAssignments.some((row) => row.effectiveFrom == null ||
+              storedInteger(row.effectiveFrom, 'assignment start') !== start || row.effectiveTo != null)) {
+          throw conflict('Upcoming target history must be reconciled before changing its start');
+        }
+        const users = historyAssignments.map((row) => storedInteger(row.userId, 'assignment user ID'));
+        if ((currentAll && users.length > 0) || (!currentAll && users.length === 0) ||
+            new Set(users).size !== users.length) {
+          throw conflict('Upcoming target assignments must be reconciled before changing its start');
+        }
+      }
+      if (endChanged && nextEnd !== null &&
+          (revisions.some((row) => (startChanged ? nextStart : storedInteger(row.effectiveFrom, 'revision start')) > nextEnd ||
+            (row.effectiveTo !== null && storedInteger(row.effectiveTo, 'revision end') > nextEnd)) ||
+           historyAssignments.some((row) =>
+             (row.effectiveFrom != null && (startChanged ? nextStart : storedInteger(row.effectiveFrom, 'assignment start')) > nextEnd) ||
+             (row.effectiveTo != null && storedInteger(row.effectiveTo, 'assignment end') > nextEnd)))) {
+        throw conflict('Scheduled history extends beyond the requested end');
+      }
+      if (assignmentsRequested) {
+        const assignments = startChanged ? historyAssignments.map((row) => {
+          row.effectiveFrom = nextStart;
+          return row;
+        }) : historyAssignments;
+        const hasUnknownStarts = assignments.some((row) => row.effectiveFrom == null);
+        if (hasUnknownStarts && currentAll !== nextAll) {
+          throw conflict('Assignment history has unknown start dates and must be reconciled');
+        }
+        const active = new Map<number, typeof assignments[number]>();
+        for (const row of assignments) {
+          const from = row.effectiveFrom == null ? null : storedInteger(row.effectiveFrom, 'assignment start');
+          const to = row.effectiveTo == null ? null : storedInteger(row.effectiveTo, 'assignment end');
+          if (from === null && to !== null) {
+            throw conflict('Assignment history has unknown start dates and must be reconciled');
+          }
+          if (from !== null && to !== null && to <= from) throw conflict('Assignment history has an invalid period');
+          if (from !== null && from > effectiveFrom) throw conflict('Assignment history has a later scheduled period');
+          if (to === effectiveFrom) endedAtBoundary.add(storedInteger(row.userId, 'assignment user ID'));
+          // Open legacy rows participate only in detecting unchanged selections, not resolving historical dates.
+          if ((from === null || from <= effectiveFrom) && (to === null || to > effectiveFrom)) {
+            const userId = storedInteger(row.userId, 'assignment user ID');
+            if (active.has(userId)) throw conflict('Assignment history contains overlapping periods');
+            active.set(userId, row);
+          }
+        }
+        if (currentAll && active.size) throw conflict('All-user target has active individual assignments');
+        const wanted = new Set(nextAll ? [] : requestedUsers ?? [...active.keys()]);
+        removed = [...active.entries()].filter(([id]) => !wanted.has(id)).map(([, row]) => row);
+        additions = [...wanted].filter((id) => !active.has(id)).sort((a, b) => a - b);
+        if (hasUnknownStarts && (removed.length > 0 || additions.length > 0)) {
+          throw conflict('Assignment history has unknown start dates and must be reconciled');
+        }
+      }
+      const assignmentChanged = removed.length > 0 || additions.length > 0;
+      if ((revisionChanged || assignmentChanged) && nextEnd !== null && effectiveFrom > nextEnd) {
+        throw conflict('Changes would take effect after the target has ended');
+      }
+      if (effectiveFrom <= now) {
+        if (removed.some((row) => storedInteger(row.effectiveFrom, 'assignment start') === effectiveFrom) ||
+            additions.some((userId) => endedAtBoundary.has(userId))) {
+          throw conflict('An assignment change for this effective boundary is already effective');
+        }
+      }
+
+      if (startChanged) {
+        await this.repo.updateRevision(actor.hostId, targetId, storedInteger(current.id, 'revision ID'), {
+          effectiveFrom: nextStart, ...(revisionChanged ? { ...totals, applicableToAllUsers: nextAll } : {}), updatedAt: now,
+        }, transaction);
+        if (historyAssignments.length) {
+          await this.repo.updateAssignments(actor.hostId, targetId,
+            historyAssignments.map((row) => storedInteger(row.id, 'assignment ID')),
+            { effectiveFrom: nextStart, updatedAt: now }, transaction);
+        }
+      } else if (revisionChanged) {
+        const previous = revisions[revisions.length - 2];
+        const undoScheduledRevision = currentFrom === effectiveFrom && effectiveFrom > now && previous &&
+          storedApplicability(previous.applicableToAllUsers) === nextAll &&
+          metricKeys.every((key) => totals[key] === reportStoredNumber(previous[key], key));
+        if (undoScheduledRevision) {
+          await this.repo.updateRevision(actor.hostId, targetId, storedInteger(current.id, 'revision ID'), {
+            isDeleted: 1, deletedAt: now, updatedAt: now,
+          }, transaction);
+          await this.repo.updateRevision(actor.hostId, targetId, storedInteger(previous.id, 'revision ID'), {
+            effectiveTo: null, updatedAt: now,
+          }, transaction);
+        } else if (currentFrom === effectiveFrom) {
+          await this.repo.updateRevision(actor.hostId, targetId, storedInteger(current.id, 'revision ID'), {
+            ...totals, applicableToAllUsers: nextAll, updatedAt: now,
+          }, transaction);
+        } else {
+          await this.repo.updateRevision(actor.hostId, targetId, storedInteger(current.id, 'revision ID'), {
+            effectiveTo: effectiveFrom, updatedAt: now,
+          }, transaction);
+          await this.repo.createRevision({
+            hostId: actor.hostId, targetId, effectiveFrom, effectiveTo: null,
+            applicableToAllUsers: nextAll, ...totals, createdBy: actor.id, createdAt: now, updatedAt: now,
+          }, transaction);
+        }
+      }
+      const ending: number[] = [];
+      const cancelling: number[] = [];
+      for (const row of removed) {
+        const ids = storedInteger(row.effectiveFrom, 'assignment start') === effectiveFrom ? cancelling : ending;
+        ids.push(storedInteger(row.id, 'assignment ID'));
+      }
+      if (ending.length) await this.repo.updateAssignments(actor.hostId, targetId, ending,
+        { effectiveTo: effectiveFrom, updatedAt: now }, transaction);
+      if (cancelling.length) await this.repo.updateAssignments(actor.hostId, targetId, cancelling,
+        { isDeleted: 1, deletedAt: now, updatedAt: now }, transaction);
+      if (additions.length) {
+        await this.repo.createAssignments(actor.hostId, targetId, additions, effectiveFrom, null, now, transaction);
+      }
+      const updated = revisionChanged || assignmentChanged || startChanged || endChanged || name !== target.name;
+      if (updated && (revisionChanged || startChanged || endChanged || name !== target.name || Number(target.updatedAt) !== now)) {
+        await this.repo.updateTarget(actor.hostId, targetId, {
+          ...(name !== target.name ? { name } : {}),
+          ...(revisionChanged ? { ...totals, applicableToAllUsers: nextAll } : {}),
+          ...(startChanged ? { [startField]: nextStart } : {}),
+          ...(endChanged ? { [endField]: nextEnd } : {}),
+          updatedAt: now,
+        }, transaction);
+      }
+      return { targetId, effectiveFrom, updated };
     });
   }
 
@@ -417,9 +705,9 @@ export class TargetService {
     return [...new Set<number>(values)].sort((a, b) => a - b);
   }
 
-  private async validateReportTeam(hostId: number, teamId: number | undefined): Promise<void> {
+  private async validateReportTeam(hostId: number, teamId: number | undefined, transaction: Transaction): Promise<void> {
     if (teamId === undefined) return;
-    const team = await this.repo.findReportTeam(hostId, teamId);
+    const team = await this.repo.findReportTeam(hostId, teamId, transaction);
     if (!team) throw createConfiguredError('TEAM_NOT_FOUND', 'Team not found', 404, 'TEAM_NOT_FOUND');
   }
 
@@ -431,66 +719,102 @@ export class TargetService {
     }));
   }
 
-  private normalizeReportTargets(rows: EmployeeTarget[]): ReportTargetRow[] {
-    return rows.map((row) => ({
-      id: storedInteger(row.id, 'ID'),
-      applicableToAllUsers: storedApplicability(row.applicableToAllUsers),
-      startDate: row.startDate == null ? null : storedInteger(row.startDate, 'startDate'),
-      endDate: row.endDate == null ? null : storedInteger(row.endDate, 'endDate'),
-      startMonth: row.startMonth == null ? null : storedInteger(row.startMonth, 'startMonth'),
-      endMonth: row.endMonth == null ? null : storedInteger(row.endMonth, 'endMonth'),
-      timeZone: row.timeZone,
-      totalOrders: reportStoredNumber(row.totalOrders, 'totalOrders'),
-      totalOrderAmount: reportStoredNumber(row.totalOrderAmount, 'totalOrderAmount'),
-      totalVisits: reportStoredNumber(row.totalVisits, 'totalVisits'),
-      totalNewCustomers: reportStoredNumber(row.totalNewCustomers, 'totalNewCustomers'),
-    }));
+  private async loadReportHistory(
+    hostId: number, period: 'DAILY' | 'MONTHLY', start: number, end: number, transaction: Transaction
+  ): Promise<ReportTargetRow[]> {
+    const rows = await this.repo.findReportTargets(hostId, period, start, end, transaction);
+    const targets = rows.map((row) => {
+      const startValue = period === 'DAILY' ? row.startDate : row.startMonth;
+      const endValue = period === 'DAILY' ? row.endDate : row.endMonth;
+      if (startValue == null) throw reportHistoryError('Target has a missing period start');
+      const target: ReportTargetRow = {
+        id: storedInteger(row.id, 'ID'),
+        start: storedInteger(startValue, 'start'),
+        end: endValue == null ? null : storedInteger(endValue, 'end'),
+        revisions: [], assignments: [],
+      };
+      if (target.end !== null && target.end < target.start) throw reportHistoryError('Target has an invalid period');
+      return target;
+    }).sort((a, b) => b.start - a.start || b.id - a.id);
+    if (!targets.length) return targets;
+    const byId = new Map(targets.map((target) => [target.id, target]));
+    const ids = targets.map((target) => target.id);
+    const [revisions, assignments] = await Promise.all([
+      this.repo.findReportRevisions(hostId, ids, start, end, transaction),
+      this.repo.findReportAssignments(hostId, ids, start, end, transaction),
+    ]);
+    for (const row of revisions) {
+      const target = byId.get(storedInteger(row.targetId, 'revision target ID'));
+      if (!target) throw reportHistoryError('Revision references an unexpected target');
+      const value: unknown = row.applicableToAllUsers;
+      if (value !== true && value !== false && value !== 0 && value !== 1 && value !== '0' && value !== '1') {
+        throw reportHistoryError('Target revision has missing or invalid applicability');
+      }
+      const revision: ReportRevision = {
+        effectiveFrom: storedInteger(row.effectiveFrom, 'revision start'),
+        effectiveTo: row.effectiveTo == null ? null : storedInteger(row.effectiveTo, 'revision end'),
+        applicableToAllUsers: storedApplicability(value),
+        totalOrders: reportRevisionMetric(row.totalOrders, 'totalOrders'),
+        totalOrderAmount: reportRevisionMetric(row.totalOrderAmount, 'totalOrderAmount'),
+        totalVisits: reportRevisionMetric(row.totalVisits, 'totalVisits'),
+        totalNewCustomers: reportRevisionMetric(row.totalNewCustomers, 'totalNewCustomers'),
+      };
+      if (revision.effectiveTo !== null && revision.effectiveTo <= revision.effectiveFrom) {
+        throw reportHistoryError('Target revision has an invalid period');
+      }
+      target.revisions.push(revision);
+    }
+    for (const row of assignments) {
+      const target = byId.get(storedInteger(row.targetId, 'assignment target ID'));
+      if (!target) throw reportHistoryError('Assignment references an unexpected target');
+      const assignment: ReportAssignment = {
+        userId: storedInteger(row.userId, 'assignment user ID'),
+        effectiveFrom: row.effectiveFrom == null ? null : storedInteger(row.effectiveFrom, 'assignment start'),
+        effectiveTo: row.effectiveTo == null ? null : storedInteger(row.effectiveTo, 'assignment end'),
+      };
+      if (assignment.effectiveFrom !== null && assignment.effectiveTo !== null &&
+          assignment.effectiveTo <= assignment.effectiveFrom) {
+        throw reportHistoryError('Target assignment has an invalid period');
+      }
+      target.assignments.push(assignment);
+    }
+    return targets;
   }
 
-  private targetAppliesToUser(
-    target: ReportTargetRow,
-    userId: number,
-    assignments: Map<number, Set<number>>
-  ): boolean {
-    if (target.applicableToAllUsers) return true;
-    return assignments.get(target.id)?.has(userId) === true;
-  }
-
-  private resolveDailyMetric(
-    targets: ReportTargetRow[],
-    assignments: Map<number, Set<number>>,
-    userId: number,
-    reportDate: number,
-    targetField: 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers'
-  ): number | null {
-    const candidates = targets.filter((target) => {
-      if (!this.targetAppliesToUser(target, userId, assignments)) return false;
-      if (typeof target.timeZone !== 'string' || !moment.tz.zone(target.timeZone)) return false;
-      const date = moment.unix(reportDate).tz(target.timeZone).startOf('day').unix();
-      return target.startDate !== null && date >= target.startDate &&
-        (target.endDate === null || date <= target.endDate);
-    }).sort((a, b) => (b.startDate ?? 0) - (a.startDate ?? 0) || b.id - a.id);
-    return candidates.length ? reportStoredNumber(candidates[0][targetField], targetField) : null;
-  }
-
-  private resolveMonthlyMetric(
-    targets: ReportTargetRow[],
-    assignments: Map<number, Set<number>>,
-    userId: number,
-    reportMonth: number,
-    targetField: 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers'
-  ): number | null {
-    const candidates = targets.filter((target) =>
-      this.targetAppliesToUser(target, userId, assignments) &&
-      target.startMonth !== null &&
-      reportMonth >= target.startMonth &&
-      (target.endMonth === null || reportMonth <= target.endMonth)
-    ).sort((a, b) => (b.startMonth ?? 0) - (a.startMonth ?? 0) || b.id - a.id);
-    return candidates.length ? reportStoredNumber(candidates[0][targetField], targetField) : null;
+  private resolveReportPeriod(targets: ReportTargetRow[], boundary: number): ResolvedReportTarget[] {
+    const resolved: ResolvedReportTarget[] = [];
+    for (const target of targets) {
+      if (boundary < target.start || (target.end !== null && boundary > target.end)) continue;
+      const revisions = target.revisions.filter((row) => row.effectiveFrom <= boundary &&
+        (row.effectiveTo === null || row.effectiveTo > boundary));
+      if (revisions.length !== 1) {
+        throw reportHistoryError(`Target ${target.id} has missing or overlapping revisions for the reporting period`);
+      }
+      const revision = revisions[0];
+      let users: Set<number> | null = null;
+      if (!revision.applicableToAllUsers) {
+        users = new Set<number>();
+        for (const row of target.assignments) {
+          if (row.effectiveTo !== null && row.effectiveTo <= boundary) continue;
+          if (row.effectiveFrom === null) {
+            throw reportHistoryError(`Target ${target.id} has assignment history with an unknown start`);
+          }
+          if (row.effectiveFrom > boundary) continue;
+          if (users.has(row.userId)) throw reportHistoryError(`Target ${target.id} has overlapping assignments`);
+          users.add(row.userId);
+        }
+        if (!users.size) throw reportHistoryError(`Target ${target.id} has missing assignment history for the reporting period`);
+      }
+      resolved.push({ revision, users });
+    }
+    return resolved;
   }
 
   private numberValue(value: unknown): number {
-    return typeof value === 'number' ? value : Number(value ?? 0) || 0;
+    if (value == null) return 0;
+    const result = Number(value);
+    if (!Number.isFinite(result)) throw new Error('Stored summary has invalid metric value');
+    return result;
   }
 
   private summaryMap(rows: ReportSummaryRow[]): Map<string, number[]> {
@@ -507,44 +831,38 @@ export class TargetService {
     return map;
   }
 
-  private dailyEmployeeValues(
-    targets: ReportTargetRow[],
-    assignments: Map<number, Set<number>>,
-    summaries: Map<string, number[]>,
-    employee: ReportEmployee,
-    reportDate: number
-  ): Record<ReportMetricKey, ReportMetricValue | null> {
-    const result = {} as Record<ReportMetricKey, ReportMetricValue | null>;
-    const summary = summaries.get(`${employee.userId}:${reportDate}`) ?? [0, 0, 0, 0];
-    REPORT_METRICS.forEach((metric, index) => {
-      const target = this.resolveDailyMetric(targets, assignments, employee.userId, reportDate, metric.targetField);
-      if (target === null) {
-        result[metric.key] = null;
-        return;
-      }
-      const achieved = summary[index];
-      result[metric.key] = reportMetricValue(target, achieved);
-    });
-    return result;
+  private monthlySummaryMap(rows: ReportSummaryRow[]): Map<string, number[]> {
+    const map = new Map<string, number[]>();
+    for (const row of rows) {
+      const month = moment.unix(storedInteger(row.reportDate, 'summary date'))
+        .tz(CONFIG.REPORTING.TIMEZONE).format('YYYY-MM');
+      const key = `${storedInteger(row.userId, 'summary user ID')}:${month}`;
+      const totals = map.get(key) ?? [0, 0, 0, 0];
+      totals[0] += this.numberValue(row.totalOrders);
+      totals[1] += this.numberValue(row.orderAmount);
+      totals[2] += this.numberValue(row.totalVisits);
+      totals[3] += this.numberValue(row.totalCustomersCreated);
+      map.set(key, totals);
+    }
+    return map;
   }
 
-  private monthlyEmployeeValues(
-    targets: ReportTargetRow[],
-    assignments: Map<number, Set<number>>,
-    summaryTotals: Record<number, number[]>,
-    employee: ReportEmployee,
-    reportMonth: number
-  ): Record<ReportMetricKey, ReportMetricValue | null> {
-    const result = {} as Record<ReportMetricKey, ReportMetricValue | null>;
-    const totals = summaryTotals[employee.userId] ?? [0, 0, 0, 0];
-    REPORT_METRICS.forEach((metric, index) => {
-      const target = this.resolveMonthlyMetric(targets, assignments, employee.userId, reportMonth, metric.targetField);
-      if (target === null) {
-        result[metric.key] = null;
-        return;
+  private reportUserTargetMetrics(targets: ResolvedReportTarget[], userId: number): ReportTargetMetrics | undefined {
+    let totals: ReportTargetMetrics | undefined;
+    for (const target of targets) {
+      if (target.users !== null && !target.users.has(userId)) continue;
+      totals ??= { totalOrders: 0, totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0 };
+      for (const { targetField } of REPORT_METRICS) {
+        totals[targetField] += target.revision[targetField];
       }
-      const achieved = totals[index];
-      result[metric.key] = reportMetricValue(target, achieved);
+    }
+    return totals;
+  }
+
+  private reportEmployeeValues(targetMetrics: ReportTargetMetrics, totals: number[]): Record<ReportMetricKey, ReportMetricValue | null> {
+    const result = {} as Record<ReportMetricKey, ReportMetricValue | null>;
+    REPORT_METRICS.forEach((metric, index) => {
+      result[metric.key] = reportMetricValue(targetMetrics[metric.targetField], totals[index]);
     });
     return result;
   }
@@ -577,62 +895,46 @@ export class TargetService {
   async dailyReport(actor: TargetActor, body: Body) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
-    const settings = await this.settings(actor.hostId);
-    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
-      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
-    }
     const reportDateText = filters.reportDate;
     if (typeof reportDateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reportDateText)) {
       throw fail('reportDate must be YYYY-MM-DD');
     }
-    const reportMoment = moment.tz(reportDateText, 'YYYY-MM-DD', true, settings.timeZone);
+    const reportMoment = moment.tz(reportDateText, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
     if (!reportMoment.isValid() || reportMoment.format('YYYY-MM-DD') !== reportDateText) throw fail('Invalid reportDate');
     const reportDate = reportMoment.startOf('day').unix();
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
     const userIds = this.reportUserIds(filters.userId);
     const { page, limit, offset } = this.reportPagination(body);
-    await this.validateReportTeam(actor.hostId, teamId);
-
     const result = await this.repo.readTransaction(async (transaction) => {
-      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId);
+      await this.validateReportTeam(actor.hostId, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction);
       if (userIds?.length) {
         const found = new Set(users.map((row) => Number(row.id)));
         if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
       }
-      const targetRows = await this.repo.findReportTargets(actor.hostId, 'DAILY', transaction);
-      const assignments = await this.repo.findReportAssignments(
-        actor.hostId,
-        targetRows.map((row) => storedInteger(row.id, 'ID')),
-        transaction
+      const endDate = reportMoment.clone().add(1, 'day').unix();
+      const targets = this.resolveReportPeriod(
+        await this.loadReportHistory(actor.hostId, 'DAILY', reportDate, endDate, transaction), reportDate
       );
-      const assignmentMap = new Map<number, Set<number>>();
-      for (const assignment of assignments) {
-        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
-        const userId = storedInteger(assignment.userId, 'assignment user ID');
-        const set = assignmentMap.get(targetId) ?? new Set<number>();
-        set.add(userId);
-        assignmentMap.set(targetId, set);
-      }
-      const targets = this.normalizeReportTargets(targetRows);
       const employees = this.normalizeReportEmployees(users);
-      const applicableEmployees = employees.filter((employee) =>
-        REPORT_METRICS.some((metric) =>
-          this.resolveDailyMetric(targets, assignmentMap, employee.userId, reportDate, metric.targetField) !== null
-        )
-      );
+      const applicableEmployees = employees.flatMap((employee) => {
+        const targetMetrics = this.reportUserTargetMetrics(targets, employee.userId);
+        return targetMetrics ? [{ employee, targetMetrics }] : [];
+      });
       const summaries = applicableEmployees.length
         ? await this.repo.findReportSummaries(
             actor.hostId,
-            applicableEmployees.map((employee) => employee.userId),
+            applicableEmployees.map(({ employee }) => employee.userId),
             reportDate,
-            reportDate + 86400
+            endDate,
+            transaction
           )
         : [];
       const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
-      const employeeRows = applicableEmployees.map((employee) => ({
+      const employeeRows = applicableEmployees.map(({ employee, targetMetrics }) => ({
         ...employee,
-        targets: this.dailyEmployeeValues(targets, assignmentMap, summaryMap, employee, reportDate),
+        targets: this.reportEmployeeValues(targetMetrics, summaryMap.get(`${employee.userId}:${reportDate}`) ?? [0, 0, 0, 0]),
       }));
       const paged = employeeRows.slice(offset, offset + limit);
       return {
@@ -656,9 +958,7 @@ export class TargetService {
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
     const settings = await this.settings(actor.hostId);
-    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
-      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
-    }
+    const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
@@ -668,66 +968,44 @@ export class TargetService {
     if (typeof filters.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
       throw fail('endDate must be YYYY-MM-DD');
     }
-    const startMoment = moment.tz(filters.startDate, 'YYYY-MM-DD', true, settings.timeZone);
-    const endMoment = moment.tz(filters.endDate, 'YYYY-MM-DD', true, settings.timeZone);
+    const startMoment = moment.tz(filters.startDate, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
+    const endMoment = moment.tz(filters.endDate, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
     if (!startMoment.isValid() || startMoment.format('YYYY-MM-DD') !== filters.startDate) throw fail('Invalid startDate');
     if (!endMoment.isValid() || endMoment.format('YYYY-MM-DD') !== filters.endDate) throw fail('Invalid endDate');
     if (startMoment.unix() > endMoment.unix()) throw fail('startDate must not be greater than endDate');
-    await this.validateReportTeam(actor.hostId, teamId);
-
     return this.repo.readTransaction(async (transaction) => {
-      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId);
+      await this.validateReportTeam(actor.hostId, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction);
       if (users.length !== 1 || Number(users[0].id) !== userId) {
         throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
       }
       const employee = this.normalizeReportEmployees(users)[0];
-      const targetRows = await this.repo.findReportTargets(actor.hostId, 'DAILY', transaction);
-      const assignments = await this.repo.findReportAssignments(
-        actor.hostId,
-        targetRows.map((row) => storedInteger(row.id, 'ID')),
-        transaction
-      );
-      const assignmentMap = new Map<number, Set<number>>();
-      for (const assignment of assignments) {
-        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
-        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
-        const set = assignmentMap.get(targetId) ?? new Set<number>();
-        set.add(assignedUserId);
-        assignmentMap.set(targetId, set);
-      }
-      const targets = this.normalizeReportTargets(targetRows);
       const startDate = startMoment.clone().startOf('day').unix();
       const endDateExclusive = endMoment.clone().startOf('day').add(1, 'day').unix();
+      const targets = await this.loadReportHistory(actor.hostId, 'DAILY', startDate, endDateExclusive, transaction);
       const summaries = await this.repo.findReportSummaries(
         actor.hostId,
         [userId],
         startDate,
-        endDateExclusive
+        endDateExclusive,
+        transaction
       );
       const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
       const dailyData: Array<{ reportDate: number; targets: Record<ReportMetricKey, ReportMetricValue | null> }> = [];
       for (let cursor = startMoment.clone().startOf('day'); cursor.unix() <= endMoment.clone().startOf('day').unix(); cursor.add(1, 'day')) {
         const reportDate = cursor.clone().unix();
-        const targetsForDate = {} as Record<ReportMetricKey, ReportMetricValue | null>;
-        let hasTarget = false;
-        REPORT_METRICS.forEach((metric, index) => {
-          const target = this.resolveDailyMetric(targets, assignmentMap, userId, reportDate, metric.targetField);
-          if (target === null) {
-            targetsForDate[metric.key] = null;
-            return;
-          }
-          hasTarget = true;
-          const achieved = (summaryMap.get(`${userId}:${reportDate}`) ?? [0, 0, 0, 0])[index];
-          targetsForDate[metric.key] = reportMetricValue(target, achieved);
+        const targetMetrics = this.reportUserTargetMetrics(this.resolveReportPeriod(targets, reportDate), userId);
+        if (targetMetrics) dailyData.push({
+          reportDate,
+          targets: this.reportEmployeeValues(targetMetrics, summaryMap.get(`${userId}:${reportDate}`) ?? [0, 0, 0, 0]),
         });
-        if (hasTarget) dailyData.push({ reportDate, targets: targetsForDate });
       }
       const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ date: string; target: number; achieved: number }> }> = {};
       REPORT_METRICS.forEach((metric) => {
         const data = dailyData.flatMap((row) => {
           const value = row.targets[metric.key];
           return value ? [{
-            date: moment.unix(row.reportDate).tz(settings.timeZone).format('YYYY-MM-DD'),
+            date: moment.unix(row.reportDate).tz(CONFIG.REPORTING.TIMEZONE).format('YYYY-MM-DD'),
             target: value.target,
             achieved: value.achieved,
           }] : [];
@@ -740,7 +1018,7 @@ export class TargetService {
         filters: { startDate: filters.startDate, endDate: filters.endDate },
         summary: { totalTargetDays: dailyData.length },
         pagination: reportPagination.buildPagination(dailyData.length, page, limit),
-        dailyData: formatDateTimeFieldsBySettings(dailyData.slice(offset, offset + limit), settings),
+        dailyData: formatDateTimeFieldsBySettings(dailyData.slice(offset, offset + limit), reportSettings),
         charts,
       };
     });
@@ -749,51 +1027,33 @@ export class TargetService {
   async monthlyReport(actor: TargetActor, body: Body) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
-    const settings = await this.settings(actor.hostId);
-    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
-      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
-    }
     if (typeof filters.reportMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.reportMonth)) {
       throw fail('reportMonth must be YYYY-MM');
     }
-    const reportMonthMoment = moment.tz(`${filters.reportMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
+    const reportMonthMoment = moment.tz(`${filters.reportMonth}-01`, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
     if (!reportMonthMoment.isValid() || reportMonthMoment.format('YYYY-MM') !== filters.reportMonth) throw fail('Invalid reportMonth');
     const reportMonth = reportMonthMoment.startOf('month').unix();
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
     const userIds = this.reportUserIds(filters.userId);
     const { page, limit, offset } = this.reportPagination(body);
-    await this.validateReportTeam(actor.hostId, teamId);
-
     return this.repo.readTransaction(async (transaction) => {
-      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId);
+      await this.validateReportTeam(actor.hostId, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction);
       if (userIds?.length) {
         const found = new Set(users.map((row) => Number(row.id)));
         if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
       }
-      const targetRows = await this.repo.findReportTargets(actor.hostId, 'MONTHLY', transaction);
-      const assignments = await this.repo.findReportAssignments(
-        actor.hostId,
-        targetRows.map((row) => storedInteger(row.id, 'ID')),
-        transaction
-      );
-      const assignmentMap = new Map<number, Set<number>>();
-      for (const assignment of assignments) {
-        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
-        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
-        const set = assignmentMap.get(targetId) ?? new Set<number>();
-        set.add(assignedUserId);
-        assignmentMap.set(targetId, set);
-      }
-      const targets = this.normalizeReportTargets(targetRows);
-      const employees = this.normalizeReportEmployees(users);
-      const applicableEmployees = employees.filter((employee) =>
-        REPORT_METRICS.some((metric) =>
-          this.resolveMonthlyMetric(targets, assignmentMap, employee.userId, reportMonth, metric.targetField) !== null
-        )
-      );
-      const hostNow = moment.tz(settings.timeZone).startOf('day');
       const monthEnd = reportMonthMoment.clone().add(1, 'month').startOf('month');
+      const targets = this.resolveReportPeriod(
+        await this.loadReportHistory(actor.hostId, 'MONTHLY', reportMonth, monthEnd.unix(), transaction), reportMonth
+      );
+      const employees = this.normalizeReportEmployees(users);
+      const applicableEmployees = employees.flatMap((employee) => {
+        const targetMetrics = this.reportUserTargetMetrics(targets, employee.userId);
+        return targetMetrics ? [{ employee, targetMetrics }] : [];
+      });
+      const hostNow = moment.tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
       const startRange = reportMonthMoment.clone().startOf('month');
       let endRange: moment.Moment;
       if (reportMonthMoment.isSame(hostNow, 'month')) {
@@ -806,26 +1066,17 @@ export class TargetService {
       const summaries = applicableEmployees.length
         ? await this.repo.findReportSummaries(
             actor.hostId,
-            applicableEmployees.map((employee) => employee.userId),
+            applicableEmployees.map(({ employee }) => employee.userId),
             startRange.unix(),
-            endRange.unix()
+            endRange.unix(),
+            transaction
           )
         : [];
-      const summaryMap = this.summaryMap(summaries as ReportSummaryRow[]);
-      const totalsByUser: Record<number, number[]> = {};
-      for (const row of applicableEmployees) totalsByUser[row.userId] = [0, 0, 0, 0];
-      for (const row of summaries as ReportSummaryRow[]) {
-        const userId = Number(row.userId);
-        const totals = totalsByUser[userId] ?? [0, 0, 0, 0];
-        totals[0] += this.numberValue(row.totalOrders);
-        totals[1] += this.numberValue(row.orderAmount);
-        totals[2] += this.numberValue(row.totalVisits);
-        totals[3] += this.numberValue(row.totalCustomersCreated);
-        totalsByUser[userId] = totals;
-      }
-      const employeeRows = applicableEmployees.map((employee) => ({
+      const totals = this.monthlySummaryMap((summaries as ReportSummaryRow[]).filter((row) =>
+        Number(row.reportDate) >= startRange.unix() && Number(row.reportDate) < endRange.unix()));
+      const employeeRows = applicableEmployees.map(({ employee, targetMetrics }) => ({
         ...employee,
-        targets: this.monthlyEmployeeValues(targets, assignmentMap, totalsByUser, employee, reportMonth),
+        targets: this.reportEmployeeValues(targetMetrics, totals.get(`${employee.userId}:${filters.reportMonth}`) ?? [0, 0, 0, 0]),
       }));
       const paged = employeeRows.slice(offset, offset + limit);
       return {
@@ -848,99 +1099,53 @@ export class TargetService {
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
     const settings = await this.settings(actor.hostId);
-    if (typeof settings.timeZone !== 'string' || !moment.tz.zone(settings.timeZone)) {
-      throw createConfiguredError('INVALID_TIME_ZONE', 'Host timezone is invalid', 500, 'INVALID_TIME_ZONE');
-    }
+    const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
     if (typeof filters.startMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.startMonth)) throw fail('startMonth must be YYYY-MM');
     if (typeof filters.endMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.endMonth)) throw fail('endMonth must be YYYY-MM');
-    const startMoment = moment.tz(`${filters.startMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
-    const endMoment = moment.tz(`${filters.endMonth}-01`, 'YYYY-MM-DD', true, settings.timeZone);
+    const startMoment = moment.tz(`${filters.startMonth}-01`, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
+    const endMoment = moment.tz(`${filters.endMonth}-01`, 'YYYY-MM-DD', true, CONFIG.REPORTING.TIMEZONE);
     if (!startMoment.isValid() || startMoment.format('YYYY-MM') !== filters.startMonth) throw fail('Invalid startMonth');
     if (!endMoment.isValid() || endMoment.format('YYYY-MM') !== filters.endMonth) throw fail('Invalid endMonth');
     if (startMoment.unix() > endMoment.unix()) throw fail('startMonth must not be greater than endMonth');
-    await this.validateReportTeam(actor.hostId, teamId);
-
     return this.repo.readTransaction(async (transaction) => {
-      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId);
+      await this.validateReportTeam(actor.hostId, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction);
       if (users.length !== 1 || Number(users[0].id) !== userId) {
         throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
       }
       const employee = this.normalizeReportEmployees(users)[0];
-      const targetRows = await this.repo.findReportTargets(actor.hostId, 'MONTHLY', transaction);
-      const assignments = await this.repo.findReportAssignments(
-        actor.hostId,
-        targetRows.map((row) => storedInteger(row.id, 'ID')),
-        transaction
-      );
-      const assignmentMap = new Map<number, Set<number>>();
-      for (const assignment of assignments) {
-        const targetId = storedInteger(assignment.targetId, 'assignment target ID');
-        const assignedUserId = storedInteger(assignment.userId, 'assignment user ID');
-        const set = assignmentMap.get(targetId) ?? new Set<number>();
-        set.add(assignedUserId);
-        assignmentMap.set(targetId, set);
-      }
-      const targets = this.normalizeReportTargets(targetRows);
-      const hostNow = moment.tz(settings.timeZone).startOf('day');
+      const hostNow = moment.tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
       const monthlyData: Array<{ reportMonth: number; targets: Record<ReportMetricKey, ReportMetricValue | null> }> = [];
       const rangeStart = startMoment.clone().startOf('month').unix();
       const finalMonthEnd = endMoment.clone().add(1, 'month').startOf('month');
-      const rangeEnd = endMoment.isSame(hostNow, 'month')
-        ? hostNow.clone().add(1, 'day').unix()
-        : endMoment.isBefore(hostNow, 'month')
-          ? finalMonthEnd.unix()
-          : rangeStart;
+      const targets = await this.loadReportHistory(actor.hostId, 'MONTHLY', rangeStart, finalMonthEnd.unix(), transaction);
+      const rangeEnd = Math.max(rangeStart, Math.min(finalMonthEnd.unix(), hostNow.clone().add(1, 'day').unix()));
       const rangeSummaries = await this.repo.findReportSummaries(
         actor.hostId,
         [userId],
         rangeStart,
-        rangeEnd
+        rangeEnd,
+        transaction
       ) as ReportSummaryRow[];
+      const totals = this.monthlySummaryMap(rangeSummaries.filter((row) =>
+        Number(row.reportDate) >= rangeStart && Number(row.reportDate) < rangeEnd));
       for (let cursor = startMoment.clone().startOf('month'); cursor.unix() <= endMoment.clone().startOf('month').unix(); cursor.add(1, 'month')) {
         const reportMonth = cursor.clone().startOf('month').unix();
-        const targetsForMonth = {} as Record<ReportMetricKey, ReportMetricValue | null>;
-        let hasTarget = false;
-        let totals: number[] | null = null;
-        REPORT_METRICS.forEach((metric) => {
-          const target = this.resolveMonthlyMetric(targets, assignmentMap, userId, reportMonth, metric.targetField);
-          if (target === null) {
-            targetsForMonth[metric.key] = null;
-            return;
-          }
-          hasTarget = true;
+        const targetMetrics = this.reportUserTargetMetrics(this.resolveReportPeriod(targets, reportMonth), userId);
+        if (targetMetrics) monthlyData.push({
+          reportMonth,
+          targets: this.reportEmployeeValues(targetMetrics, totals.get(`${userId}:${cursor.format('YYYY-MM')}`) ?? [0, 0, 0, 0]),
         });
-        if (hasTarget) {
-          const monthEnd = cursor.clone().add(1, 'month').startOf('month');
-          const endRange = cursor.isSame(hostNow, 'month')
-            ? hostNow.clone().add(1, 'day')
-            : cursor.isBefore(hostNow, 'month') ? monthEnd : cursor.clone();
-          totals = [0, 0, 0, 0];
-          const monthStart = cursor.clone().startOf('month').unix();
-          const monthEndExclusive = endRange.unix();
-          for (const row of rangeSummaries) {
-            const reportDate = Number(row.reportDate);
-            if (reportDate < monthStart || reportDate >= monthEndExclusive) continue;
-            totals[0] += this.numberValue(row.totalOrders);
-            totals[1] += this.numberValue(row.orderAmount);
-            totals[2] += this.numberValue(row.totalVisits);
-            totals[3] += this.numberValue(row.totalCustomersCreated);
-          }
-          REPORT_METRICS.forEach((metric, index) => {
-            const target = this.resolveMonthlyMetric(targets, assignmentMap, userId, reportMonth, metric.targetField);
-            targetsForMonth[metric.key] = target === null ? null : reportMetricValue(target, totals?.[index] ?? 0);
-          });
-          monthlyData.push({ reportMonth, targets: targetsForMonth });
-        }
       }
       const charts: Record<string, { label: string; unit: 'COUNT' | 'CURRENCY'; data: Array<{ month: string; target: number; achieved: number }> }> = {};
       REPORT_METRICS.forEach((metric) => {
         const data = monthlyData.flatMap((row) => {
           const value = row.targets[metric.key];
           return value ? [{
-            month: moment.unix(row.reportMonth).tz(settings.timeZone).format('YYYY-MM'),
+            month: moment.unix(row.reportMonth).tz(CONFIG.REPORTING.TIMEZONE).format('YYYY-MM'),
             target: value.target,
             achieved: value.achieved,
           }] : [];
@@ -953,7 +1158,7 @@ export class TargetService {
         filters: { startMonth: filters.startMonth, endMonth: filters.endMonth },
         summary: { totalTargetMonths: monthlyData.length },
         pagination: reportPagination.buildPagination(monthlyData.length, page, limit),
-        monthlyData: formatDateTimeFieldsBySettings(monthlyData.slice(offset, offset + limit), settings),
+        monthlyData: formatDateTimeFieldsBySettings(monthlyData.slice(offset, offset + limit), reportSettings),
         charts,
       };
     });

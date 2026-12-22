@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
 const { Op } = require('sequelize');
-const { User } = require('../../src/models');
+const { EmployeeTarget, EmployeeTargetAssignment, EmployeeTargetRevision, User } = require('../../src/models');
 const { TargetService } = require('../../src/modules/targets/services/target.service');
 const { TargetRepository } = require('../../src/modules/targets/repositories/target.repository');
 const controller = require('../../src/modules/targets/controllers/target.controller').default;
@@ -26,14 +26,16 @@ const monthly = {
 };
 
 function fixture() {
-  const state = { targets: [], assignments: [], checks: [] };
+  const state = { targets: [], revisions: [], assignments: [], checks: [] };
+  const transaction = { marker: 'transaction' };
   const repo = {
     async transaction(work) {
-      const before = [state.targets.length, state.assignments.length];
-      try { return await work({ marker: 'transaction' }); }
+      const before = [state.targets.length, state.revisions.length, state.assignments.length];
+      try { return await work(transaction); }
       catch (error) {
         state.targets.length = before[0];
-        state.assignments.length = before[1];
+        state.revisions.length = before[1];
+        state.assignments.length = before[2];
         throw error;
       }
     },
@@ -41,15 +43,19 @@ function fixture() {
       state.checks.push({ hostId, ids, transaction });
       return ids.filter((id) => id !== 999).map((id) => ({ id }));
     },
-    async createTarget(values, transaction) {
-      assert.equal(transaction.marker, 'transaction');
+    async createTarget(values, actualTransaction) {
+      assert.equal(actualTransaction, transaction);
       const target = { id: 123, ...values };
       state.targets.push(target);
       return { id: target.id, toJSON: () => target };
     },
-    async createAssignments(hostId, targetId, ids, now, transaction) {
-      assert.equal(transaction.marker, 'transaction');
-      state.assignments.push(...ids.map((userId) => ({ hostId, targetId, userId, now })));
+    async createRevision(values, actualTransaction) {
+      assert.equal(actualTransaction, transaction);
+      state.revisions.push(values);
+    },
+    async createAssignments(hostId, targetId, ids, effectiveFrom, effectiveTo, now, actualTransaction) {
+      assert.equal(actualTransaction, transaction);
+      state.assignments.push(...ids.map((userId) => ({ hostId, targetId, userId, effectiveFrom, effectiveTo, now })));
     },
   };
   return { repo, state, service: new TargetService(repo, settings) };
@@ -69,6 +75,10 @@ test('daily all-user target ignores userIds and stores host-local dates with no 
   assert.deepEqual(result.target.userIds, []);
   assert.equal(state.checks.length, 0);
   assert.equal(state.assignments.length, 0);
+  assert.equal(state.revisions.length, 1);
+  assert.equal(state.revisions[0].effectiveFrom, result.target.startDate);
+  assert.equal(state.revisions[0].effectiveTo, null);
+  assert.equal(state.revisions[0].applicableToAllUsers, true);
 });
 
 test('monthly target stores first-day boundaries and assigns unique host users atomically', async () => {
@@ -82,7 +92,30 @@ test('monthly target stores first-day boundaries and assigns unique host users a
   assert.deepEqual(state.checks[0].ids, [47, 90]);
   assert.equal(state.checks[0].hostId, 7);
   assert.deepEqual(state.assignments.map((row) => row.userId), [47, 90]);
+  assert.deepEqual(state.assignments.map((row) => [row.hostId, row.targetId, row.effectiveFrom, row.effectiveTo]), [
+    [7, 123, result.target.startMonth, null], [7, 123, result.target.startMonth, null],
+  ]);
+  assert.deepEqual(state.revisions, [{
+    hostId: 7, targetId: 123, effectiveFrom: result.target.startMonth, effectiveTo: null,
+    applicableToAllUsers: false,
+    totalOrders: result.target.totalOrders, totalOrderAmount: result.target.totalOrderAmount,
+    totalVisits: result.target.totalVisits, totalNewCustomers: result.target.totalNewCustomers,
+    createdBy: 8, createdAt: result.target.createdAt, updatedAt: result.target.updatedAt,
+  }]);
   assert.equal(result.target.totalOrderAmount, 99.99);
+});
+
+test('daily assigned targets use the timezone-local start boundary across DST', async () => {
+  const { repo, state } = fixture();
+  const targetService = new TargetService(repo, async () => ({ timeZone: 'America/New_York' }));
+  const result = await targetService.create(actor, {
+    ...daily, startDate: '2026-03-08', applicableToAllUsers: false, userIds: [47],
+  });
+  const start = moment.tz('2026-03-08', 'America/New_York').startOf('day').unix();
+  assert.equal(result.target.startDate, start);
+  assert.equal(state.revisions[0].effectiveFrom, start);
+  assert.equal(state.assignments[0].effectiveFrom, start);
+  assert.equal(state.assignments[0].effectiveTo, null);
 });
 
 test('invalid period, ranges, users and metrics are rejected', async () => {
@@ -102,14 +135,57 @@ test('invalid period, ranges, users and metrics are rejected', async () => {
     await assert.rejects(service.create(actor, body), (error) => error.statusCode === 400);
   }
   assert.equal(state.targets.length, 0);
+  assert.equal(state.revisions.length, 0);
+  assert.equal(state.assignments.length, 0);
 });
 
-test('assignment failure rolls back the target and propagates the error', async () => {
+test('revision failure rolls back the target and propagates the error', async () => {
   const { service, state, repo } = fixture();
-  const failure = new Error('assignment insert failed');
-  repo.createAssignments = async () => { throw failure; };
+  const failure = new Error('revision insert failed');
+  repo.createRevision = async () => { throw failure; };
   await assert.rejects(service.create(actor, monthly), (error) => error === failure);
   assert.deepEqual(state.targets, []);
+  assert.deepEqual(state.revisions, []);
+  assert.deepEqual(state.assignments, []);
+});
+
+test('assignment failure rolls back the target and revision and propagates the error', async () => {
+  const { service, state, repo } = fixture();
+  const failure = new Error('assignment insert failed');
+  repo.createAssignments = async () => {
+    state.assignments.push({ userId: 47 });
+    throw failure;
+  };
+  await assert.rejects(service.create(actor, monthly), (error) => error === failure);
+  assert.deepEqual(state.targets, []);
+  assert.deepEqual(state.revisions, []);
+  assert.deepEqual(state.assignments, []);
+});
+
+test('repository writes revision and assignments using the supplied transaction', async (t) => {
+  const target = t.mock.method(EmployeeTarget, 'findOne', async () => ({ id: 123 }));
+  const revisionOverlap = t.mock.method(EmployeeTargetRevision, 'findOne', async () => null);
+  const assignmentOverlap = t.mock.method(EmployeeTargetAssignment, 'findOne', async () => null);
+  const revision = t.mock.method(EmployeeTargetRevision, 'create', async () => ({}));
+  const assignments = t.mock.method(EmployeeTargetAssignment, 'bulkCreate', async () => []);
+  const repository = new TargetRepository();
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  const data = {
+    hostId: 7, targetId: 123, effectiveFrom: 100, effectiveTo: null,
+    applicableToAllUsers: false,
+    totalOrders: 1, totalOrderAmount: 2, totalVisits: 3, totalNewCustomers: 4,
+    createdBy: 8, createdAt: 200, updatedAt: 200,
+  };
+  await repository.createRevision(data, transaction);
+  await repository.createAssignments(7, 123, [47, 90], 100, null, 200, transaction);
+  assert.deepEqual(revision.mock.calls[0].arguments, [data, { transaction }]);
+  assert.equal(target.mock.calls.length, 2);
+  assert.equal(revisionOverlap.mock.calls[0].arguments[0].lock, 'UPDATE');
+  assert.equal(assignmentOverlap.mock.calls[0].arguments[0].lock, 'UPDATE');
+  assert.deepEqual(assignments.mock.calls[0].arguments, [[
+    { hostId: 7, targetId: 123, userId: 47, effectiveFrom: 100, effectiveTo: null, createdAt: 200, updatedAt: 200 },
+    { hostId: 7, targetId: 123, userId: 90, effectiveFrom: 100, effectiveTo: null, createdAt: 200, updatedAt: 200 },
+  ], { transaction }]);
 });
 
 test('repository validates users in the authenticated host and locks them in ID order', async (t) => {

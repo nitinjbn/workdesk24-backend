@@ -5,13 +5,16 @@ export interface EmployeeTargetAssignmentAttributes {
   hostId: number;
   targetId: number;
   userId: number;
+  effectiveFrom?: number | null;
+  effectiveTo?: number | null;
   createdAt: number;
   updatedAt?: number | null;
   isDeleted: number;
   deletedAt?: number | null;
 }
 
-type CreationAttributes = Optional<EmployeeTargetAssignmentAttributes, 'id' | 'updatedAt' | 'isDeleted' | 'deletedAt'>;
+type CreationAttributes = Optional<EmployeeTargetAssignmentAttributes,
+  'id' | 'effectiveFrom' | 'effectiveTo' | 'updatedAt' | 'isDeleted' | 'deletedAt'>;
 
 class EmployeeTargetAssignment extends Model<EmployeeTargetAssignmentAttributes, CreationAttributes>
   implements EmployeeTargetAssignmentAttributes {
@@ -19,6 +22,8 @@ class EmployeeTargetAssignment extends Model<EmployeeTargetAssignmentAttributes,
   public hostId!: number;
   public targetId!: number;
   public userId!: number;
+  public effectiveFrom?: number | null;
+  public effectiveTo?: number | null;
   public createdAt!: number;
   public updatedAt?: number | null;
   public isDeleted!: number;
@@ -37,6 +42,8 @@ export function initEmployeeTargetAssignment(sequelize: Sequelize): typeof Emplo
     hostId: { type: DataTypes.BIGINT, allowNull: false },
     targetId: { type: DataTypes.BIGINT, allowNull: false },
     userId: { type: DataTypes.BIGINT, allowNull: false },
+    effectiveFrom: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
+    effectiveTo: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
     createdAt: { type: DataTypes.BIGINT, allowNull: false },
     updatedAt: { type: DataTypes.BIGINT, allowNull: true },
     isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
@@ -44,7 +51,6 @@ export function initEmployeeTargetAssignment(sequelize: Sequelize): typeof Emplo
   }, {
     sequelize, tableName: 'wd_employee_target_assignments', timestamps: false,
     indexes: [
-      { name: 'uq_target_assignments_host_target_user', unique: true, fields: ['hostId', 'targetId', 'userId'] },
       { name: 'idx_target_assignments_host_user', fields: ['hostId', 'userId', 'isDeleted'] },
     ],
   });

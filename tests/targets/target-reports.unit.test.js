@@ -4,6 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
 const { TargetService } = require('../../src/modules/targets/services/target.service');
+const { TargetRepository } = require('../../src/modules/targets/repositories/target.repository');
+const { EmployeeTarget, EmployeeTargetRevision, EmployeeTargetAssignment, UserDailySummary } = require('../../src/models');
+const { Op } = require('sequelize');
 const { formatDateTimeFieldsBySettings } = require('../../src/shared/utils/date-time-format.util');
 
 const actor = { hostId: 7, id: 8 };
@@ -22,15 +25,39 @@ function fixture(overrides = {}) {
   const targets = overrides.targets ?? [];
   const assignments = overrides.assignments ?? [];
   const summaries = overrides.summaries ?? [];
+  const revisions = overrides.revisions ?? targets.map((target) => ({
+    targetId: target.id, effectiveFrom: target.startDate ?? target.startMonth, effectiveTo: null,
+    applicableToAllUsers: target.applicableToAllUsers, totalOrders: target.totalOrders,
+    totalOrderAmount: target.totalOrderAmount, totalVisits: target.totalVisits,
+    totalNewCustomers: target.totalNewCustomers,
+  }));
+  const assignmentRows = assignments.map((row) => ({
+    ...row,
+    effectiveFrom: Object.hasOwn(row, 'effectiveFrom') ? row.effectiveFrom :
+      (targets.find((target) => target.id === row.targetId)?.startDate ??
+        targets.find((target) => target.id === row.targetId)?.startMonth),
+    effectiveTo: row.effectiveTo ?? null,
+  }));
   const repo = {
     readTransaction: async (work) => work({ marker: 'read' }),
     findReportTeam: async () => overrides.team ?? { id: 2 },
     findReportUsers: async (_hostId, userIds) =>
       userIds ? users.filter((user) => userIds.includes(Number(user.id))) : users,
-    findReportTargets: async (_hostId, period) =>
-      targets.filter((target) => !target.targetPeriod || target.targetPeriod === period),
-    findReportAssignments: async () => assignments,
-    findReportSummaries: async () => summaries,
+    findReportTargets: async (_hostId, period, start, end) => targets.filter((target) => {
+      const from = period === 'DAILY' ? target.startDate : target.startMonth;
+      const to = period === 'DAILY' ? target.endDate : target.endMonth;
+      return !target.isDeleted && (!target.targetPeriod || target.targetPeriod === period) &&
+        from != null && from < end && (to == null || to >= start);
+    }),
+    findReportRevisions: async (_hostId, ids, start, end) => revisions.filter((row) =>
+      !row.isDeleted && ids.includes(row.targetId) &&
+      row.effectiveFrom < end && (row.effectiveTo == null || row.effectiveTo > start)),
+    findReportAssignments: async (_hostId, ids, start, end) => assignmentRows.filter((row) =>
+      !row.isDeleted && ids.includes(row.targetId) &&
+      (row.effectiveFrom == null || row.effectiveFrom < end) &&
+      (row.effectiveTo == null || row.effectiveTo > start)),
+    findReportSummaries: async (_hostId, ids, start, end) => summaries.filter((row) =>
+      !row.isDeleted && ids.includes(Number(row.userId)) && Number(row.reportDate) >= start && Number(row.reportDate) < end),
   };
   return new TargetService(repo, overrides.settings ?? settings);
 }
@@ -131,12 +158,12 @@ test('daily history resolves revisions and returns metric-specific chart series'
   assert.equal(result.charts.orderAmount.data[1].target, 12000);
 });
 
-test('daily history formats paginated reportDate using host settings without changing chart dates', async () => {
+test('daily history uses host date format with Kolkata reporting boundaries', async () => {
   for (const [timeZone, dateFormat, expected] of [
     ['Asia/Kolkata', 'DD/MM/YYYY', '01/02/2025'],
     ['America/Los_Angeles', 'MMM DD, YYYY', 'Feb 01, 2025'],
   ]) {
-    const start = moment.tz('2025-01-31', timeZone).startOf('day').unix();
+    const start = moment.tz('2025-01-30', timeZone).startOf('day').unix();
     const service = fixture({
       settings: async () => ({ timeZone, dateFormat, dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }),
       users: [{ id: 47, name: 'Rahul', profileImageUrl: null }],
@@ -152,8 +179,8 @@ test('daily history formats paginated reportDate using host settings without cha
     });
     assert.equal(result.dailyData[0].reportDate, expected);
     assert.equal(result.dailyData[0].reportDate, formatDateTimeFieldsBySettings({
-      reportDate: moment.tz('2025-02-01', timeZone).startOf('day').unix(),
-    }, { timeZone, dateFormat, dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }).reportDate);
+      reportDate: moment.tz('2025-02-01', 'Asia/Kolkata').startOf('day').unix(),
+    }, { timeZone: 'Asia/Kolkata', dateFormat, dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }).reportDate);
     assert.equal(result.pagination.total, 2);
     assert.deepEqual(result.charts.totalOrders.data.map((point) => point.date), ['2025-01-31', '2025-02-01']);
     assert.deepEqual(result.filters, { startDate: '2025-01-31', endDate: '2025-02-01' });
@@ -192,7 +219,7 @@ test('monthly consolidated report uses month-to-date and full-month achievement 
   assert.equal(result.charts.totalOrders.achieved, 95);
 });
 
-test('monthly history excludes overlap duplicates and validates host ownership', async () => {
+test('monthly history sums overlapping targets without duplicate month rows and validates host ownership', async () => {
   const october = moment.tz('2026-10-01', 'Asia/Kolkata').startOf('month').unix();
   const december = moment.tz('2026-12-01', 'Asia/Kolkata').startOf('month').unix();
   const service = fixture({
@@ -234,7 +261,7 @@ test('monthly history excludes overlap duplicates and validates host ownership',
     filters: { userId: 47, startMonth: '2026-10', endMonth: '2026-12' },
   });
   assert.equal(result.summary.totalTargetMonths, 3);
-  assert.equal(result.monthlyData[2].targets.totalOrders.target, 120);
+  assert.equal(result.monthlyData[2].targets.totalOrders.target, 220);
   assert.equal(result.charts.totalOrders.data.length, 3);
 
   await assert.rejects(
@@ -245,9 +272,9 @@ test('monthly history excludes overlap duplicates and validates host ownership',
   );
 });
 
-test('monthly history formats paginated reportMonth in the host timezone and preserves chart months', async () => {
+test('monthly history formats Kolkata report months and preserves chart months', async () => {
   for (const timeZone of ['Asia/Kolkata', 'America/Los_Angeles']) {
-    const start = moment.tz('2025-12-01', timeZone).startOf('month').unix();
+    const start = moment.tz('2025-11-01', timeZone).startOf('month').unix();
     const hostSettings = {
       timeZone, dateFormat: 'DD/MM/YYYY', dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm',
     };
@@ -266,8 +293,8 @@ test('monthly history formats paginated reportMonth in the host timezone and pre
     });
     assert.equal(result.monthlyData[0].reportMonth, 'Jan 2026');
     assert.equal(result.monthlyData[0].reportMonth, formatDateTimeFieldsBySettings({
-      reportMonth: moment.tz('2026-01-01', timeZone).startOf('month').unix(),
-    }, hostSettings).reportMonth);
+      reportMonth: moment.tz('2026-01-01', 'Asia/Kolkata').startOf('month').unix(),
+    }, { ...hostSettings, timeZone: 'Asia/Kolkata' }).reportMonth);
     assert.equal(result.pagination.total, 2);
     assert.deepEqual(result.charts.totalOrders.data.map((point) => point.month), ['2025-12', '2026-01']);
     assert.deepEqual(result.filters, { startMonth: '2025-12', endMonth: '2026-01' });
@@ -502,4 +529,405 @@ test('empty history reports return shared empty pagination metadata', async () =
     });
     assert.deepEqual(result.charts.totalOrders.data, []);
   }
+});
+
+const kolkata = (date) => moment.tz(date, 'Asia/Kolkata').startOf('day').unix();
+const revision = (targetId, effectiveFrom, effectiveTo, applicableToAllUsers, orders) => ({
+  targetId, effectiveFrom, effectiveTo, applicableToAllUsers,
+  totalOrders: orders, totalOrderAmount: orders * 10, totalVisits: orders * 2, totalNewCustomers: orders * 3,
+});
+const summary = (userId, reportDate, orders) => ({
+  userId, reportDate, totalOrders: orders, orderAmount: orders * 10,
+  totalVisits: orders * 2, totalCustomersCreated: orders * 3,
+});
+
+for (const period of ['DAILY', 'MONTHLY']) {
+  test(`${period} reports sum all applicable targets per employee and period without multiplying achievements`, async () => {
+    const daily = period === 'DAILY';
+    const dates = daily
+      ? ['2025-01-01', '2025-01-02', '2025-01-03']
+      : ['2025-01-01', '2025-02-01', '2025-03-01'];
+    const [before, current, after] = dates.map(kolkata);
+    const targets = [
+      { id: 1, start: before }, { id: 2, start: current },
+      { id: 3, start: before }, { id: 4, start: before },
+      { id: 5, start: before }, { id: 6, start: before, isDeleted: 1 },
+    ].map(({ start, ...target }) => ({
+      ...target, targetPeriod: period,
+      startDate: daily ? start : null, endDate: null,
+      startMonth: daily ? null : start, endMonth: null,
+      timeZone: 'Asia/Kolkata',
+    }));
+    const service = fixture({
+      targets,
+      revisions: [
+        revision(1, before, current, true, 1),
+        revision(1, current, null, true, 10),
+        revision(2, current, after, true, 20),
+        revision(2, after, null, true, 200),
+        revision(3, before, null, false, 5),
+        revision(4, before, null, false, 7),
+        revision(5, before, null, false, 100),
+        revision(6, before, null, true, 1000),
+        { ...revision(1, current, null, true, 1000), isDeleted: 1 },
+      ],
+      assignments: [
+        { targetId: 3, userId: 88, effectiveFrom: before, effectiveTo: current },
+        { targetId: 3, userId: 47, effectiveFrom: current, effectiveTo: after },
+        { targetId: 3, userId: 56, effectiveFrom: after, effectiveTo: null },
+        { targetId: 4, userId: 56, effectiveFrom: before, effectiveTo: null },
+        { targetId: 5, userId: 88, effectiveFrom: before, effectiveTo: null },
+        { targetId: 5, userId: 47, effectiveFrom: before, effectiveTo: null, isDeleted: 1 },
+      ],
+      summaries: [summary(47, before, 2), summary(47, current, 5),
+        summary(56, current, 4), summary(47, after, 6)],
+    });
+    const reportMethod = daily ? 'dailyReport' : 'monthlyReport';
+    const reportFilters = daily ? { reportDate: dates[1] } : { reportMonth: '2025-02' };
+    const first = await service[reportMethod](actor, { filters: reportFilters, limit: 1 });
+    const second = await service[reportMethod](actor, { filters: reportFilters, page: 2, limit: 1 });
+    assert.equal(first.summary.totalEmployees, 2);
+    assert.equal(first.pagination.total, 2);
+    assert.equal(second.employees[0].userId, 56);
+    for (const [result, orders, achieved] of [[first, 35, 5], [second, 37, 4]]) {
+      for (const [key, scale] of [
+        ['totalOrders', 1], ['orderAmount', 10], ['totalVisits', 2], ['newCustomers', 3],
+      ]) {
+        assert.equal(result.employees[0].targets[key].target, orders * scale);
+        assert.equal(result.employees[0].targets[key].achieved, achieved * scale);
+        assert.equal(result.employees[0].targets[key].remaining, (orders - achieved) * scale);
+        assert.equal(result.charts[key].target, 72 * scale);
+        assert.equal(result.charts[key].achieved, 9 * scale);
+      }
+    }
+    assert.equal(first.employees[0].targets.totalOrders.achievementPercentage, 14.29);
+    assert.equal(first.charts.totalOrders.achievementPercentage, 12.5);
+    assert.deepEqual(first.charts, second.charts);
+
+    const historyMethod = daily ? 'dailyHistory' : 'monthlyHistory';
+    const historyFilters = daily
+      ? { userId: 47, startDate: dates[0], endDate: dates[2] }
+      : { userId: 47, startMonth: '2025-01', endMonth: '2025-03' };
+    const history = await service[historyMethod](actor, { filters: historyFilters });
+    const rows = daily ? history.dailyData : history.monthlyData;
+    assert.equal(rows.length, 3);
+    assert.equal(history.pagination.total, 3);
+    assert.deepEqual(rows[1].targets, first.employees[0].targets);
+    for (const [key, scale] of [
+      ['totalOrders', 1], ['orderAmount', 10], ['totalVisits', 2], ['newCustomers', 3],
+    ]) {
+      assert.deepEqual(rows.map((row) => row.targets[key].target), [1, 35, 210].map((n) => n * scale));
+      assert.deepEqual(history.charts[key].data.map((point) => point.target), [1, 35, 210].map((n) => n * scale));
+      assert.deepEqual(history.charts[key].data.map((point) => point.achieved), [2, 5, 6].map((n) => n * scale));
+    }
+  });
+}
+
+test('daily reports resolve revisions and assignment transitions at Kolkata boundaries', async () => {
+  const [day1, day2, day3] = ['2025-01-01', '2025-01-02', '2025-01-03'].map(kolkata);
+  const service = fixture({
+    settings: async () => ({ timeZone: 'America/New_York', dateFormat: 'YYYY-MM-DD', dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }),
+    targets: [{
+      id: 1, targetPeriod: 'DAILY', startDate: moment.tz('2024-12-30', 'America/Los_Angeles').unix(),
+      endDate: null, startMonth: null, endMonth: null, timeZone: 'America/Los_Angeles',
+      applicableToAllUsers: true, totalOrders: 999, totalOrderAmount: 999, totalVisits: 999, totalNewCustomers: 999,
+    }],
+    revisions: [
+      revision(1, day1, day2, false, 10),
+      revision(1, day2, day3, true, 20),
+      revision(1, day3, null, false, 30),
+    ],
+    assignments: [
+      { targetId: 1, userId: 47, effectiveFrom: day1, effectiveTo: day2 },
+      { targetId: 1, userId: 56, effectiveFrom: day3, effectiveTo: null },
+    ],
+    summaries: [summary(47, day1, 2), summary(47, day2, 3), summary(56, day2, 4), summary(56, day3, 5)],
+  });
+  const first = await service.dailyReport(actor, { filters: { reportDate: '2025-01-01' } });
+  const second = await service.dailyReport(actor, { filters: { reportDate: '2025-01-02' }, limit: 1 });
+  const secondPage = await service.dailyReport(actor, { filters: { reportDate: '2025-01-02' }, page: 2, limit: 1 });
+  const third = await service.dailyReport(actor, { filters: { reportDate: '2025-01-03' } });
+  assert.deepEqual(first.employees.map((row) => row.userId), [47]);
+  assert.deepEqual(third.employees.map((row) => row.userId), [56]);
+  assert.deepEqual(first.employees[0].targets.totalOrders, { target: 10, achieved: 2, remaining: 8, achievementPercentage: 20 });
+  assert.equal(first.employees[0].targets.orderAmount.target, 100);
+  assert.equal(first.employees[0].targets.totalVisits.achieved, 4);
+  assert.equal(first.employees[0].targets.newCustomers.achieved, 6);
+  assert.equal(second.summary.totalEmployees, 2);
+  assert.equal(second.charts.totalOrders.target, 40);
+  assert.equal(second.charts.totalOrders.achieved, 7);
+  assert.deepEqual(secondPage.charts, second.charts);
+  assert.equal(third.employees[0].targets.totalOrders.target, 30);
+  assert.equal(third.employees[0].targets.totalOrders.achieved, 5);
+  const history = await service.dailyHistory(actor, {
+    filters: { userId: 47, startDate: '2025-01-01', endDate: '2025-01-03' },
+  });
+  assert.deepEqual(history.dailyData.map((row) => row.reportDate), ['2025-01-01', '2025-01-02']);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [10, 20]);
+});
+
+test('monthly reports resolve mode, metrics and summaries independently for each Kolkata month', async () => {
+  const [jan, feb, mar] = ['2025-01-01', '2025-02-01', '2025-03-01'].map(kolkata);
+  const service = fixture({
+    settings: async () => ({ timeZone: 'America/New_York', dateFormat: 'YYYY-MM-DD', dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }),
+    targets: [{
+      id: 2, targetPeriod: 'MONTHLY', startDate: null, endDate: null,
+      startMonth: moment.tz('2024-12-01', 'America/Los_Angeles').unix(), endMonth: null,
+      timeZone: 'America/Los_Angeles', applicableToAllUsers: true,
+      totalOrders: 999, totalOrderAmount: 999, totalVisits: 999, totalNewCustomers: 999,
+    }],
+    revisions: [
+      revision(2, jan, feb, false, 10), revision(2, feb, mar, true, 20), revision(2, mar, null, false, 30),
+    ],
+    assignments: [
+      { targetId: 2, userId: 47, effectiveFrom: jan, effectiveTo: feb },
+      { targetId: 2, userId: 56, effectiveFrom: mar, effectiveTo: null },
+    ],
+    summaries: [
+      summary(47, jan, 2), summary(47, kolkata('2025-01-31'), 3),
+      summary(47, feb, 4), summary(56, feb, 5), summary(56, mar, 6),
+    ],
+  });
+  const january = await service.monthlyReport(actor, { filters: { reportMonth: '2025-01' } });
+  const february = await service.monthlyReport(actor, { filters: { reportMonth: '2025-02' }, limit: 1 });
+  const februaryPage2 = await service.monthlyReport(actor, { filters: { reportMonth: '2025-02' }, page: 2, limit: 1 });
+  const march = await service.monthlyReport(actor, { filters: { reportMonth: '2025-03' } });
+  assert.deepEqual(january.employees.map((row) => row.userId), [47]);
+  assert.equal(january.employees[0].targets.totalOrders.target, 10);
+  assert.equal(january.employees[0].targets.totalOrders.achieved, 5);
+  assert.equal(february.summary.totalEmployees, 2);
+  assert.equal(february.charts.totalOrders.target, 40);
+  assert.equal(february.charts.totalOrders.achieved, 9);
+  assert.deepEqual(februaryPage2.charts, february.charts);
+  assert.deepEqual(march.employees.map((row) => row.userId), [56]);
+  assert.equal(march.employees[0].targets.totalOrders.target, 30);
+  const history = await service.monthlyHistory(actor, {
+    filters: { userId: 47, startMonth: '2025-01', endMonth: '2025-03' },
+  });
+  assert.deepEqual(history.monthlyData.map((row) => row.reportMonth), ['Jan 2025', 'Feb 2025']);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [10, 20]);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.achieved), [5, 4]);
+});
+
+test('foreign-timezone effective instants are compared to Kolkata boundaries without conversion', async () => {
+  const start = moment.tz('2024-12-30', 'America/Los_Angeles').startOf('day').unix();
+  const change = moment.tz('2025-01-02', 'America/Los_Angeles').startOf('day').unix();
+  const service = fixture({
+    settings: async () => ({ timeZone: 'America/New_York', dateFormat: 'YYYY-MM-DD', dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }),
+    targets: [{
+      id: 1, targetPeriod: 'DAILY', startDate: start, endDate: null, startMonth: null, endMonth: null,
+      timeZone: 'America/Los_Angeles',
+    }],
+    revisions: [revision(1, start, change, true, 10), revision(1, change, null, false, 20)],
+    assignments: [{ targetId: 1, userId: 47, effectiveFrom: change, effectiveTo: null }],
+    summaries: [summary(47, kolkata('2025-01-02'), 2), summary(47, kolkata('2025-01-03'), 3)],
+  });
+  const before = await service.dailyReport(actor, { filters: { reportDate: '2025-01-02' } });
+  const after = await service.dailyReport(actor, { filters: { reportDate: '2025-01-03' } });
+  assert.equal(before.summary.totalEmployees, 2);
+  assert.equal(before.employees[0].targets.totalOrders.target, 10);
+  assert.equal(before.employees[0].targets.totalOrders.achieved, 2);
+  assert.deepEqual(after.employees.map((row) => row.userId), [47]);
+  assert.equal(after.employees[0].targets.totalOrders.target, 20);
+  assert.equal(after.employees[0].targets.totalOrders.achieved, 3);
+});
+
+test('foreign-timezone monthly changes take effect at the first subsequent Kolkata month boundary', async () => {
+  const start = moment.tz('2024-12-01', 'America/Los_Angeles').startOf('month').unix();
+  const change = moment.tz('2025-02-01', 'America/Los_Angeles').startOf('month').unix();
+  const service = fixture({
+    targets: [{
+      id: 1, targetPeriod: 'MONTHLY', startDate: null, endDate: null, startMonth: start, endMonth: null,
+      timeZone: 'America/Los_Angeles',
+    }],
+    revisions: [revision(1, start, change, true, 10), revision(1, change, null, false, 20)],
+    assignments: [{ targetId: 1, userId: 47, effectiveFrom: change, effectiveTo: null }],
+    summaries: [summary(47, kolkata('2025-02-01'), 2), summary(47, kolkata('2025-03-01'), 3)],
+  });
+  const february = await service.monthlyReport(actor, { filters: { reportMonth: '2025-02' } });
+  const march = await service.monthlyReport(actor, { filters: { reportMonth: '2025-03' } });
+  assert.equal(february.summary.totalEmployees, 2);
+  assert.equal(february.employees[0].targets.totalOrders.target, 10);
+  assert.equal(february.employees[0].targets.totalOrders.achieved, 2);
+  assert.deepEqual(march.employees.map((row) => row.userId), [47]);
+  assert.equal(march.employees[0].targets.totalOrders.target, 20);
+  assert.equal(march.employees[0].targets.totalOrders.achieved, 3);
+});
+
+test('history integrity errors do not fall back to live target values or unknown assignments', async () => {
+  const day = kolkata('2025-01-01');
+  const target = {
+    id: 1, targetPeriod: 'DAILY', startDate: day, endDate: null, startMonth: null, endMonth: null,
+    timeZone: 'Asia/Kolkata', applicableToAllUsers: true,
+    totalOrders: 99, totalOrderAmount: 99, totalVisits: 99, totalNewCustomers: 99,
+  };
+  const good = revision(1, day, null, false, 3);
+  const cases = [
+    { revisions: [] },
+    { revisions: [{ ...good, applicableToAllUsers: null }] },
+    { revisions: [{ ...good, totalOrders: null }] },
+    { revisions: [{ ...good, totalOrders: -1 }] },
+    { revisions: [good, { ...good, totalOrders: 7 }] },
+    { revisions: [{ ...good, isDeleted: 1 }] },
+    { revisions: [good], assignments: [] },
+    { revisions: [good], assignments: [{ targetId: 1, userId: 47, effectiveFrom: null, effectiveTo: null }] },
+    { revisions: [good], assignments: [
+      { targetId: 1, userId: 47, effectiveFrom: day, effectiveTo: null },
+      { targetId: 1, userId: 47, effectiveFrom: day, effectiveTo: null },
+    ] },
+    { revisions: [good], assignments: [{ targetId: 1, userId: 47, effectiveFrom: day, effectiveTo: null, isDeleted: 1 }] },
+  ];
+  for (const input of cases) {
+    await assert.rejects(fixture({ targets: [target], ...input }).dailyReport(actor, {
+      filters: { reportDate: '2025-01-01' },
+    }), (error) => error.statusCode === 409 && error.code === 'TARGET_HISTORY_INTEGRITY');
+  }
+});
+
+test('adjacent assignments resolve without overlap and deleted history is ignored', async () => {
+  const [first, second] = ['2025-01-01', '2025-01-02'].map(kolkata);
+  const target = {
+    id: 1, targetPeriod: 'DAILY', startDate: first, endDate: null, startMonth: null, endMonth: null,
+    timeZone: 'Asia/Kolkata', applicableToAllUsers: true,
+    totalOrders: 99, totalOrderAmount: 99, totalVisits: 99, totalNewCustomers: 99,
+  };
+  const service = fixture({
+    targets: [target], revisions: [revision(1, first, null, false, 5)],
+    assignments: [
+      { targetId: 1, userId: 47, effectiveFrom: first, effectiveTo: second },
+      { targetId: 1, userId: 47, effectiveFrom: second, effectiveTo: null },
+      { targetId: 1, userId: 47, effectiveFrom: first, effectiveTo: null, isDeleted: 1 },
+    ],
+  });
+  const report = await service.dailyReport(actor, { filters: { reportDate: '2025-01-02' } });
+  assert.deepEqual(report.employees.map((row) => row.userId), [47]);
+  assert.equal(report.employees[0].targets.totalOrders.target, 5);
+  assert.equal(report.employees[0].targets.totalOrders.achieved, 0);
+});
+
+test('all-user revisions do not infer eligibility from unknown legacy assignments', async () => {
+  const first = kolkata('2025-01-01');
+  const service = fixture({
+    targets: [{
+      id: 1, targetPeriod: 'DAILY', startDate: first, endDate: null, startMonth: null, endMonth: null,
+      timeZone: 'Asia/Kolkata',
+    }],
+    revisions: [revision(1, first, null, true, 5)],
+    assignments: [{ targetId: 1, userId: 47, effectiveFrom: null, effectiveTo: null }],
+  });
+  const report = await service.dailyReport(actor, { filters: { reportDate: '2025-01-01' } });
+  assert.deepEqual(report.employees.map((row) => row.userId), [47, 56]);
+});
+
+test('overlapping targets add their metrics and count achievements once', async () => {
+  const day1 = kolkata('2025-01-01');
+  const day2 = kolkata('2025-01-02');
+  const base = { targetPeriod: 'DAILY', endDate: null, startMonth: null, endMonth: null, timeZone: 'Asia/Kolkata' };
+  const service = fixture({
+    targets: [
+      { ...base, id: 1, startDate: day1 },
+      { ...base, id: 2, startDate: day2 },
+    ],
+    revisions: [revision(1, day1, null, true, 10), revision(2, day2, null, true, 20)],
+    summaries: [summary(47, day2, 3)],
+  });
+  const result = await service.dailyReport(actor, { filters: { reportDate: '2025-01-02', userId: 47 } });
+  assert.equal(result.employees[0].targets.totalOrders.target, 30);
+  assert.equal(result.employees[0].targets.totalOrders.achieved, 3);
+  assert.equal(result.charts.totalOrders.achieved, 3);
+});
+
+test('report queries are tenant-scoped, bounded, and use the read transaction', async (t) => {
+  const targetFind = t.mock.method(EmployeeTarget, 'findAll', async () => []);
+  const revisionFind = t.mock.method(EmployeeTargetRevision, 'findAll', async () => []);
+  const assignmentFind = t.mock.method(EmployeeTargetAssignment, 'findAll', async () => []);
+  const summaryFind = t.mock.method(UserDailySummary, 'findAll', async () => []);
+  const transaction = { marker: 'read' };
+  const repo = new TargetRepository();
+  await repo.findReportTargets(7, 'DAILY', 100, 200, transaction);
+  await repo.findReportRevisions(7, [1], 100, 200, transaction);
+  await repo.findReportAssignments(7, [1], 100, 200, transaction);
+  await repo.findReportSummaries(7, [47], 100, 200, transaction);
+  for (const mock of [targetFind, revisionFind, assignmentFind, summaryFind]) {
+    const options = mock.mock.calls[0].arguments[0];
+    assert.equal(options.where.hostId, 7);
+    assert.equal(options.where.isDeleted, 0);
+    assert.equal(options.transaction, transaction);
+  }
+  assert.equal(targetFind.mock.calls[0].arguments[0].where.startDate[Op.lt], 200);
+  assert.equal(revisionFind.mock.calls[0].arguments[0].where.effectiveFrom[Op.lt], 200);
+  assert.equal(summaryFind.mock.calls[0].arguments[0].where.reportDate[Op.gte], 100);
+});
+
+test('all four reports surface unresolved revision and assignment history', async () => {
+  const first = kolkata('2025-01-01');
+  for (const [method, period, filters] of [
+    ['dailyReport', 'DAILY', { reportDate: '2025-01-01' }],
+    ['dailyHistory', 'DAILY', { userId: 47, startDate: '2025-01-01', endDate: '2025-01-01' }],
+    ['monthlyReport', 'MONTHLY', { reportMonth: '2025-01' }],
+    ['monthlyHistory', 'MONTHLY', { userId: 47, startMonth: '2025-01', endMonth: '2025-01' }],
+  ]) {
+    const target = {
+      id: 1, targetPeriod: period, timeZone: 'Asia/Kolkata',
+      startDate: period === 'DAILY' ? first : null, endDate: null,
+      startMonth: period === 'MONTHLY' ? first : null, endMonth: null,
+    };
+    const selected = revision(1, first, null, false, 5);
+    for (const data of [
+      { revisions: [] },
+      { revisions: [selected, selected] },
+      { revisions: [selected], assignments: [] },
+      { revisions: [selected], assignments: [{ targetId: 1, userId: 47, effectiveFrom: null, effectiveTo: null }] },
+      { revisions: [selected], assignments: [
+        { targetId: 1, userId: 47, effectiveFrom: first, effectiveTo: null },
+        { targetId: 1, userId: 47, effectiveFrom: first, effectiveTo: null },
+      ] },
+    ]) {
+      await assert.rejects(fixture({ targets: [target], ...data })[method](actor, { filters }),
+        (error) => error.statusCode === 409 && error.code === 'TARGET_HISTORY_INTEGRITY');
+    }
+  }
+});
+
+test('daily history excludes a removed employee until a later reassignment', async () => {
+  const [day1, day2, day3] = ['2025-01-01', '2025-01-02', '2025-01-03'].map(kolkata);
+  const service = fixture({
+    targets: [{
+      id: 1, targetPeriod: 'DAILY', timeZone: 'Asia/Kolkata', startDate: day1, endDate: null,
+      startMonth: null, endMonth: null,
+    }],
+    revisions: [revision(1, day1, null, false, 5), { ...revision(1, day1, null, false, 50), isDeleted: 1 }],
+    assignments: [
+      { targetId: 1, userId: 47, effectiveFrom: day1, effectiveTo: day2 },
+      { targetId: 1, userId: 47, effectiveFrom: day3, effectiveTo: null },
+      { targetId: 1, userId: 56, effectiveFrom: day1, effectiveTo: null },
+    ],
+    summaries: [summary(47, day1, 1), summary(47, day2, 2), summary(47, day3, 3)],
+  });
+  const result = await service.dailyHistory(actor, {
+    filters: { userId: 47, startDate: '2025-01-01', endDate: '2025-01-03' },
+  });
+  assert.deepEqual(result.dailyData.map((row) => row.reportDate), ['2025-01-01', '2025-01-03']);
+  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [1, 3]);
+  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.target), [5, 5]);
+});
+
+test('monthly history spanning the future retains past and month-to-date summaries', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2025-02-10T12:00:00Z'));
+  const jan = kolkata('2025-01-01');
+  const service = fixture({
+    targets: [{
+      id: 1, targetPeriod: 'MONTHLY', timeZone: 'Asia/Kolkata', startDate: null, endDate: null,
+      startMonth: jan, endMonth: null,
+    }],
+    revisions: [revision(1, jan, null, true, 10)],
+    summaries: [
+      summary(47, jan, 1), summary(47, kolkata('2025-02-10'), 2),
+      summary(47, kolkata('2025-02-11'), 99), summary(47, kolkata('2025-03-01'), 99),
+    ],
+  });
+  const result = await service.monthlyHistory(actor, {
+    filters: { userId: 47, startMonth: '2025-01', endMonth: '2025-03' },
+  });
+  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [1, 2, 0]);
 });

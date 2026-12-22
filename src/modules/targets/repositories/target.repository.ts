@@ -2,6 +2,7 @@ import { Op, QueryTypes, Transaction, WhereOptions } from 'sequelize';
 import {
   EmployeeTarget,
   EmployeeTargetAssignment,
+  EmployeeTargetRevision,
   Team,
   TeamMember,
   User,
@@ -9,10 +10,28 @@ import {
   sequelize,
 } from '../../../models';
 import type { EmployeeTargetAttributes } from '../../../models/schemas/EmployeeTarget';
+import type { EmployeeTargetRevisionAttributes } from '../../../models/schemas/EmployeeTargetRevision';
+import { createConfiguredError } from '../../../shared/utils/error.util';
 
 const targetAttributes = ['id', 'name', 'targetPeriod', 'applicableToAllUsers', 'startDate', 'endDate',
   'startMonth', 'endMonth', 'timeZone', 'totalOrders', 'totalOrderAmount', 'totalVisits',
   'totalNewCustomers', 'createdAt', 'updatedAt'];
+
+function validateInterval(effectiveFrom: number, effectiveTo: number | null): void {
+  if (!Number.isSafeInteger(effectiveFrom) ||
+      (effectiveTo !== null && (!Number.isSafeInteger(effectiveTo) || effectiveTo <= effectiveFrom))) {
+    throw createConfiguredError('INVALID_TARGET_INTERVAL', 'Invalid target history interval', 400, 'VALIDATION_ERROR');
+  }
+}
+
+function overlapWhere(effectiveFrom: number, effectiveTo: number | null) {
+  return {
+    [Op.and]: [
+      { [Op.or]: [{ effectiveTo: null }, { effectiveTo: { [Op.gt]: effectiveFrom } }] },
+      ...(effectiveTo === null ? [] : [{ effectiveFrom: { [Op.lt]: effectiveTo } }]),
+    ],
+  };
+}
 
 export class TargetRepository {
   findReportTeam(hostId: number, teamId: number, transaction?: Transaction) {
@@ -23,7 +42,7 @@ export class TargetRepository {
     });
   }
 
-  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined) {
+  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined, transaction?: Transaction) {
     const membersPromise = teamId === undefined
       ? Promise.resolve<number[] | undefined>(undefined)
       : TeamMember.findAll({
@@ -31,6 +50,7 @@ export class TargetRepository {
           where: { hostId, teamId, isEnabled: 1 },
           order: [['userId', 'ASC']],
           raw: true,
+          transaction,
         }).then((rows) => rows.map((row) => Number(row.userId)).filter(Number.isSafeInteger));
     return membersPromise.then((teamUserIds) => {
       const allowedIds = teamUserIds === undefined
@@ -47,24 +67,53 @@ export class TargetRepository {
           ...(allowedIds ? { id: { [Op.in]: allowedIds } } : {}),
         },
         order: [['name', 'ASC'], ['id', 'ASC']],
+        transaction,
       });
     });
   }
 
-  findReportTargets(hostId: number, targetPeriod: 'DAILY' | 'MONTHLY', transaction?: Transaction) {
+  findReportTargets(hostId: number, targetPeriod: 'DAILY' | 'MONTHLY',
+    rangeStart: number, rangeEnd: number, transaction: Transaction) {
+    const startField = targetPeriod === 'DAILY' ? 'startDate' : 'startMonth';
+    const endField = targetPeriod === 'DAILY' ? 'endDate' : 'endMonth';
     return EmployeeTarget.findAll({
-      attributes: targetAttributes,
-      where: { hostId, targetPeriod, isDeleted: 0 },
+      attributes: ['id', 'startDate', 'endDate', 'startMonth', 'endMonth', 'timeZone'],
+      where: {
+        hostId, targetPeriod, isDeleted: 0,
+        [startField]: { [Op.lt]: rangeEnd },
+        [Op.or]: [{ [endField]: null }, { [endField]: { [Op.gte]: rangeStart } }],
+      },
       order: [['createdAt', 'ASC'], ['id', 'ASC']],
       transaction,
     });
   }
 
-  findReportAssignments(hostId: number, targetIds: number[], transaction?: Transaction) {
+  findReportRevisions(hostId: number, targetIds: number[], rangeStart: number, rangeEnd: number, transaction: Transaction) {
+    if (!targetIds.length) return Promise.resolve([]);
+    return EmployeeTargetRevision.findAll({
+      attributes: ['targetId', 'effectiveFrom', 'effectiveTo', 'applicableToAllUsers',
+        'totalOrders', 'totalOrderAmount', 'totalVisits', 'totalNewCustomers'],
+      where: {
+        hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0,
+        effectiveFrom: { [Op.lt]: rangeEnd },
+        [Op.or]: [{ effectiveTo: null }, { effectiveTo: { [Op.gt]: rangeStart } }],
+      },
+      order: [['targetId', 'ASC'], ['effectiveFrom', 'ASC']],
+      transaction,
+    });
+  }
+
+  findReportAssignments(hostId: number, targetIds: number[], rangeStart: number, rangeEnd: number, transaction: Transaction) {
     if (!targetIds.length) return Promise.resolve([]);
     return EmployeeTargetAssignment.findAll({
-      attributes: ['targetId', 'userId'],
-      where: { hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0 },
+      attributes: ['targetId', 'userId', 'effectiveFrom', 'effectiveTo'],
+      where: {
+        hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0,
+        [Op.and]: [
+          { [Op.or]: [{ effectiveFrom: null }, { effectiveFrom: { [Op.lt]: rangeEnd } }] },
+          { [Op.or]: [{ effectiveTo: null }, { effectiveTo: { [Op.gt]: rangeStart } }] },
+        ],
+      },
       order: [['targetId', 'ASC'], ['userId', 'ASC']],
       transaction,
     });
@@ -74,7 +123,8 @@ export class TargetRepository {
     hostId: number,
     userIds: number[],
     startReportDate: number,
-    endReportDateExclusive: number
+    endReportDateExclusive: number,
+    transaction?: Transaction
   ) {
     if (!userIds.length) return Promise.resolve([]);
     return UserDailySummary.findAll({
@@ -93,6 +143,7 @@ export class TargetRepository {
         isDeleted: 0,
       },
       order: [['userId', 'ASC'], ['reportDate', 'ASC']],
+      transaction,
     });
   }
 
@@ -117,9 +168,132 @@ export class TargetRepository {
     return EmployeeTarget.create(data, { transaction });
   }
 
-  createAssignments(hostId: number, targetId: number, userIds: number[], now: number, transaction: Transaction) {
+  async lockHistoryTarget(hostId: number, targetId: number, transaction: Transaction) {
+    const target = await EmployeeTarget.findOne({
+      attributes: targetAttributes,
+      where: { id: targetId, hostId, isDeleted: 0 },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!target) throw createConfiguredError('TARGET_NOT_FOUND', 'Target not found', 404, 'TARGET_NOT_FOUND');
+    return target;
+  }
+
+  findHistoryRevisions(hostId: number, targetId: number, transaction: Transaction) {
+    return EmployeeTargetRevision.findAll({
+      where: { hostId, targetId, isDeleted: 0 },
+      order: [['effectiveFrom', 'ASC'], ['id', 'ASC']],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+  }
+
+  findHistoryAssignments(hostId: number, targetId: number, transaction: Transaction) {
+    return EmployeeTargetAssignment.findAll({
+      where: { hostId, targetId, isDeleted: 0 },
+      order: [['userId', 'ASC'], ['effectiveFrom', 'ASC'], ['id', 'ASC']],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+  }
+
+  async updateRevision(
+    hostId: number,
+    targetId: number,
+    revisionId: number,
+    values: Partial<Pick<EmployeeTargetRevisionAttributes,
+      'effectiveFrom' | 'effectiveTo' | 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers' |
+      'applicableToAllUsers' | 'updatedAt' | 'isDeleted' | 'deletedAt'>>,
+    transaction: Transaction
+  ): Promise<void> {
+    const [affected] = await EmployeeTargetRevision.update(values, {
+      where: { hostId, targetId, id: revisionId, isDeleted: 0 }, transaction,
+    });
+    if (affected !== 1) throw new Error('Target revision update failed');
+  }
+
+  async updateAssignments(
+    hostId: number,
+    targetId: number,
+    assignmentIds: number[],
+    values: { effectiveFrom?: number; effectiveTo?: number; isDeleted?: number; deletedAt?: number; updatedAt: number },
+    transaction: Transaction
+  ): Promise<void> {
+    const [affected] = await EmployeeTargetAssignment.update(values, {
+      where: { hostId, targetId, id: { [Op.in]: assignmentIds }, isDeleted: 0 }, transaction,
+    });
+    if (affected !== assignmentIds.length) throw new Error('Target assignment update failed');
+  }
+
+  async updateTarget(
+    hostId: number,
+    targetId: number,
+    values: Partial<Pick<EmployeeTargetAttributes,
+      'name' | 'totalOrders' | 'totalOrderAmount' | 'totalVisits' | 'totalNewCustomers' |
+      'applicableToAllUsers' | 'startDate' | 'endDate' | 'startMonth' | 'endMonth' | 'updatedAt'>>,
+    transaction: Transaction
+  ): Promise<void> {
+    const [affected] = await EmployeeTarget.update(values, {
+      where: { hostId, id: targetId, isDeleted: 0 }, transaction,
+    });
+    if (affected !== 1) throw new Error('Target update failed');
+  }
+
+  async createRevision(
+    data: Omit<EmployeeTargetRevisionAttributes, 'id' | 'isDeleted' | 'deletedAt'>,
+    transaction: Transaction
+  ) {
+    validateInterval(data.effectiveFrom, data.effectiveTo);
+    await this.lockHistoryTarget(data.hostId, data.targetId, transaction);
+    const overlap = await EmployeeTargetRevision.findOne({
+      attributes: ['id'],
+      where: {
+        hostId: data.hostId, targetId: data.targetId, isDeleted: 0,
+        ...overlapWhere(data.effectiveFrom, data.effectiveTo),
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (overlap) {
+      throw createConfiguredError('TARGET_REVISION_OVERLAP', 'Target revision overlaps existing history', 409, 'TARGET_REVISION_OVERLAP');
+    }
+    return EmployeeTargetRevision.create(data, { transaction });
+  }
+
+  async createAssignments(
+    hostId: number,
+    targetId: number,
+    userIds: number[],
+    effectiveFrom: number,
+    effectiveTo: number | null,
+    now: number,
+    transaction: Transaction
+  ) {
+    validateInterval(effectiveFrom, effectiveTo);
+    if (!userIds.length || userIds.some((id) => !Number.isSafeInteger(id) || id <= 0) ||
+        new Set(userIds).size !== userIds.length) {
+      throw createConfiguredError('INVALID_TARGET_ASSIGNMENTS', 'Invalid target assignment users', 400, 'VALIDATION_ERROR');
+    }
+    await this.lockHistoryTarget(hostId, targetId, transaction);
+    const overlap = await EmployeeTargetAssignment.findOne({
+      attributes: ['id'],
+      where: {
+        hostId, targetId, userId: { [Op.in]: userIds }, isDeleted: 0,
+        [Op.or]: [
+          { effectiveFrom: null },
+          overlapWhere(effectiveFrom, effectiveTo),
+        ],
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (overlap) {
+      throw createConfiguredError('TARGET_ASSIGNMENT_OVERLAP', 'Target assignment overlaps existing or unknown history', 409, 'TARGET_ASSIGNMENT_OVERLAP');
+    }
     return EmployeeTargetAssignment.bulkCreate(
-      userIds.map((userId) => ({ hostId, targetId, userId, createdAt: now, updatedAt: now })),
+      userIds.map((userId) => ({
+        hostId, targetId, userId, effectiveFrom, effectiveTo, createdAt: now, updatedAt: now,
+      })),
       { transaction }
     );
   }
