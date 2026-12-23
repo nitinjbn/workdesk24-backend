@@ -1,3 +1,5 @@
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
 export interface ReportPaginationParams {
   page?: number;
   limit?: number;
@@ -6,6 +8,7 @@ export interface ReportPaginationParams {
 export interface ReportScope {
   hostId: number;
   requestUserId?: number;
+  userAccess: UserAccessScope;
 }
 
 export type ReportSortDirectionInput = 'ASC' | 'DESC' | 'asc' | 'desc';

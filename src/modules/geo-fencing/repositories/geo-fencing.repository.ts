@@ -3,6 +3,7 @@ import db, { AttendanceSite, sequelize, UserAttendanceSite } from '../../../mode
 import { ReportResponse } from '../types/geo-fencing.types';
 import baseReportHelper from '../helpers/base-report.helper';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class geoFencingRepository {
   async getAttendanceSites(params: {
@@ -10,10 +11,12 @@ export class geoFencingRepository {
     limit?: number;
     filter?: Record<string, unknown>;
     hostId: number;
+    userAccess: UserAccessScope;
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
   }): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder } = params;
+    const { page, limit, filter, hostId, sortBy, sortOrder, userAccess } = params;
+    const isScoped = userAccess.allowedUserIds !== null;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
     let order: any = [
       ['updatedAt', 'DESC'],
@@ -71,8 +74,8 @@ export class geoFencingRepository {
           ],
           model: UserAttendanceSite,
           as: 'siteUsers',
-          where: { isDeleted: 0 },
-          required: false,
+          where: applyUserAccessScope({ isDeleted: 0 }, userAccess, 'userId'),
+          required: isScoped,
           include: [
             {
               attributes: [],
@@ -91,6 +94,9 @@ export class geoFencingRepository {
     if (page && limit) {
       query.limit = limit;
       query.offset = offset;
+      if (isScoped) {
+        query.distinct = true;
+      }
 
       const { rows, count } = await AttendanceSite.findAndCountAll(query);
 

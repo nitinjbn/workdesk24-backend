@@ -1796,6 +1796,12 @@
                      "name":  "Admin Routes",
                      "item":  [
 {
+  "name": "Attendance Sites",
+  "item": [
+    {"name":"List Attendance Sites","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"hostId\": 1,\n  \"page\": 1,\n  \"limit\": 20,\n  \"filter\": {}\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/geo-fencing/getAttendanceSites","host":["{{BASE_URL}}"],"path":["api","v1","admin","geo-fencing","getAttendanceSites"]},"description":"Admins retain the existing unscoped site list. Team leaders see sites in their host assigned to at least one allowed user; siteUsers includes only allowed assignments. An empty scope returns an empty list. Filtering and pagination apply to the scoped sites."},"response":[]}
+  ]
+},
+{
   "name": "Beat Plans",
   "description": "Admins have host-wide access. Team leaders can manage only plans assigned to allowed users and can assign only allowed users; an empty scope returns an empty list, and inaccessible plans or assignees return 404. Changes that would reconcile scheduled visits outside the scope are rejected. CUSTOMER plans generate eligible visits; AREA plans never do. Create AREA with selectionType AREA and areaIds inside each schedule. Manage memberships through areas/add, areas/remove and areas/list. See docs/BEAT_PLAN_API.md and Beat_Plan.postman_collection.json for examples.",
   "item": [

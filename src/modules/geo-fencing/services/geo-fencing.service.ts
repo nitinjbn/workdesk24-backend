@@ -59,11 +59,14 @@ export class GeoFencingService {
     },
     scope: ReportScope
   ): Promise<{ attendanceSites: any[]; pagination?: any }> {
-    const { hostId, filter, page, limit } = payload;
+    const { filter, page, limit } = payload;
+    const { userAccess } = scope;
+    const hostId = userAccess.allowedUserIds === null ? payload.hostId : scope.hostId;
     const sorting = this.normalizeCommonSorting(payload);
 
     const report = await geoFencingRepository.getAttendanceSites({
       hostId,
+      userAccess,
       page,
       limit,
       filter,
