@@ -4807,6 +4807,7 @@
                                   },
                                   {
                                       "name":  "AI Insights",
+                                      "description":  "Admins see host-wide insight data. Team leaders see only allowed users across rankings, employee lists, metrics, and comparisons. Employee filters intersect with their allowed users; an empty scope returns empty lists or zero metrics where applicable. Category and question metadata are unchanged.",
                                       "item":  [
                                                    {
                                                        "name":  "Get Categories",
@@ -4889,8 +4890,18 @@
                                                                        "method":  "POST",
                                                                        "header":  [
                                                                                       {
+                                                                                          "key":  "Authorization",
+                                                                                          "value":  "Bearer {{ADMIN_TOKEN}}",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
                                                                                           "key":  "x-csrf-token",
-                                                                                          "value":  "{{ADMIN_TOKEN}}",
+                                                                                          "value":  "{{ADMIN_CSRF_TOKEN}}",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "Cookie",
+                                                                                          "value":  "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}",
                                                                                           "type":  "text"
                                                                                       },
                                                                                       {

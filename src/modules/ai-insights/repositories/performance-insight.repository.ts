@@ -39,7 +39,7 @@ export class PerformanceInsightRepository {
       isFieldAppUser: 1,
     };
 
-    if (employeeIds?.length) {
+    if (employeeIds !== undefined) {
       where.id = {
         [Op.in]: employeeIds,
       };
@@ -76,7 +76,7 @@ export class PerformanceInsightRepository {
       },
     };
 
-    if (employeeIds?.length) {
+    if (employeeIds !== undefined) {
       where.userId = { [Op.in]: employeeIds };
     }
 
@@ -109,7 +109,7 @@ export class PerformanceInsightRepository {
       },
     };
 
-    if (employeeIds?.length) {
+    if (employeeIds !== undefined) {
       where.userId = { [Op.in]: employeeIds };
     }
 
@@ -142,7 +142,7 @@ export class PerformanceInsightRepository {
       },
     };
 
-    if (employeeIds?.length) {
+    if (employeeIds !== undefined) {
       where.userId = { [Op.in]: employeeIds };
     }
 
@@ -176,7 +176,7 @@ export class PerformanceInsightRepository {
       },
     };
 
-    if (employeeIds?.length) {
+    if (employeeIds !== undefined) {
       where.userId = { [Op.in]: employeeIds };
     }
 

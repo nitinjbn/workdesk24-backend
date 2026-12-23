@@ -29,6 +29,7 @@ test('all AI Insights endpoints keep the original user and use the switched host
   const controller = new AiInsightsController(service);
   const req = {
     user: { id: 7, hostId: 41, isSuperAdmin: 1, isAdminUser: 0 },
+    context: { isAdminUser: false, isTeamLeader: false, allowedUsers: [] },
     authContext: { isSupportSession: true, switchSessionId: 'switch-id', originalHostId: 5, currentHostId: 41 },
     params: { insightId: 'attendance.earliest' },
     body: {
@@ -48,6 +49,7 @@ test('all AI Insights endpoints keep the original user and use the switched host
     assert.equal(payload.userId, 7);
     assert.equal(payload.isSupportSession, true);
   }
+  assert.deepEqual(calls[2][1].userAccess, { allowedUserIds: [] });
 });
 
 test('normal AI Insights access still requires a user record in the selected host', async (context) => {

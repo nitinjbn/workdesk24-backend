@@ -18,7 +18,7 @@ export class AttendanceInsightRepository {
       },
     };
 
-    if (params.employeeIds?.length) {
+    if (params.employeeIds !== undefined) {
       where.userId = { [Op.in]: params.employeeIds };
     }
 
@@ -169,7 +169,7 @@ export class AttendanceInsightRepository {
       },
     };
 
-    if (params.employeeIds?.length) {
+    if (params.employeeIds !== undefined) {
       attendanceWhere.userId = { [Op.in]: params.employeeIds };
     }
 
@@ -189,7 +189,7 @@ export class AttendanceInsightRepository {
       accountStatus: 'ACTIVE',
     };
 
-    if (params.employeeIds?.length) {
+    if (params.employeeIds !== undefined) {
       userWhere.id = { [Op.in]: params.employeeIds };
     }
 

@@ -18,7 +18,7 @@ export class PaymentInsightRepository {
 			},
 		};
 
-		if (params.employeeIds?.length) {
+		if (params.employeeIds !== undefined) {
 			where.userId = { [Op.in]: params.employeeIds };
 		}
 
@@ -48,7 +48,7 @@ export class PaymentInsightRepository {
 			},
 		};
 
-		if (params.employeeIds?.length) {
+		if (params.employeeIds !== undefined) {
 			paymentWhere.userId = { [Op.in]: params.employeeIds };
 		}
 

@@ -18,7 +18,7 @@ export class VisitInsightRepository {
 			},
 		};
 
-		if (params.employeeIds?.length) {
+		if (params.employeeIds !== undefined) {
 			where.userId = { [Op.in]: params.employeeIds };
 		}
 

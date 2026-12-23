@@ -3,6 +3,7 @@ import { AiInsightsService } from "../services/ai-insights.service";
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { executeAiInsightSchema, insightIdParamsSchema } from '../validators/ai-insights-validator';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class AiInsightsController {
   constructor(
@@ -115,6 +116,7 @@ export class AiInsightsController {
         hostId: req.user.hostId,
         userId: req.user.id,
         isSupportSession: req.authContext?.isSupportSession === true,
+        userAccess: resolveUserAccessScope(req.context),
         request: parsed.data
       });
 
