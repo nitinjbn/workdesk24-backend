@@ -1,4 +1,5 @@
 require('ts-node/register/transpile-only');
+process.env.JWT_SECRET = 'order-share-test-key';
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -254,4 +255,135 @@ test('PDF attachment filename uses the saved order number with a safe fallback',
     assert.equal(headers['Content-Disposition'], `attachment; filename="${expected}"`);
     assert.equal(response, pdf);
   }
+});
+
+test('admin report share enforces trusted user scope and preserves app ownership', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = require('../../src/models');
+  const memory = new DatabaseSync(':memory:');
+  t.after(() => memory.close());
+  memory.exec(`
+    CREATE TABLE orders (id INTEGER, hostId INTEGER, userId INTEGER, isDeleted INTEGER, orderNumber TEXT);
+    CREATE TABLE products (orderId INTEGER, hostId INTEGER, userId INTEGER, isDeleted INTEGER, productName TEXT);
+    INSERT INTO orders VALUES
+      (2,42,7,0,'ORD-2'), (3,42,8,0,'ORD-3'), (4,43,7,0,'ORD-4'), (5,42,7,1,'ORD-5');
+    INSERT INTO products VALUES
+      (2,42,7,0,'Allowed product'), (2,42,8,0,'Other product'),
+      (3,42,8,0,'Admin product');
+  `);
+  const generator = db.sequelize.getQueryInterface().queryGenerator;
+  t.mock.method(db.Order, 'findOne', async (query) => {
+    const where = generator.whereQuery(query.where);
+    const row = memory.prepare(`SELECT * FROM orders ${where}`).get();
+    if (!row) return null;
+    const productWhere = generator.whereQuery(query.include[0].where);
+    const products = memory.prepare(`SELECT * FROM products ${productWhere} AND orderId = ?`).all(row.id);
+    return {
+      orderNumber: row.orderNumber,
+      toJSON: () => ({ ...row, totalAmount: '0.00', products: products.map((product) => ({ ...product })) }),
+    };
+  });
+  t.mock.method(orderShareRepository, 'findTemplate', async () => null);
+  t.mock.method(hostSettings, 'getHostSettingsValues', async () => ({}));
+  const pdf = Buffer.from('%PDF-1.7');
+  const makePdf = t.mock.method(pdfService, 'generate', async () => pdf);
+  const adminRoutes = require('../../src/routes/v1/admin/reports.routes').default;
+  const handler = adminRoutes.stack.find((layer) => layer.route?.path === '/reports/orders/share').route.stack[0].handle;
+  const invoke = async (fn, request) => {
+    const response = {
+      headers: {},
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; },
+      setHeader(key, value) { this.headers[key] = value; },
+      send(body) { this.body = body; return this; },
+    };
+    let error;
+    await fn(request, response, (caught) => { error = caught; });
+    return { response, error };
+  };
+  const leader = {
+    user: { hostId: 42, id: 100 },
+    context: { isAdminUser: false, isTeamLeader: true, allowedUsers: [7] },
+    body: { orderId: 2, hostId: 43, userId: 8, userAccess: { allowedUserIds: null } },
+  };
+  const text = await invoke(handler, leader);
+  assert.equal(text.response.statusCode, 200);
+  assert.equal(text.response.body.data.format, 'TEXT');
+  assert.match(text.response.body.data.shareText, /Allowed product/);
+  assert.doesNotMatch(text.response.body.data.shareText, /Other product/);
+  for (const [orderId, context] of [
+    [3, leader.context], [4, leader.context], [5, leader.context],
+    [2, { ...leader.context, allowedUsers: [] }],
+  ]) {
+    const result = await invoke(handler, { ...leader, context, body: { orderId, format: 'PDF' } });
+    assert.equal(result.error.code, 'ORDER_NOT_FOUND');
+    assert.equal(result.error.statusCode, 404);
+  }
+  assert.equal(makePdf.mock.callCount(), 0);
+  const missingContext = await invoke(handler, { ...leader, context: undefined });
+  assert.equal(missingContext.error.code, 'ADMIN_ACCESS_CONTEXT_REQUIRED');
+  const invalid = await invoke(handler, { ...leader, body: { orderId: 0 } });
+  assert.equal(invalid.error.code, 'INVALID_ORDER_SHARE_REQUEST');
+  const admin = await invoke(handler, {
+    ...leader, context: { ...leader.context, isAdminUser: true }, body: { orderId: 3, format: 'PDF' },
+  });
+  assert.equal(admin.response.statusCode, 200);
+  assert.equal(admin.response.headers['Content-Type'], 'application/pdf');
+  assert.equal(admin.response.headers['Content-Disposition'], 'attachment; filename="ORD-3.pdf"');
+  assert.equal(admin.response.body, pdf);
+  const appAllowed = await invoke(orderShareController.share.bind(orderShareController), {
+    user: { hostId: 42, id: 7 }, body: { orderId: 2 },
+  });
+  assert.match(appAllowed.response.body.data.shareText, /Other product/);
+  const appDenied = await invoke(orderShareController.share.bind(orderShareController), {
+    user: { hostId: 42, id: 7 }, body: { orderId: 3 },
+  });
+  assert.equal(appDenied.error.code, 'ORDER_NOT_FOUND');
+});
+
+test('admin report share is mounted behind authentication, role, CSRF, and access context', async (t) => {
+  const express = require('express');
+  const cookieParser = require('cookie-parser');
+  const jwt = require('jsonwebtoken');
+  const { once } = require('node:events');
+  const users = require('../../src/modules/auth/repositories/user.repository').default;
+  const authService = require('../../src/modules/auth/services/auth.service').default;
+  const adminRoutes = require('../../src/routes/v1/admin').default;
+  const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
+  let teamLeader = 1;
+  t.mock.method(users, 'findById', async () => ({
+    id: 100, hostId: 42, isAdminUser: 0, isTeamLeader: teamLeader, accountStatus: 'ACTIVE',
+  }));
+  t.mock.method(authService, 'getDirectReportIds', async () => [7]);
+  const generate = t.mock.method(orderShareService, 'generate', async (params) => ({
+    format: 'TEXT', orderId: params.orderId, shareText: 'Test order', fileName: 'order.txt',
+  }));
+  const app = express();
+  app.use(express.json(), cookieParser());
+  app.use('/api/v1/admin', adminRoutes);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
+  const token = jwt.sign({ userId: 100, tokenType: 'access' }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const send = (headers) => fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/reports/orders/share`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ orderId: 2, userAccess: { allowedUserIds: null } }),
+  });
+  assert.equal((await send({})).status, 401);
+  const missingCsrf = await send({ Authorization: `Bearer ${token}` });
+  assert.equal(missingCsrf.status, 401);
+  assert.match((await missingCsrf.json()).message, /CSRF/);
+  const response = await send({
+    Authorization: `Bearer ${token}`, Cookie: `${getAdminCsrfCookieName()}=csrf`, 'x-csrf-token': 'csrf',
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, { orderId: 2, format: 'TEXT', shareText: 'Test order' });
+  assert.deepEqual(generate.mock.calls[0].arguments[0].userAccess, { allowedUserIds: [7] });
+  teamLeader = 0;
+  const forbidden = await send({
+    Authorization: `Bearer ${token}`, Cookie: `${getAdminCsrfCookieName()}=csrf`, 'x-csrf-token': 'csrf',
+  });
+  assert.equal(forbidden.status, 403);
+  assert.equal(generate.mock.callCount(), 1);
 });

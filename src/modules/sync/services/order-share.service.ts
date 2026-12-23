@@ -8,6 +8,7 @@ import type {
   OrderShareTemplateConfig,
 } from '../types/order-share.types';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export interface OrderShareResult {
   format: OrderShareFormat;
@@ -112,11 +113,13 @@ export class OrderShareService {
     userId: number;
     orderId: number;
     format: OrderShareFormat;
+    userAccess?: UserAccessScope;
   }): Promise<OrderShareResult> {
     const order = await orderShareRepository.findAuthorizedOrder(
       params.hostId,
       params.userId,
-      params.orderId
+      params.orderId,
+      params.userAccess
     );
     if (!order) {
       throw createConfiguredError(

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import reportController from '../../../modules/reporting/controllers/report.controller';
 import targetController from '../../../modules/targets/controllers/target.controller';
+import orderShareController from '../../../modules/sync/controllers/order-share.controller';
 
 const router = Router();
 
@@ -13,6 +14,7 @@ router.post(
 router.post('/reports/getAttendance', reportController.getAdminAttendance.bind(reportController));
 router.post('/reports/getVisits', reportController.getVisits.bind(reportController));
 router.post('/reports/getOrders', reportController.getOrders.bind(reportController));
+router.post('/reports/orders/share', orderShareController.shareAdmin.bind(orderShareController));
 router.post('/reports/getPayments', reportController.getPayments.bind(reportController));
 router.post('/reports/getFeedbacks', reportController.getFeedbacks.bind(reportController));
 router.post('/reports/getImages', reportController.getImages.bind(reportController));

@@ -41,6 +41,7 @@ const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/reports/getAttendance',
   '/reports/getVisits',
   '/reports/getOrders',
+  '/reports/orders/share',
   '/reports/getPayments',
   '/reports/getFeedbacks',
   '/reports/getImages',

@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { z } from 'zod';
 import type { AuthRequest } from '../../../shared/types/auth.types';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import orderShareService from '../services/order-share.service';
 
 const shareSchema = z.object({
@@ -14,6 +15,14 @@ const shareSchema = z.object({
 
 export class OrderShareController {
   async share(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    await this.shareOrder(req, res, next, false);
+  }
+
+  async shareAdmin(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    await this.shareOrder(req, res, next, true);
+  }
+
+  private async shareOrder(req: AuthRequest, res: Response, next: NextFunction, admin: boolean): Promise<void> {
     try {
       const hostId = Number(req.user?.hostId);
       const userId = Number(req.user?.id);
@@ -36,6 +45,7 @@ export class OrderShareController {
         userId,
         orderId: result.data.orderId,
         format: result.data.format,
+        ...(admin ? { userAccess: resolveUserAccessScope(req.context) } : {}),
       });
 
       if (share.format === 'PDF') {

@@ -2261,6 +2261,22 @@
                                                },
                                       "item":  [
                                                    {
+                                                       "name": "Share Order",
+                                                       "request": {
+                                                           "method": "POST",
+                                                           "header": [
+                                                               { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text" },
+                                                               { "key": "Content-Type", "value": "application/json" },
+                                                               { "key": "x-crf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text" },
+                                                               { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text" }
+                                                           ],
+                                                           "body": { "mode": "raw", "raw": "{\n  \"orderId\": 123,\n  \"format\": \"TEXT\"\n}" },
+                                                           "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/orders/share", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "orders", "share"] },
+                                                           "description": "Generate TEXT (default) or download a PDF for an order. Admins can access same-host orders; team leaders can access orders of allowed users only. Missing or inaccessible orders return 404. Authentication and host come from the session."
+                                                       },
+                                                       "response": []
+                                                   },
+                                                   {
                                                        "name":  "Get GPS History Report",
                                                        "request":  {
                                                                        "method":  "POST",

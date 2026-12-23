@@ -36,6 +36,17 @@ test('read-only support allows known POST query routes', () => {
   assert.equal(response.statusCode, 200);
 });
 
+test('read-only support allows generating order shares', () => {
+  const response = createResponse();
+  let continued = false;
+  requireSupportReadOnlyPolicy(
+    { path: '/reports/orders/share', authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' } },
+    response,
+    () => { continued = true; }
+  );
+  assert.equal(continued, true);
+});
+
 test('read-only support allows visit dashboard but not visit mutations', () => {
   for (const [path, allowed] of [
     ['/visits/dashboard', true], ['/visits/schedule', false], ['/visits/cancel', false],

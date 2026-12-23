@@ -1,18 +1,24 @@
 import { Customer, Order, OrderProduct, OrderShareTemplate } from '../../../models';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class OrderShareRepository {
   async findAuthorizedOrder(
     hostId: number,
     userId: number,
-    orderId: number
+    orderId: number,
+    userAccess?: UserAccessScope
   ): Promise<InstanceType<typeof Order> | null> {
     return Order.findOne({
-      where: { id: orderId, hostId, userId, isDeleted: 0 },
+      where: userAccess
+        ? applyUserAccessScope({ id: orderId, hostId, isDeleted: 0 }, userAccess, 'userId')
+        : { id: orderId, hostId, userId, isDeleted: 0 },
       include: [
         {
           model: OrderProduct,
           as: 'products',
-          where: { isDeleted: 0 },
+          where: userAccess && userAccess.allowedUserIds !== null
+            ? applyUserAccessScope({ hostId, isDeleted: 0 }, userAccess, 'userId')
+            : { isDeleted: 0 },
           required: false,
         },
         {
