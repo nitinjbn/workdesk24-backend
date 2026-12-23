@@ -20,6 +20,7 @@ export class TeamController {
           req.context?.isTeamLeader === true ||
           (req.authContext?.isSupportSession === true && Number(req.user?.isSuperAdmin) === 1),
         teamName: body.teamName,
+        teamLeaderId: body.teamLeaderId,
         isEnabled: body.isEnabled,
         teamId: body.teamId,
         userId: body.userId,

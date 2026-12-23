@@ -9,13 +9,17 @@ export class TeamRepository {
         hostId, isDeleted: 0,
         ...(search ? { teamName: { [Op.like]: `%${search}%` } } : {}),
       },
-      ...(userId === undefined ? {} : {
-        include: [{
+      include: [
+        ...(userId === undefined ? [] : [{
           model: TeamMember, as: 'members', attributes: [], required: true,
           where: { hostId, userId, isEnabled: 1 },
-        }],
-        distinct: true,
-      }),
+        }]),
+        {
+        model: User, as: 'teamLeader', attributes: ['id', 'name'], required: false,
+        where: { hostId },
+        },
+      ],
+      distinct: userId !== undefined,
       order: [['teamName', 'ASC'], ['id', 'ASC']],
       limit, offset: (page - 1) * limit,
     });
@@ -24,6 +28,10 @@ export class TeamRepository {
   find(hostId: number, teamId: number, transaction?: Transaction) {
     return Team.findOne({
       where: { id: teamId, hostId, isDeleted: 0 },
+      include: [{
+        model: User, as: 'teamLeader', attributes: ['id', 'name'], required: false,
+        where: { hostId },
+      }],
       transaction, lock: transaction ? transaction.LOCK.UPDATE : undefined,
     });
   }
@@ -80,6 +88,37 @@ export class TeamRepository {
 
   updateMember(member: InstanceType<typeof TeamMember>, isEnabled: number, transaction: Transaction) {
     return member.update({ isEnabled, updatedAt: Math.floor(Date.now() / 1000) }, { transaction });
+  }
+
+  async syncReportingManagers(
+    hostId: number,
+    previousUserIds: number[],
+    currentUserIds: number[],
+    previousLeaderId: number | null,
+    teamLeaderId: number | null,
+    transaction: Transaction
+  ): Promise<void> {
+    const updatedAt = Math.floor(Date.now() / 1000);
+    if (previousLeaderId !== null && previousUserIds.length) {
+      await User.update(
+        { reportingManagerId: null, updatedAt },
+        {
+          where: {
+            hostId, id: { [Op.in]: previousUserIds },
+            reportingManagerId: previousLeaderId, isDeleted: 0,
+          },
+          transaction,
+        }
+      );
+    }
+
+    const reportIds = currentUserIds.filter((userId) => userId !== teamLeaderId);
+    if (teamLeaderId !== null && reportIds.length) {
+      await User.update(
+        { reportingManagerId: teamLeaderId, updatedAt },
+        { where: { hostId, id: { [Op.in]: reportIds }, isDeleted: 0 }, transaction }
+      );
+    }
   }
 }
 

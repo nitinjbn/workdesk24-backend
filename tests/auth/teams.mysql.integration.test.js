@@ -24,15 +24,19 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       hostId: { type: Sequelize.BIGINT, allowNull: false },
       name: { type: Sequelize.STRING(100), allowNull: false },
       employeeCode: { type: Sequelize.STRING(20) },
+      reportingManagerId: { type: Sequelize.BIGINT },
       accountStatus: { type: Sequelize.STRING(20), defaultValue: 'ACTIVE' },
       isDeleted: { type: Sequelize.TINYINT, defaultValue: 0 },
       deletedAt: { type: Sequelize.BIGINT },
     });
     await db.query('INSERT INTO wd_hosts (id) VALUES (7), (8)');
-    await db.query("INSERT INTO wd_users (id, hostId, name) VALUES (22, 7, 'Local'), (23, 8, 'Foreign')");
+    await db.query("INSERT INTO wd_users (id, hostId, name) VALUES (22, 7, 'Local'), (23, 8, 'Foreign'), (24, 7, 'Local Two')");
     const migration = require('../../src/migrations/20261128090000-create-team-tables');
     await migration.up(qi, Sequelize);
     await migration.up(qi, Sequelize);
+    const teamLeaderMigration = require('../../src/migrations/20261223100000-add-team-leader-to-wd-teams');
+    await teamLeaderMigration.up(qi);
+    await teamLeaderMigration.up(qi);
 
     process.env.NODE_ENV = 'test';
     process.env.DB_HOST = '127.0.0.1';
@@ -50,11 +54,13 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       hostId: { type: Sequelize.BIGINT },
       name: { type: Sequelize.STRING(100) },
       employeeCode: { type: Sequelize.STRING(20) },
+      reportingManagerId: { type: Sequelize.BIGINT },
       accountStatus: { type: Sequelize.STRING(20) },
       isDeleted: { type: Sequelize.TINYINT },
       deletedAt: { type: Sequelize.BIGINT },
+      updatedAt: { type: Sequelize.BIGINT },
     }, { sequelize: db, tableName: 'wd_users', timestamps: false });
-    Team.associate({ Host: models.Host, TeamMember });
+    Team.associate({ Host: models.Host, TeamMember, User: models.User });
     TeamMember.associate({ Host: models.Host, Team, User: models.User });
     const { TeamRepository } = require('../../src/modules/auth/repositories/team.repository');
     const { TeamService } = require('../../src/modules/auth/services/team.service');
@@ -116,7 +122,7 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
     });
 
     await t.test('array membership mutations deduplicate, reactivate and roll back as one transaction', async () => {
-      await db.query("INSERT INTO wd_users (id,hostId,name) VALUES (24,7,'Local Two'),(26,7,'No membership')");
+      await db.query("INSERT INTO wd_users (id,hostId,name) VALUES (26,7,'No membership')");
       const batchTeamId = (await create('Batch Team')).team.id;
       const initial = (await add(batchTeamId, 22)).member;
       await service.removeMember({ ...scope, teamId: batchTeamId, userId: 22 });
@@ -144,6 +150,26 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
       assert.equal(outcomes.find((outcome) => outcome.status === 'rejected').reason.code, 'TEAM_MEMBER_EXISTS');
       assert.equal(await TeamMember.count({ where: { teamId: batchTeamId } }), 2);
+    });
+
+    await t.test('team leaders are returned and synchronize member reporting managers atomically', async () => {
+      const created = await service.create({
+        ...scope, teamName: 'Leader Sync', teamLeaderId: 22, members: [24],
+      });
+      const teamId = created.team.id;
+      assert.equal(Number(created.team.teamLeaderId), 22);
+      assert.equal(created.team.teamLeaderName, 'Local');
+      assert.equal(Number((await User.findByPk(24)).reportingManagerId), 22);
+      assert.equal((await service.list({ ...scope, search: 'Leader Sync' })).teams[0].teamLeaderName, 'Local');
+      assert.equal((await service.detail({ ...scope, teamId })).team.teamLeaderId, 22);
+
+      await service.update({ ...scope, teamId, members: [] });
+      assert.equal((await User.findByPk(24)).reportingManagerId, null);
+      await service.addMember({ ...scope, teamId, userId: 24 });
+      assert.equal(Number((await User.findByPk(24)).reportingManagerId), 22);
+      await service.update({ ...scope, teamId, teamLeaderId: null });
+      assert.equal((await User.findByPk(24)).reportingManagerId, null);
+      assert.equal((await service.detail({ ...scope, teamId })).team.teamLeaderName, null);
     });
 
     await t.test('team writes atomically replace memberships and team reads return active members', async () => {

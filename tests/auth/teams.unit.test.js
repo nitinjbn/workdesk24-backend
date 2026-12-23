@@ -26,14 +26,14 @@ function harness() {
   const teams = new Map();
   const members = new Map();
   const users = new Map([
-    [22, { id: 22, hostId: 7, name: 'Alice', employeeCode: 'E123', isDeleted: 0 }],
+    [22, { id: 22, hostId: 7, name: 'Alice', employeeCode: 'E123', isDeleted: 0, reportingManagerId: null }],
     [23, { id: 23, hostId: 8, name: 'Foreign User', isDeleted: 0 }],
-    [24, { id: 24, hostId: 7, name: 'Deleted User', isDeleted: 1 }],
+    [24, { id: 24, hostId: 7, name: 'Deleted User', isDeleted: 1, reportingManagerId: null }],
   ]);
   const transactions = [];
   let failWrite = false;
   const transactionFactory = async () => {
-    const snapshot = structuredClone({ teams: [...teams], members: [...members] });
+    const snapshot = structuredClone({ teams: [...teams], members: [...members], users: [...users] });
     const transaction = {
       committed: false, rolledBack: false,
       async commit() { this.committed = true; },
@@ -41,8 +41,10 @@ function harness() {
         this.rolledBack = true;
         teams.clear();
         members.clear();
+        users.clear();
         for (const [id, row] of snapshot.teams) teams.set(id, row);
         for (const [id, row] of snapshot.members) members.set(id, row);
+        for (const [id, row] of snapshot.users) users.set(id, row);
       },
     };
     transactions.push(transaction);
@@ -55,6 +57,12 @@ function harness() {
       throw new UniqueConstraintError({ errors: [] });
     }
   };
+  const buildTeam = (row) => {
+    const team = Team.build(row);
+    const leader = row.teamLeaderId == null ? null : users.get(Number(row.teamLeaderId));
+    team.setDataValue('teamLeader', leader && leader.hostId === row.hostId ? User.build(leader) : null);
+    return team;
+  };
   const memberWithUser = (row) => {
     const member = TeamMember.build(row);
     const user = users.get(row.userId);
@@ -63,14 +71,14 @@ function harness() {
   };
   const repository = {
     async create(data) {
-      const row = { id: teams.size + 1, isDeleted: 0, updatedAt: null, deletedAt: null, ...data };
+      const row = { id: teams.size + 1, isDeleted: 0, updatedAt: null, deletedAt: null, teamLeaderId: null, ...data };
       duplicateName(row);
       teams.set(row.id, row);
-      return Team.build(row);
+      return buildTeam(row);
     },
     async find(hostId, teamId) {
       const row = teams.get(teamId);
-      return row && row.hostId === hostId && !row.isDeleted ? Team.build(row) : null;
+      return row && row.hostId === hostId && !row.isDeleted ? buildTeam(row) : null;
     },
     async list(hostId, page, limit, search, userId) {
       const rows = [...teams.values()].filter((row) =>
@@ -79,7 +87,7 @@ function harness() {
         (userId === undefined || [...members.values()].some((member) =>
           member.hostId === hostId && member.teamId === row.id && member.userId === userId && member.isEnabled === 1)))
         .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.id - b.id);
-      return { rows: rows.slice((page - 1) * limit, page * limit).map((row) => Team.build(row)), count: rows.length };
+      return { rows: rows.slice((page - 1) * limit, page * limit).map(buildTeam), count: rows.length };
     },
     async update(team, data, transaction) {
       assert.ok(transactions.includes(transaction));
@@ -87,7 +95,7 @@ function harness() {
       duplicateName(row, team.id);
       teams.set(team.id, row);
       if (failWrite) throw new Error('Persistence failed');
-      return Team.build(row);
+      return buildTeam(row);
     },
     async findUser(hostId, userId) {
       const row = users.get(userId);
@@ -124,6 +132,23 @@ function harness() {
       if (failWrite) throw new Error('Persistence failed');
       return TeamMember.build(row);
     },
+    async syncReportingManagers(hostId, previousUserIds, currentUserIds, previousLeaderId, teamLeaderId, transaction) {
+      assert.ok(transactions.includes(transaction));
+      for (const userId of previousUserIds) {
+        const user = users.get(userId);
+        if (user?.hostId === hostId && user.reportingManagerId === previousLeaderId) {
+          user.reportingManagerId = null;
+        }
+      }
+      if (teamLeaderId !== null) {
+        for (const userId of currentUserIds) {
+          const user = users.get(userId);
+          if (user?.hostId === hostId && user.isDeleted === 0 && userId !== teamLeaderId) {
+            user.reportingManagerId = teamLeaderId;
+          }
+        }
+      }
+    },
   };
   const service = new TeamService(repository, transactionFactory);
   const create = (teamName = 'Telecallers', scope = admin) => service.create({ ...scope, teamName });
@@ -144,6 +169,42 @@ test('team creation trims names, defaults status, and lists searched/paginated h
   assert.deepEqual(list.pagination, { total: 2, page: 2, limit: 1, totalPages: 2 });
   assert.equal((await h.service.list({ ...admin, search: ' call ' })).teams.length, 1);
   assert.deepEqual((await h.service.list({ ...admin, search: 'missing' })).teams, []);
+});
+
+test('team leader is validated, returned by team reads, and synchronizes current member managers', async () => {
+  const h = harness();
+  h.users.set(25, { id: 25, hostId: 7, name: 'Bob', employeeCode: 'E456', isDeleted: 0, reportingManagerId: null });
+  const created = await h.service.create({
+    ...admin, teamName: 'Leader Team', teamLeaderId: 22, members: [22, 25],
+  });
+  const teamId = created.team.id;
+  assert.equal(created.team.teamLeaderId, 22);
+  assert.equal(created.team.teamLeaderName, 'Alice');
+  assert.equal(h.users.get(25).reportingManagerId, 22);
+  assert.equal(h.users.get(22).reportingManagerId, null);
+  assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderName, 'Alice');
+  assert.equal((await h.service.list(admin)).teams[0].teamLeaderId, 22);
+
+  h.users.get(25).reportingManagerId = 24;
+  await h.service.update({ ...admin, teamId, members: [22] });
+  assert.equal(h.users.get(25).reportingManagerId, 24);
+  await h.service.update({ ...admin, teamId, teamLeaderId: 25 });
+  assert.equal(h.users.get(22).reportingManagerId, 25);
+  assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderName, 'Bob');
+  await h.service.update({ ...admin, teamId, teamLeaderId: null });
+  assert.equal(h.users.get(22).reportingManagerId, null);
+  assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderId, null);
+
+  for (const teamLeaderId of [0, -1, 1.5, '22x', Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(h.service.update({ ...admin, teamId, teamLeaderId }), { code: 'VALIDATION_ERROR' });
+  }
+  await assert.rejects(h.service.create({ ...admin, teamName: 'Foreign Leader', teamLeaderId: 23 }), {
+    code: 'TEAM_LEADER_NOT_FOUND', statusCode: 404,
+  });
+  await assert.rejects(h.service.update({ ...admin, teamId, teamLeaderId: 24 }), {
+    code: 'TEAM_LEADER_NOT_FOUND', statusCode: 404,
+  });
+  assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderId, null);
 });
 
 test('team list filters active memberships before pagination while retaining all team members', async () => {
@@ -642,6 +703,10 @@ test('repository lookups and joins enforce host scope and mutations take transac
     assert.equal(options.where.hostId, 7);
     assert.equal(options.where.isDeleted, 0);
     assert.equal(options.where.teamName[Op.like], '%call%');
+    assert.equal(options.distinct, false);
+    assert.equal(options.include.length, 1);
+    assert.equal(options.include[0].as, 'teamLeader');
+    assert.deepEqual(options.include[0].attributes, ['id', 'name']);
     assert.equal(options.limit, 10);
     assert.equal(options.offset, 10);
   });
@@ -654,10 +719,28 @@ test('repository lookups and joins enforce host scope and mutations take transac
     assert.equal(options.include[0].required, true);
     assert.deepEqual(options.include[0].attributes, []);
     assert.deepEqual(options.include[0].where, { hostId: 7, userId: 22, isEnabled: 1 });
+    assert.equal(options.include[1].as, 'teamLeader');
     assert.equal(options.limit, 1);
     assert.equal(options.offset, 1);
   });
   await repository.list(7, 2, 1, undefined, 22);
+  const managerUpdates = [];
+  t.mock.method(User, 'update', async (values, options) => {
+    managerUpdates.push({ values, options });
+    return [1];
+  });
+  await repository.syncReportingManagers(7, [22, 23], [23, 24], 20, 30, transaction);
+  assert.equal(managerUpdates.length, 2);
+  assert.deepEqual(managerUpdates[0].values, { reportingManagerId: null, updatedAt: managerUpdates[0].values.updatedAt });
+  assert.deepEqual(managerUpdates[0].options.where, {
+    hostId: 7, id: { [Op.in]: [22, 23] }, reportingManagerId: 20, isDeleted: 0,
+  });
+  assert.deepEqual(managerUpdates[1].values, { reportingManagerId: 30, updatedAt: managerUpdates[1].values.updatedAt });
+  assert.deepEqual(managerUpdates[1].options.where, {
+    hostId: 7, id: { [Op.in]: [23, 24] }, isDeleted: 0,
+  });
+  assert.equal(managerUpdates[0].options.transaction, transaction);
+  assert.equal(managerUpdates[1].options.transaction, transaction);
 });
 
 test('controllers ignore client host/admin flags, honor switched context, and reject invalid bodies', async (t) => {
@@ -667,10 +750,11 @@ test('controllers ignore client host/admin flags, honor switched context, and re
   const response = { json(value) { this.body = value; } };
   const fail = (error) => { throw error; };
   await controller.create({
-    body: { teamName: 'Telecallers', hostId: 8, isAdmin: true },
+    body: { teamName: 'Telecallers', teamLeaderId: 22, hostId: 8, isAdmin: true },
     user: { hostId: 7, isAdminUser: 1 },
   }, response, fail);
   assert.equal(calls[0].hostId, 7);
+  assert.equal(calls[0].teamLeaderId, 22);
   assert.equal(response.body.success, true);
   assert.ok(response.body.message);
   await controller.create({

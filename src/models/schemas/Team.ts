@@ -1,9 +1,11 @@
 import { Model, ModelStatic, DataTypes, Sequelize, Optional } from 'sequelize';
+import type User from './User';
 
 export interface TeamAttributes {
   id: number;
   hostId: number;
   teamName: string;
+  teamLeaderId?: number | null;
   isEnabled: number;
   isDeleted: number;
   createdAt: number;
@@ -12,20 +14,23 @@ export interface TeamAttributes {
 }
 
 type TeamCreationAttributes = Optional<TeamAttributes,
-  'id' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>;
+  'id' | 'teamLeaderId' | 'isEnabled' | 'isDeleted' | 'updatedAt' | 'deletedAt'>;
 
 class Team extends Model<TeamAttributes, TeamCreationAttributes> implements TeamAttributes {
   public id!: number;
   public hostId!: number;
   public teamName!: string;
+  public teamLeaderId?: number | null;
   public isEnabled!: number;
   public isDeleted!: number;
   public createdAt!: number;
   public updatedAt?: number | null;
   public deletedAt?: number | null;
+  public teamLeader?: User | null;
 
   public static associate(models: Record<string, ModelStatic<Model>>): void {
     Team.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host' });
+    Team.belongsTo(models.User, { foreignKey: 'teamLeaderId', as: 'teamLeader' });
     Team.hasMany(models.TeamMember, { foreignKey: 'teamId', as: 'members' });
   }
 }
@@ -35,6 +40,7 @@ export function initTeam(sequelize: Sequelize): typeof Team {
     id: { type: DataTypes.BIGINT, autoIncrement: true, primaryKey: true },
     hostId: { type: DataTypes.BIGINT, allowNull: false },
     teamName: { type: DataTypes.STRING(100), allowNull: false },
+    teamLeaderId: { type: DataTypes.BIGINT, allowNull: true },
     isEnabled: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 1 },
     isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
     createdAt: { type: DataTypes.BIGINT, allowNull: false },

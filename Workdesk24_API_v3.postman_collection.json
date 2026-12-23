@@ -2097,7 +2097,7 @@
         },
         {
           "name": "Teams",
-          "description": "Phase 2: host-scoped functional teams and memberships only. Membership grants no assignment permission. Team and member createdAt/updatedAt responses use the authenticated host's timezone and datetime format, as in reports. Members arrays contain only id, userId, name, employeeCode, isEnabled, createdAt and updatedAt when available. Name or employeeCode can be null when unavailable. Scalar member mutation responses retain their existing fields, including numeric teamId. Team details omit isDeleted and deletedAt. All host IDs come from the authenticated admin or switched-session context. Read-only support permits only list/detail/member-list.",
+          "description": "Phase 2: host-scoped functional teams and memberships only. Membership grants no assignment permission. Teams support an optional teamLeaderId and return teamLeaderId/teamLeaderName in create, update, list and detail responses. Active team members report to the selected leader through wd_users.reportingManagerId; changing the leader updates current active members, and removed members are cleared only if they still report to the previous leader. Team and member createdAt/updatedAt responses use the authenticated host's timezone and datetime format, as in reports. Members arrays contain only id, userId, name, employeeCode, isEnabled, createdAt and updatedAt when available. Name or employeeCode can be null when unavailable. Scalar member mutation responses retain their existing fields, including numeric teamId. Team details omit isDeleted and deletedAt. All host IDs come from the authenticated admin or switched-session context. Read-only support permits only list/detail/member-list.",
           "item": [
             {
               "name": "Create Team",
@@ -2109,9 +2109,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"teamName\": \"Telecallers\",\n  \"isEnabled\": 1,\n  \"members\": [2, 3]\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"teamName\": \"Telecallers\",\n  \"teamLeaderId\": 47,\n  \"isEnabled\": 1,\n  \"members\": [47, 48]\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "create"] },
-                "description": "Trims a required 1-100 character name. isEnabled defaults to 1. Optional members is an array of positive user IDs (empty allowed); non-deleted same-host users are added atomically. Duplicate IDs are ignored. Non-deleted names are case-insensitively unique per host; duplicates return 409 TEAM_NAME_EXISTS. Returns { success, message, data: { team: { ..., members } } } with active member summaries."
+                "description": "Trims a required 1-100 character name. Optional teamLeaderId is a positive ID of a non-deleted user in this host; the leader need not be a member. isEnabled defaults to 1. Optional members is an array of positive user IDs (empty allowed); non-deleted same-host users are added atomically. Active members are assigned the leader as reportingManagerId, excluding the leader's own account. Duplicate IDs are ignored. Non-deleted names are case-insensitively unique per host; duplicates return 409 TEAM_NAME_EXISTS. Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, members } } } with active member summaries."
               },
               "response": []
             },
@@ -2127,7 +2127,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"search\": \"call\",\n  \"filters\": { \"userId\": 47 },\n  \"page\": 1,\n  \"limit\": 10\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "list"] },
-                "description": "Lists non-deleted teams for the authenticated host. Optional filters.userId is a positive integer that restricts results to teams where that user has an active membership. Each returned team still includes all its active member summaries. Optional search/page/limit; defaults 1/10, maximum limit 100. Returns { success, message, data: { teams, pagination: { total, page, limit, totalPages } } }."
+                "description": "Lists non-deleted teams for the authenticated host, including teamLeaderId and teamLeaderName. Optional filters.userId is a positive integer that restricts results to teams where that user has an active membership. Each returned team still includes all its active member summaries. Optional search/page/limit; defaults 1/10, maximum limit 100. Returns { success, message, data: { teams, pagination: { total, page, limit, totalPages } } }."
               },
               "response": []
             },
@@ -2143,7 +2143,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "detail"] },
-                "description": "Returns { success, message, data: { team: { ..., members } } }. Includes active member summaries; use members/list for disabled rows. Unknown/deleted/foreign-host teams return 404 TEAM_NOT_FOUND."
+                "description": "Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, members } } }. Includes active member summaries; use members/list for disabled rows. Unknown/deleted/foreign-host teams return 404 TEAM_NOT_FOUND."
               },
               "response": []
             },
@@ -2157,9 +2157,9 @@
                   { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
                   { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
                 ],
-                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"teamName\": \"Telecallers\",\n  \"isEnabled\": 0,\n  \"members\": [2, 3]\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"teamName\": \"Telecallers\",\n  \"teamLeaderId\": 47,\n  \"isEnabled\": 0,\n  \"members\": [47, 48]\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "update"] },
-                "description": "Updates teamName, isEnabled and/or members; at least one is required. If members is omitted, memberships are unchanged. If supplied, it replaces the active set: omitted members are disabled, disabled members are reactivated, and [] disables all. Duplicate user IDs are ignored; newly added or reactivated users must be non-deleted and belong to the host. Team and membership writes are atomic. Host cannot change. Flags must be numeric 0/1. Returns { success, message, data: { team: { ..., members } } } with active member summaries."
+                "description": "Updates teamName, teamLeaderId, isEnabled and/or members; at least one is required. Omit teamLeaderId to keep the current leader; set it to null to clear. A supplied leader must be a non-deleted user in this host and need not be a member. If members is omitted, memberships are unchanged. If supplied, it replaces the active set: omitted members are disabled, disabled members are reactivated, and [] disables all. Active members are assigned the selected leader as reportingManagerId, excluding the leader's own account. Removed members are cleared only if they still report to the previous leader. Duplicate user IDs are ignored; newly added or reactivated users must be non-deleted and belong to the host. Team, membership and reporting-manager writes are atomic. Host cannot change. Flags must be numeric 0/1. Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, members } } } with active member summaries."
               },
               "response": []
             },
