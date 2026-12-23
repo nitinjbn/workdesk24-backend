@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import geoFencingService from '../services/geo-fencing.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import GeoFencingValidator from '../helpers/geo-fencing.validator';
 
 export class GeoFencingController {
@@ -14,7 +15,7 @@ export class GeoFencingController {
 
       const result = await geoFencingService.getAttendanceSites(
         { hostId, filter, page, limit, sorting },
-        { hostId: req.user!.hostId }
+        { hostId: req.user!.hostId, userAccess: resolveUserAccessScope(req.context) }
       );
       res.json({
         success: true,
