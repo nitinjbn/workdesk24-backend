@@ -1418,6 +1418,7 @@ export class TargetService {
       isUserInAccessScope(userAccess, id)
     );
     const { page, limit, offset } = this.reportPagination(body);
+    const download = body.download === true;
     const result = await this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
       const users = await this.repo.findReportUsers(
@@ -1466,8 +1467,8 @@ export class TargetService {
       return {
         reportDate: reportDateText,
         summary: { totalEmployees: employeeRows.length },
-        pagination: reportPagination.buildPagination(employeeRows.length, page, limit),
-        employees: paged.map((row) => ({
+        ...(download ? {} : { pagination: reportPagination.buildPagination(employeeRows.length, page, limit) }),
+        employees: (download ? employeeRows : paged).map((row) => ({
           userId: row.userId,
           employeeName: row.employeeName,
           profileImage: row.profileImage,
@@ -1483,6 +1484,7 @@ export class TargetService {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
+    const download = body.download === true;
     const settings = await this.settings(actor.hostId);
     const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
@@ -1601,9 +1603,9 @@ export class TargetService {
         employeeName: employee.employeeName,
         filters: { startDate: filters.startDate, endDate: filters.endDate },
         summary: { totalTargetDays: dailyData.length },
-        pagination: reportPagination.buildPagination(dailyData.length, page, limit),
+        ...(download ? {} : { pagination: reportPagination.buildPagination(dailyData.length, page, limit) }),
         dailyData: formatDateTimeFieldsBySettings(
-          dailyData.slice(offset, offset + limit),
+          download ? dailyData : dailyData.slice(offset, offset + limit),
           reportSettings
         ),
         charts,
@@ -1634,6 +1636,7 @@ export class TargetService {
       isUserInAccessScope(userAccess, id)
     );
     const { page, limit, offset } = this.reportPagination(body);
+    const download = body.download === true;
     return this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
       const users = await this.repo.findReportUsers(
@@ -1703,8 +1706,8 @@ export class TargetService {
       return {
         reportMonth: filters.reportMonth,
         summary: { totalEmployees: employeeRows.length },
-        pagination: reportPagination.buildPagination(employeeRows.length, page, limit),
-        employees: paged.map((row) => ({
+        ...(download ? {} : { pagination: reportPagination.buildPagination(employeeRows.length, page, limit) }),
+        employees: (download ? employeeRows : paged).map((row) => ({
           userId: row.userId,
           employeeName: row.employeeName,
           profileImage: row.profileImage,
@@ -1719,6 +1722,7 @@ export class TargetService {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
+    const download = body.download === true;
     const settings = await this.settings(actor.hostId);
     const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
@@ -1854,9 +1858,9 @@ export class TargetService {
         employeeName: employee.employeeName,
         filters: { startMonth: filters.startMonth, endMonth: filters.endMonth },
         summary: { totalTargetMonths: monthlyData.length },
-        pagination: reportPagination.buildPagination(monthlyData.length, page, limit),
+        ...(download ? {} : { pagination: reportPagination.buildPagination(monthlyData.length, page, limit) }),
         monthlyData: formatDateTimeFieldsBySettings(
-          monthlyData.slice(offset, offset + limit),
+          download ? monthlyData : monthlyData.slice(offset, offset + limit),
           reportSettings
         ),
         charts,

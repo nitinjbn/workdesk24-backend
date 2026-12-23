@@ -563,6 +563,39 @@ test('history reports paginate rows while retaining complete summaries and chart
   }
 });
 
+test('download returns every row without pagination metadata in all four target reports', async () => {
+  const dayStart = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
+  const monthStart = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('month').unix();
+  const targetMetrics = {
+    applicableToAllUsers: true, endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
+    totalOrders: 10, totalOrderAmount: 100, totalVisits: 2, totalNewCustomers: 1,
+  };
+  const service = fixture({
+    users: [
+      { id: 47, name: 'Rahul', profileImageUrl: null },
+      { id: 56, name: 'Priya', profileImageUrl: null },
+    ],
+    targets: [
+      { ...targetMetrics, id: 1, targetPeriod: 'DAILY', startDate: dayStart, startMonth: null },
+      { ...targetMetrics, id: 2, targetPeriod: 'MONTHLY', startDate: null, startMonth: monthStart },
+    ],
+  });
+  const requests = [
+    ['dailyReport', 'employees', { reportDate: '2025-01-01' }, 2],
+    ['monthlyReport', 'employees', { reportMonth: '2025-01' }, 2],
+    ['dailyHistory', 'dailyData', { userId: 47, startDate: '2025-01-01', endDate: '2025-01-12' }, 12],
+    ['monthlyHistory', 'monthlyData', { userId: 47, startMonth: '2025-01', endMonth: '2025-12' }, 12],
+  ];
+
+  for (const [method, rowsKey, filters, totalRows] of requests) {
+    const result = await service[method](actor, {
+      filters, page: 2, limit: 1, download: true,
+    });
+    assert.equal(result[rowsKey].length, totalRows, method);
+    assert.equal(Object.hasOwn(result, 'pagination'), false, method);
+  }
+});
+
 test('empty history reports return shared empty pagination metadata', async () => {
   const service = fixture({ users: [{ id: 47, name: 'Rahul', profileImageUrl: null }] });
   for (const [method, key, filters] of [
