@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import visitPlanService from '../services/visit-plan.service';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class VisitPlanController {
   constructor(private readonly apiScope: 'app' | 'admin' = 'app') {}
@@ -16,9 +17,11 @@ export class VisitPlanController {
       id,
       hostId,
       isAdminUser: req.user?.isAdminUser,
+      isTeamLeader: req.context?.isTeamLeader === true,
       isFieldAppUser: req.user?.isFieldAppUser,
       isSuperAdmin: req.user?.isSuperAdmin,
       apiScope: this.apiScope,
+      userAccess: this.apiScope === 'admin' ? resolveUserAccessScope(req.context) : undefined,
     };
   }
 

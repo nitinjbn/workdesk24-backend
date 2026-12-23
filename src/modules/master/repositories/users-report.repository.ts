@@ -20,6 +20,7 @@ import {
 import baseReportHelper from '../helpers/base-report.helper';
 import { buildCommonReportOrder } from './user-scoped-report.helper';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
+import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type UserInstance = typeof User.prototype;
 
@@ -81,6 +82,7 @@ export interface GetUsersQuery {
   filter?: GetUsersFilter;
   sortBy: CommonReportSortBy;
   sortOrder: ReportSortDirection;
+  userAccess: UserAccessScope;
 }
 
 export class usersRepository {
@@ -253,7 +255,7 @@ export class usersRepository {
           [db.Sequelize.col('designations.name'), 'designation'],
         ],
       },
-      where,
+      where: applyUserAccessScope(where, params.userAccess, 'id'),
       include: [
         {
           attributes: ['settingName', 'settingValue', 'isEnabled'],

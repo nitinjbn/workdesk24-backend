@@ -949,7 +949,10 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   return { plans, permissions, permissionChecks, notifications, transaction, getState: () => state };
 }
 
-const assignmentAdmin = { id: 7, hostId: 1, isAdminUser: 1, isFieldAppUser: 0 };
+const assignmentAdmin = {
+  id: 7, hostId: 1, isAdminUser: 1, isFieldAppUser: 0, userAccess: { allowedUserIds: null },
+};
+const adminContext = { isAdminUser: true, isTeamLeader: false, allowedUsers: [] };
 const scheduleInput = {
   customerId: 125,
   customerLocalId: 'customer-125',
@@ -959,6 +962,55 @@ const scheduleInput = {
 
 const permissionActor = { id: 42, hostId: 1, isAdminUser: 0, isFieldAppUser: 1 };
 const moveInput = { visitId: 501, scheduledDate: '2026-11-28', remarks: 'Moved', idempotencyKey: 'move-key', expectedRevision: 0 };
+
+test('Admin visit writes enforce the leader scope for existing and new assignees', async (t) => {
+  const fixture = assignmentFixture(t);
+  const leader = { id: 7, hostId: 1, apiScope: 'admin', isTeamLeader: true, userAccess: { allowedUserIds: [43] } };
+  await assert.rejects(visitPlanService.schedule(leader, { ...scheduleInput, assignedUserId: 42 }), { statusCode: 403 });
+  assert.equal(fixture.getState().plans.length, 0);
+  await visitPlanService.schedule(leader, scheduleInput);
+  await assert.rejects(
+    visitPlanService.reschedule(leader, { ...moveInput, idempotencyKey: undefined, assignedUserId: 42 }),
+    { statusCode: 403 }
+  );
+  assert.equal(fixture.getState().plans[0].assignedUserId, 43);
+  const restricted = { ...leader, userAccess: { allowedUserIds: [42] } };
+  await assert.rejects(visitPlanService.details(restricted, { visitId: 501 }), { statusCode: 403 });
+  await assert.rejects(visitPlanService.cancel(restricted, { visitId: 501, remarks: 'Cancel' }), { statusCode: 403 });
+  await assert.rejects(
+    visitPlanService.reschedule(restricted, { ...moveInput, idempotencyKey: undefined, assignedUserId: 42 }),
+    { statusCode: 403 }
+  );
+  assert.equal(fixture.getState().plans[0].status, 'SCHEDULED');
+});
+
+test('Admin visit schedule retries cannot return a visit after its assignee leaves scope', async (t) => {
+  const fixture = assignmentFixture(t);
+  const body = { ...scheduleInput, idempotencyKey: 'visit-scope-retry' };
+  t.mock.method(fixture.plans, 'findIdempotent', async (_hostId, key, tx) => {
+    const plan = (tx ? tx.state : fixture.getState()).plans.find((item) => item.idempotencyKey === key);
+    return plan && { ...plan, toJSON: () => ({ ...plan }) };
+  });
+  const leader = { id: 7, hostId: 1, apiScope: 'admin', isTeamLeader: true, userAccess: { allowedUserIds: [43] } };
+  await visitPlanService.schedule(leader, body);
+  fixture.getState().plans[0].isDeleted = 0;
+  await assert.rejects(
+    visitPlanService.schedule({ ...leader, userAccess: { allowedUserIds: [] } }, body),
+    { statusCode: 403 }
+  );
+});
+
+test('Admin reschedule retries cannot expose a result for a removed assignee', async (t) => {
+  const fixture = assignmentFixture(t);
+  let operation;
+  t.mock.method(fixture.plans, 'findRescheduleOperation', async () => operation ?? null);
+  t.mock.method(fixture.plans, 'createRescheduleOperation', async (value) => { operation = value; });
+  const leader = { id: 7, hostId: 1, apiScope: 'admin', isTeamLeader: true, userAccess: { allowedUserIds: [43] } };
+  await visitPlanService.schedule(leader, scheduleInput);
+  await visitPlanService.reschedule(leader, moveInput);
+  operation.result = JSON.stringify({ ...JSON.parse(operation.result), assignedUserId: 42 });
+  await assert.rejects(visitPlanService.reschedule(leader, moveInput), { statusCode: 403 });
+});
 
 async function prepareMoveFixture(t, assignedUserId = 43, assignments) {
   const fixture = assignmentFixture(t, assignments);
@@ -1740,7 +1792,7 @@ test('Admin visit lists use optional nested filters and keep pagination top-leve
     for (const filters of [undefined, {}, { assignedUserId: 43, search: ' Store ', status: ['SCHEDULED'] }]) {
       let response;
       await handler({
-        user: assignmentAdmin,
+        user: assignmentAdmin, context: adminContext,
         body: { page: 2, limit: 5, assignedUserId: 99, search: 'Ignored', status: 'INVALID', filters },
       }, { json(payload) { response = payload; } }, (error) => { throw error; });
       const [hostId, where, page, limit] = query.mock.calls.at(-1).arguments;
@@ -1771,7 +1823,7 @@ test('Admin visit lists reject malformed filters before querying', async (t) => 
       { status: 42 }, { status: 'INVALID' }, { status: ['SCHEDULED', 'INVALID'] },
     ]) {
       let error;
-      await handler({ user: assignmentAdmin, body: { filters } }, {
+      await handler({ user: assignmentAdmin, context: adminContext, body: { filters } }, {
         json() { assert.fail('Invalid filters must not succeed'); },
       }, (caught) => { error = caught; });
       assert.equal(error?.statusCode, 400);
@@ -1789,7 +1841,7 @@ test('App visit lists retain top-level filtering and ignore nested filters', asy
     const handler = router.stack.find((layer) => layer.route?.path === path).route.stack[0].handle;
     for (const filters of [null, { assignedUserId: 99, search: 'Ignored', status: 'INVALID' }]) {
       await handler({
-        user: assignmentAdmin,
+        user: assignmentAdmin, context: adminContext,
         body: { assignedUserId: 43, search: ' Store ', status: 'SCHEDULED', filters },
       }, { json() {} }, (error) => { throw error; });
       const where = query.mock.calls.at(-1).arguments[1];
@@ -1811,7 +1863,7 @@ test('Admin overdue status narrows active visits without including completed or 
   const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
   for (const status of ['IN_PROGRESS', ['SCHEDULED', 'IN_PROGRESS'], 'COMPLETED', ['CANCELLED'], []]) {
     await handler({
-      user: assignmentAdmin, body: { filters: { status } },
+      user: assignmentAdmin, context: adminContext, body: { filters: { status } },
     }, { json() {} }, (error) => { throw error; });
     const where = query.mock.calls.at(-1).arguments[1];
     assert.deepEqual(where.status, { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] });
@@ -1845,7 +1897,7 @@ test('Admin plans filters statuses and labels while retaining the list response 
   const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: planRows, count: planRows.length }));
   let response;
   await handler({
-    user: assignmentAdmin,
+    user: assignmentAdmin, context: adminContext,
     body: { page: 1, limit: 10 },
   }, { json(payload) { response = payload; } }, (error) => { throw error; });
 
@@ -1863,7 +1915,7 @@ test('Admin plans filters statuses and labels while retaining the list response 
     [['PENDING', 'COMPLETED'], { [Op.in]: ['SCHEDULED', 'COMPLETED'] }],
   ]) {
     await handler({
-      user: assignmentAdmin,
+      user: assignmentAdmin, context: adminContext,
       body: { filters: { status, label: 'OVERDUE' } },
     }, { json() {} }, (error) => { throw error; });
     const where = query.mock.calls.at(-1).arguments[1];
@@ -1886,7 +1938,7 @@ test('Admin plans reject invalid status and label filters before querying', asyn
     { label: ['TODAY'] },
   ]) {
     let error;
-    await handler({ user: assignmentAdmin, body: { filters } }, {
+    await handler({ user: assignmentAdmin, context: adminContext, body: { filters } }, {
       json() { assert.fail('Invalid filters must not succeed'); },
     }, (caught) => { error = caught; });
     assert.equal(error?.statusCode, 400);
@@ -1902,7 +1954,7 @@ test('Admin plans TODAY filters the whole local day without restricting schedule
   const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
   t.mock.method(moment, 'now', () => Date.parse('2026-12-02T16:00:00+05:30'));
   const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
-  await handler({ user: assignmentAdmin, body: { filters: { label: 'TODAY' } } },
+  await handler({ user: assignmentAdmin, context: adminContext, body: { filters: { label: 'TODAY' } } },
     { json() {} }, (error) => { throw error; });
   assert.deepEqual(query.mock.calls[0].arguments[1][Op.and], [{
     scheduledDate: moment.tz('2026-12-02', 'YYYY-MM-DD', 'Asia/Kolkata').unix(),
@@ -1916,11 +1968,11 @@ test('Admin plans ALL status applies no status filter and preserves overdue sema
   const handler = router.stack.find((layer) => layer.route?.path === '/plans').route.stack[0].handle;
   const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
   for (const filters of [{ status: 'ALL' }, {}]) {
-    await handler({ user: assignmentAdmin, body: { filters } }, { json() {} }, (error) => { throw error; });
+    await handler({ user: assignmentAdmin, context: adminContext, body: { filters } }, { json() {} }, (error) => { throw error; });
   }
   assert.equal(query.mock.calls[0].arguments[1].status, undefined);
   assert.deepEqual(query.mock.calls[0].arguments[1], query.mock.calls[1].arguments[1]);
-  await handler({ user: assignmentAdmin, body: { filters: { status: 'ALL', label: 'OVERDUE' } } },
+  await handler({ user: assignmentAdmin, context: adminContext, body: { filters: { status: 'ALL', label: 'OVERDUE' } } },
     { json() {} }, (error) => { throw error; });
   assert.deepEqual(query.mock.calls[2].arguments[1].status, { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] });
 });
@@ -1936,7 +1988,7 @@ test('Admin plans ALL label applies no label filter and preserves status filteri
     { status: 'ALL', label: 'ALL' },
     {},
   ]) {
-    await handler({ user: assignmentAdmin, body: { filters } }, { json() {} }, (error) => { throw error; });
+    await handler({ user: assignmentAdmin, context: adminContext, body: { filters } }, { json() {} }, (error) => { throw error; });
   }
   assert.deepEqual(query.mock.calls[0].arguments[1], query.mock.calls[1].arguments[1]);
   assert.equal(query.mock.calls[0].arguments[1].status, 'SCHEDULED');
@@ -1952,7 +2004,7 @@ test('Admin plans filter by user, customer and inclusive host-local date bounds'
   t.mock.method(moment, 'now', () => Date.parse('2026-12-02T10:00:00+05:30'));
   const query = t.mock.method(fixture.plans, 'findAndCount', async () => ({ rows: [], count: 0 }));
   await handler({
-    user: assignmentAdmin,
+    user: assignmentAdmin, context: adminContext,
     body: {
       filters: {
         userId: 42,
@@ -1981,7 +2033,7 @@ test('Admin plans filter by user, customer and inclusive host-local date bounds'
     { userId: 42, assignedUserId: 43 },
   ]) {
     let error;
-    await handler({ user: assignmentAdmin, body: { filters } }, {
+    await handler({ user: assignmentAdmin, context: adminContext, body: { filters } }, {
       json() { assert.fail('Invalid filters must not succeed'); },
     }, (caught) => { error = caught; });
     assert.equal(error?.statusCode, 400);
@@ -2053,7 +2105,7 @@ test('Visit dashboard aggregates real SQL metrics, inclusive dates and the admin
   const router = require('../../src/routes/v1/admin/visits.routes').default;
   const handler = router.stack.find((layer) => layer.route?.path === '/dashboard').route.stack[0].handle;
   let response;
-  await handler({ user: fixture.user, body: fixture.body }, {
+  await handler({ user: fixture.user, context: adminContext, body: fixture.body }, {
     json(payload) { response = payload; },
   }, (error) => { throw error; });
   assert.deepEqual(response, {
@@ -2271,7 +2323,7 @@ test('Visit dashboard forwards database failures instead of returning empty succ
   const handler = router.stack.find((layer) => layer.route?.path === '/dashboard').route.stack[0].handle;
   let error;
   await handler({
-    user: assignmentAdmin,
+    user: assignmentAdmin, context: adminContext,
     body: { hostId: 1, filters: { startDate: '2026-12-01', endDate: '2026-12-31' } },
   }, { json() { assert.fail('Failed dashboard query must not succeed'); } }, (caught) => { error = caught; });
   assert.equal(error, failure);
@@ -2305,7 +2357,7 @@ test('Admin visit routes manage restricted customers without assigning the admin
       status(code) { responseStatus = code; return this; },
       json(data) { response = data; return this; },
     };
-    await handler({ user: admin, body }, res, (error) => { throw error; });
+    await handler({ user: admin, context: adminContext, body }, res, (error) => { throw error; });
     assert.equal(responseStatus, status, path);
     assert.equal(response.success, true, path);
     assert.equal(typeof response.message, 'string', path);

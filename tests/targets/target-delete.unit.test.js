@@ -61,10 +61,10 @@ test('soft-delete is host-scoped, preserves assignments, and removes target from
   assert.ok(row.deletedAt >= before && row.deletedAt <= after);
   assert.equal(row.updatedAt, row.deletedAt);
   assert.equal(db.prepare('SELECT isDeleted FROM wd_employee_target_assignments WHERE id = 1').get().isDeleted, 0);
-  assert.deepEqual((await service.list(actor, {})).targets.map((target) => target.id), [2]);
+  assert.deepEqual((await service.list(actor, {}, { allowedUserIds: null })).targets.map((target) => target.id), [2]);
   await assert.rejects(service.detail(actor, { targetId: 1 }), (error) => error.statusCode === 404);
   assert.deepEqual(await service.delete(actor, { targetId: 2 }), { targetId: 2 });
-  assert.deepEqual((await service.list(actor, {})).targets, []);
+  assert.deepEqual((await service.list(actor, {}, { allowedUserIds: null })).targets, []);
 });
 
 test('rejects invalid input and does not change missing, deleted or other-host targets', async (t) => {

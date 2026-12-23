@@ -16,6 +16,7 @@ export class TeamAssignmentRuleController {
       const data = await ruleService[action]({
         hostId: Number(req.user?.hostId),
         isAdmin: Number(req.user?.isAdminUser) === 1 ||
+          req.context?.isTeamLeader === true ||
           (req.authContext?.isSupportSession === true && Number(req.user?.isSuperAdmin) === 1),
         ruleId: body.ruleId,
         sourceTeamId: body.sourceTeamId,

@@ -3,18 +3,21 @@ import { AuthRequest } from '../../../shared/types/auth.types';
 import taskService from '../services/task.service';
 import { mediaDownloadError } from '../../../shared/utils/media-storage.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
-function identity(req: AuthRequest) {
+function identity(req: AuthRequest, apiScope: 'admin' | 'app') {
   return {
     hostId: req.user!.hostId,
     userId: req.user!.id,
     isAdmin:
       Number(req.user!.isAdminUser) === 1 ||
+      req.context?.isTeamLeader === true ||
       req.authContext?.isSupportSession === true,
+    userAccess: apiScope === 'admin' ? resolveUserAccessScope(req.context) : undefined,
   };
 }
 
-function hostScopedIdentity(req: AuthRequest) {
+function hostScopedIdentity(req: AuthRequest, apiScope: 'admin' | 'app') {
   const hostId: unknown = req.body?.hostId;
   if (
     (typeof hostId !== 'number' && typeof hostId !== 'string') ||
@@ -23,7 +26,7 @@ function hostScopedIdentity(req: AuthRequest) {
   ) {
     throw createConfiguredError('INVALID_HOST_ID', 'A valid positive integer hostId is required', 400, 'INVALID_HOST_ID');
   }
-  const authenticatedIdentity = identity(req);
+  const authenticatedIdentity = identity(req, apiScope);
   // Temporarily skip payload host matching; queries still use the authenticated host.
   // if (Number(hostId) !== Number(authenticatedIdentity.hostId)) {
   //   throw createConfiguredError('HOST_ACCESS_DENIED', 'hostId must match the authenticated host', 403, 'HOST_ACCESS_DENIED');
@@ -32,11 +35,12 @@ function hostScopedIdentity(req: AuthRequest) {
 }
 
 export class TaskController {
+  constructor(private readonly apiScope: 'admin' | 'app' = 'app') {}
   kanbanBoard = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       return this.respond(
         () => taskService.getKanbanBoard({
-        ...hostScopedIdentity(req),
+        ...hostScopedIdentity(req, this.apiScope),
         filters: req.body?.filters ?? req.body ?? {},
         sortBy: req.body?.sortBy,
         sortOrder: req.body?.sortOrder,
@@ -53,7 +57,7 @@ export class TaskController {
   dashboardStats = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       this.respond(
-        () => taskService.getDashboardStats(hostScopedIdentity(req)),
+        () => taskService.getDashboardStats(hostScopedIdentity(req, this.apiScope)),
         res,
         next,
         'Dashboard stats retrieved successfully'
@@ -78,7 +82,7 @@ export class TaskController {
 
   createTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.createTask({ ...req.body, ...identity(req) }),
+      () => taskService.createTask({ ...req.body, ...identity(req, this.apiScope) }),
       res,
       next,
       'Task created successfully'
@@ -86,7 +90,7 @@ export class TaskController {
 
   createTaskForApp = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.createTask({ ...req.body, ...identity(req) }, true),
+      () => taskService.createTask({ ...req.body, ...identity(req, this.apiScope) }, true),
       res,
       next,
       'Task created successfully'
@@ -101,7 +105,7 @@ export class TaskController {
   private createTaskWithAttachmentResponse(req: AuthRequest, res: Response, next: NextFunction, allowEmployee: boolean): Promise<void> {
     return this.respond(
       () => taskService.createTaskWithAttachment({
-        ...identity(req),
+        ...identity(req, this.apiScope),
         title: req.body.title,
         description: req.body.description,
         assignedToUserId: Number(req.body.assignedToUserId),
@@ -121,7 +125,7 @@ export class TaskController {
 
   getTasks = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.listTasks({ ...req.body, ...identity(req), filters: req.body.filters || req.body }),
+      () => taskService.listTasks({ ...req.body, ...identity(req, this.apiScope), filters: req.body.filters || req.body }),
       res,
       next,
       'Tasks retrieved successfully'
@@ -129,7 +133,7 @@ export class TaskController {
 
   getTaskDetails = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.getTaskDetails({ ...identity(req), taskId: req.body.taskId }),
+      () => taskService.getTaskDetails({ ...identity(req, this.apiScope), taskId: req.body.taskId }),
       res,
       next,
       'Task retrieved successfully'
@@ -137,7 +141,7 @@ export class TaskController {
 
   updateTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.updateTask({ ...req.body, ...identity(req) }),
+      () => taskService.updateTask({ ...req.body, ...identity(req, this.apiScope) }),
       res,
       next,
       'Task updated successfully'
@@ -145,7 +149,7 @@ export class TaskController {
 
   updateTaskForApp = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.updateTask({ ...req.body, ...identity(req) }, true),
+      () => taskService.updateTask({ ...req.body, ...identity(req, this.apiScope) }, true),
       res,
       next,
       'Task updated successfully'
@@ -154,7 +158,7 @@ export class TaskController {
   updateTags = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
       () => taskService.updateTags({
-        ...identity(req), hostId: Number(req.user!.hostId), taskId: req.body?.taskId, tagIds: req.body?.tagIds,
+        ...identity(req, this.apiScope), hostId: Number(req.user!.hostId), taskId: req.body?.taskId, tagIds: req.body?.tagIds,
       }),
       res,
       next,
@@ -163,7 +167,7 @@ export class TaskController {
 
   assignTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.assignTask({ ...req.body, ...identity(req) }),
+      () => taskService.assignTask({ ...req.body, ...identity(req, this.apiScope) }),
       res,
       next,
       'Task assignment updated successfully'
@@ -171,7 +175,7 @@ export class TaskController {
 
   assignTaskForApp = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.assignTask({ ...req.body, ...identity(req) }, true),
+      () => taskService.assignTask({ ...req.body, ...identity(req, this.apiScope) }, true),
       res,
       next,
       'Task assignment updated successfully'
@@ -179,7 +183,7 @@ export class TaskController {
 
   startTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.startTask({ ...identity(req), taskId: req.body.taskId }),
+      () => taskService.startTask({ ...identity(req, this.apiScope), taskId: req.body.taskId }),
       res,
       next,
       'Task started successfully'
@@ -187,7 +191,7 @@ export class TaskController {
 
   completeTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.completeTask({ ...identity(req), taskId: req.body.taskId, remarks: req.body.remarks }),
+      () => taskService.completeTask({ ...identity(req, this.apiScope), taskId: req.body.taskId, remarks: req.body.remarks }),
       res,
       next,
       'Task completed successfully'
@@ -196,7 +200,7 @@ export class TaskController {
   updateTaskStatus = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
       () => taskService.updateTaskStatus({
-        ...identity(req),
+        ...identity(req, this.apiScope),
         taskId: req.body.taskId,
         status: req.body.status,
         remarks: req.body.remarks,
@@ -208,7 +212,7 @@ export class TaskController {
 
   cancelTask = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.cancelTask({ ...identity(req), taskId: req.body.taskId, remarks: req.body.remarks }),
+      () => taskService.cancelTask({ ...identity(req, this.apiScope), taskId: req.body.taskId, remarks: req.body.remarks }),
       res,
       next,
       'Task cancelled successfully'
@@ -216,7 +220,7 @@ export class TaskController {
 
   getTaskActivity = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.listActivity({ ...identity(req), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
+      () => taskService.listActivity({ ...identity(req, this.apiScope), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
       res,
       next,
       'Task activity retrieved successfully'
@@ -224,7 +228,7 @@ export class TaskController {
 
   addTaskComment = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.addComment({ ...identity(req), taskId: req.body.taskId, comment: req.body.comment }),
+      () => taskService.addComment({ ...identity(req, this.apiScope), taskId: req.body.taskId, comment: req.body.comment }),
       res,
       next,
       'Task comment added successfully'
@@ -233,7 +237,7 @@ export class TaskController {
   addTaskCommentWithAttachment = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
       () => taskService.addTaskCommentWithAttachment({
-        ...identity(req),
+        ...identity(req, this.apiScope),
         taskId: Number(req.body.taskId),
         comment: req.body.comment,
         remarks: req.body.remarks,
@@ -246,7 +250,7 @@ export class TaskController {
 
   getTaskComments = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.listComments({ ...identity(req), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
+      () => taskService.listComments({ ...identity(req, this.apiScope), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
       res,
       next,
       'Task comments retrieved successfully'
@@ -255,7 +259,7 @@ export class TaskController {
   uploadTaskAttachment = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
       () => taskService.uploadAttachment({
-        ...identity(req),
+        ...identity(req, this.apiScope),
         taskId: Number(req.body.taskId),
         taskCommentId: req.body.taskCommentId === undefined ? undefined : Number(req.body.taskCommentId),
         remarks: req.body.remarks,
@@ -268,7 +272,7 @@ export class TaskController {
 
   getTaskAttachments = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.listAttachments({ ...identity(req), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
+      () => taskService.listAttachments({ ...identity(req, this.apiScope), taskId: req.body.taskId, page: req.body.page, limit: req.body.limit }),
       res,
       next,
       'Task attachments retrieved successfully'
@@ -276,7 +280,7 @@ export class TaskController {
 
   getTaskAttachment = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.getAttachment({ ...identity(req), taskId: req.body.taskId, attachmentId: req.body.attachmentId }),
+      () => taskService.getAttachment({ ...identity(req, this.apiScope), taskId: req.body.taskId, attachmentId: req.body.attachmentId }),
       res,
       next,
       'Task attachment retrieved successfully'
@@ -293,7 +297,7 @@ export class TaskController {
     };
     try {
       const { stream, fileName, fileType, extension } = await taskService.downloadAttachment({
-        ...identity(req), attachmentId: req.body?.attachmentId,
+        ...identity(req, this.apiScope), attachmentId: req.body?.attachmentId,
       }, abort.signal);
       if (abort.signal.aborted || res.destroyed) {
         stream.destroy();

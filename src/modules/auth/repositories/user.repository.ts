@@ -5,16 +5,36 @@ import { Op, Transaction, WhereOptions } from 'sequelize';
 import { UserOTP, UserAttendanceSite, AttendanceSite } from '../../../models';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import UserOTPDeliveries from '../../../models/schemas/UserOTPDeliveries';
+import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class UserRepository extends BaseRepository<typeof User.prototype> {
   constructor() {
     super(User as any);
   }
 
-  async getFieldUsers(hostId: number): Promise<Array<{ userId: number; name: string }>> {
+  async findDirectReportIds(hostId: number, reportingManagerId: number): Promise<number[]> {
+    const users = await User.findAll({
+      attributes: ['id'],
+      where: { hostId, reportingManagerId, isDeleted: 0 },
+    });
+
+    return users.map((user) => {
+      const id = Number(user.id);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error('Direct report has an invalid user ID');
+      }
+      return id;
+    });
+  }
+
+  async getFieldUsers(
+    hostId: number,
+    userAccess: UserAccessScope
+  ): Promise<Array<{ userId: number; name: string }>> {
+    const where = { hostId, isDeleted: 0, isFieldAppUser: 1 };
     const users = await User.findAll({
       attributes: ['id', 'name'],
-      where: { hostId, isDeleted: 0, isFieldAppUser: 1 },
+      where: applyUserAccessScope(where, userAccess, 'id'),
       order: [
         ['name', 'ASC'],
         ['id', 'ASC'],

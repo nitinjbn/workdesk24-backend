@@ -546,7 +546,7 @@
         },
         {
           "name": "Task Management",
-          "description": "Admin management operations use /api/v1/admin/tasks and the existing admin role/CSRF middleware. Employee operations use /api/v1/app/task. Task responses retain { success, message, data }. Creation requires taskCategoryId. Task list/detail/Kanban include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Historical disabled/deleted tag references remain readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow lists/Kanban without duplicate tasks or changed pagination. [] means no tag filter. Run docs/TASK_TAGS.sql manually before deploying the tag-enabled backend; do not also run its migration. See Task_Management.postman_collection.json for detailed examples.",
+          "description": "Admin management operations use /api/v1/admin/tasks and the existing admin role/CSRF middleware. Non-admin callers are restricted to tasks assigned to allowed users, including dashboard totals, category task counts, task operations and new assignees; an empty scope returns no task results. Tags and categories remain shared host-wide. Employee operations use /api/v1/app/task. Task responses retain { success, message, data }. Creation requires taskCategoryId. Task list/detail/Kanban include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Historical disabled/deleted tag references remain readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow lists/Kanban without duplicate tasks or changed pagination. [] means no tag filter. Run docs/TASK_TAGS.sql manually before deploying the tag-enabled backend; do not also run its migration. See Task_Management.postman_collection.json for detailed examples.",
           "item": [
             {
               "name": "Task Tags",
@@ -701,7 +701,7 @@
                     "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }],
                     "body": { "mode": "raw", "raw": "{\n  \"taskCategoryId\": 1\n}" },
                     "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-categories/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-categories", "detail"] },
-                    "description": "Returns data.category including taskCount (all associated tasks). Deleted/missing/cross-host IDs return 404."
+                    "description": "Returns data.category including taskCount (associated tasks visible to the caller). Deleted/missing/cross-host IDs return 404."
                   },
                   "response": []
                 },
@@ -741,7 +741,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"hostId\": 7,\n  \"filters\": {\n    \"assignedToUserId\": [\n      47,\n      48\n    ],\n    \"status\": \"COMPLETED\",\n    \"priority\": \"HIGH\",\n    \"search\": \"proposal\",\n    \"completedDate\": \"23/10/2026\",\n    \"dueDate\": \"22/10/2026\",\n    \"overdueOnly\": false\n  },\n  \"sortBy\": \"createdAt\",\n  \"sortOrder\": \"DESC\"\n}", "options": { "raw": { "language": "json" } } },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/kanban-board", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "kanban-board"] },
-                "description": "Returns { status: 'success', timestamp: 'YYYY-MM-DD hh:mm A', data: { columns } }. Same optional filters and sorting as getTasks: assignedToUserId (employee), search (task number OR title), status (database enum), priority, createdByUserId, customerId, visitId, dueDate, completedDate, dueFrom/dueTo and overdueOnly. Nested filters take precedence over top-level filters. Use { hostId: 7 } for all tasks in host 7. All matching tasks are returned without pagination, with four fixed columns TODO/IN_PROGRESS/COMPLETED/OVERDUE and taskCount equal to tasks.length. Deleted/CANCELLED tasks are excluded. Overdue pending/in-progress tasks (dueAt < current Unix second) appear only in OVERDUE, not TODO/IN_PROGRESS. Cards preserve database status and the full getTasks fields/user associations. Card dates use host formats; top-level timestamp uses the host timezone and fixed format above. Empty columns remain present with tasks: []. See Task_Management.postman_collection.json for detailed rules and response assertions. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400. Required top-level hostId must be a positive safe integer (or digit-only numeric string). Payload/authenticated host matching is temporarily disabled; a different valid payload hostId is accepted but does not change the query scope. Missing/invalid hostId returns HTTP 400 INVALID_HOST_ID. Queries always use the authenticated host, never an untrusted payload scope."
+                "description": "Returns { status: 'success', timestamp: 'YYYY-MM-DD hh:mm A', data: { columns } }. Same optional filters and sorting as getTasks: assignedToUserId (employee), search (task number OR title), status (database enum), priority, createdByUserId, customerId, visitId, dueDate, completedDate, dueFrom/dueTo and overdueOnly. Nested filters take precedence over top-level filters. Use { hostId: 7 } for all visible tasks in host 7. All matching tasks are returned without pagination, with four fixed columns TODO/IN_PROGRESS/COMPLETED/OVERDUE and taskCount equal to tasks.length. Deleted/CANCELLED tasks are excluded. Overdue pending/in-progress tasks (dueAt < current Unix second) appear only in OVERDUE, not TODO/IN_PROGRESS. Cards preserve database status and the full getTasks fields/user associations. Card dates use host formats; top-level timestamp uses the host timezone and fixed format above. Empty columns remain present with tasks: []. See Task_Management.postman_collection.json for detailed rules and response assertions. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400. Required top-level hostId must be a positive safe integer (or digit-only numeric string). Payload/authenticated host matching is temporarily disabled; a different valid payload hostId is accepted but does not change the query scope. Missing/invalid hostId returns HTTP 400 INVALID_HOST_ID. Queries always use the authenticated host, never an untrusted payload scope."
               },
               "response": []
             },
@@ -1685,7 +1685,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"targetPeriod\": \"DAILY\",\n    \"search\": \"\",\n    \"userId\": null,\n    \"startDate\": \"\",\n    \"endDate\": \"\",\n    \"startMonth\": \"\",\n    \"endMonth\": \"\"\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "list"] },
-                "description": "Lists non-deleted targets for the authenticated host. All filters are optional; omit targetPeriod for both periods. Explicit userIds and employee filtering use unique non-deleted assignments effective at the request time; unknown starts are excluded. Employee filtering also includes all-user targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+                "description": "Lists non-deleted targets for the authenticated host. Admins see all targets; team leaders see targets assigned to allowed users and, when they have at least one allowed user, all-user targets. Explicit userIds contain only allowed users for team leaders. An empty allowed-user scope or an employee filter outside that scope returns no targets. All filters are optional; omit targetPeriod for both periods. Explicit userIds and employee filtering use unique non-deleted assignments effective at the request time; unknown starts are excluded. Employee filtering also includes all-user targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
               },
               "response": [
                 {
@@ -1749,7 +1749,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargets"] },
-                "description": "Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
+                "description": "Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
               },
               "response": []
             },
@@ -1765,7 +1765,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargetsHistory"] },
-                "description": "Returns paginated revision-aware daily history for one authenticated-host employee. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+                "description": "Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware daily history for one authenticated-host employee. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             },
@@ -1781,7 +1781,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargets"] },
-                "description": "Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
+                "description": "Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
               },
               "response": []
             },
@@ -1797,7 +1797,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargetsHistory"] },
-                "description": "Returns paginated revision-aware month-wise history for one authenticated-host employee. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+                "description": "Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware month-wise history for one authenticated-host employee. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             }
@@ -1833,7 +1833,7 @@
         },
 {
   "name": "Beat Plans",
-  "description": "CUSTOMER plans generate eligible visits; AREA plans never do. Create AREA with selectionType AREA and areaIds inside each schedule. Manage memberships through areas/add, areas/remove and areas/list. See docs/BEAT_PLAN_API.md and Beat_Plan.postman_collection.json for examples.",
+  "description": "Admins have host-wide access. Team leaders can manage only plans assigned to allowed users and can assign only allowed users; an empty scope returns an empty list, and inaccessible plans or assignees return 404. Changes that would reconcile scheduled visits outside the scope are rejected. CUSTOMER plans generate eligible visits; AREA plans never do. Create AREA with selectionType AREA and areaIds inside each schedule. Manage memberships through areas/add, areas/remove and areas/list. See docs/BEAT_PLAN_API.md and Beat_Plan.postman_collection.json for examples.",
   "item": [
     {"name":"Create Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [\n        125\n      ]\n    }\n  ]\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/create","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","create"]}},"response":[]},
     {"name":"List Beat Plans","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/list","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","list"]},"description":"Each plan includes scheduleCount for non-deleted schedules, including disabled ones; use detail for schedules. assignedUserName is the assignee's name, or null if unavailable. createdBy contains the creator's name, or null if unavailable. createdAt and updatedAt use the host's current timezone and date-time format."},"response":[]},
@@ -1856,7 +1856,7 @@
 },
         {
           "name": "Visit Plans",
-          "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions. In today, upcoming, overdue and details responses, scheduledDate is a Unix timestamp in seconds and scheduledDateFormatted uses the visit's effective timezone. Generated rows include their Beat Plan snapshot as timeZone; hostTimeZone remains the host timezone.",
+          "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Non-admin callers can access only visits assigned to their allowed users; scheduling and reassignment also require an allowed assignee. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions. In today, upcoming, overdue and details responses, scheduledDate is a Unix timestamp in seconds and scheduledDateFormatted uses the visit's effective timezone. Generated rows include their Beat Plan snapshot as timeZone; hostTimeZone remains the host timezone.",
           "item": [
             {
               "name": "Visit Dashboard",
@@ -2318,7 +2318,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "users", "getAllUsers"]
                 },
-                "description": "Returns all non-deleted field-app users for the authenticated admin's host, including inactive users. Each entry contains userId and name, ordered by name ASC and userId ASC for ties. No pagination or filters; request fields cannot change host scope or results. Empty results return data.users: []. Available to read-only support sessions."
+                "description": "Returns non-deleted field-app users for the authenticated host, including inactive users. Admins see all users; non-admin team leaders and support sessions see only their server-generated allowed users. Each entry contains userId and name, ordered by name ASC and userId ASC for ties. No pagination or filters; request fields cannot change host scope or results. Empty results return data.users: []. Available to read-only support sessions."
               },
               "response": [
                 {
@@ -2643,7 +2643,7 @@
         },
         {
           "name": "Reports",
-          "description": "Admin reporting APIs",
+          "description": "Admin reporting APIs. Team leaders see only allowed users; admin users remain unrestricted. Empty scopes produce empty lists or zero totals, while single-employee GPS and target history reports return USER_NOT_FOUND for users outside the scope.",
           "item": [
             {
               "name": "Employee Performance Report",
@@ -2652,7 +2652,7 @@
                 "header": [
                   {
                     "key": "Authorization",
-                    "value": "Bearer {{TOKEN}}",
+                    "value": "Bearer {{ADMIN_TOKEN}}",
                     "type": "text"
                   },
                   {
@@ -2664,6 +2664,10 @@
                     "key": "Content-Type",
                     "value": "application/json",
                     "type": "text"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"
                   }
                 ],
                 "body": {
@@ -2714,7 +2718,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "dashboard", "overview"]
                 },
-                "description": "Get aggregated admin dashboard overview"
+                "description": "Get aggregated admin dashboard overview. Admins see host-wide data; team leaders see only their allowed users across KPIs, trends, performance and activity. Employee and team filters intersect with this scope. An empty scope returns zero counts and empty performance and activity lists."
               },
               "response": []
             },

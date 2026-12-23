@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import dashboardService from '../services/dashboard.service';
 import type { DashboardOverviewRequest } from '../types/dashboard.types';
 import { dashboardOverviewSchema } from '../validators/dashboard.validator';
@@ -26,6 +27,7 @@ export class DashboardController {
       const result = await dashboardService.getOverview({
         hostId: req.user.hostId,
         requestUserId: req.user.id,
+        userAccess: resolveUserAccessScope(req.context),
         request: parsed.data as DashboardOverviewRequest,
       });
 

@@ -11,6 +11,11 @@ import {
 } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import {
+  applyUserAccessScope,
+  assertUserInAccessScope,
+  type UserAccessScope,
+} from '../../../shared/utils/user-access-scope.util';
 import beatPlanRepository, { BeatPlanRepository } from '../repositories/beat-plan.repository';
 import generationService, { BeatPlanGenerationService } from './beat-plan-generation.service';
 import reconciliationService, {
@@ -38,12 +43,16 @@ import type {
 } from '../types/applicable-beat-plan.types';
 import type { GeoJSONPolygon } from '../../../shared/types/geojson.types';
 
-export interface BeatActor {
+interface BeatActorBase {
   id: number;
   hostId: number;
-  scope: 'admin' | 'app';
   isAdmin: boolean;
 }
+
+export type BeatActor = BeatActorBase & (
+  | { scope: 'admin'; userAccess: UserAccessScope }
+  | { scope: 'app' }
+);
 
 type Body = Record<string, unknown>;
 type RadiusArea = ValidPoint & { radiusMeters: number };
@@ -276,6 +285,14 @@ export class BeatPlanService {
     if ((write && actor.scope !== 'admin') || (actor.scope === 'admin' && !actor.isAdmin)) {
       throw fail('Admin access required', 403);
     }
+    if (actor.scope === 'admin' && !actor.userAccess) {
+      throw createConfiguredError(
+        'ADMIN_ACCESS_CONTEXT_REQUIRED',
+        'Valid admin access context is required',
+        500,
+        'ADMIN_ACCESS_CONTEXT_REQUIRED'
+      );
+    }
   }
 
   private async plan(actor: BeatActor, beatPlanId: unknown, transaction?: Transaction) {
@@ -283,7 +300,8 @@ export class BeatPlanService {
       actor.hostId,
       id(beatPlanId, 'beatPlanId'),
       actor.scope === 'app' ? actor.id : undefined,
-      transaction
+      transaction,
+      actor.scope === 'admin' ? actor.userAccess : undefined
     );
     if (!plan) throw fail('Beat Plan not found', 404);
     return plan;
@@ -392,6 +410,20 @@ export class BeatPlanService {
       if (plan.status === 'CANCELLED') throw fail('Cancelled Beat Plans cannot be changed', 409);
       return work(plan, transaction);
     });
+  }
+
+  private async lockReconciliationVisits(
+    actor: BeatActor,
+    plan: BeatPlan,
+    transaction: Transaction,
+    scheduleId?: number,
+    customerIds?: number[]
+  ) {
+    const visits = await this.reconciliation.lockVisits(plan, transaction, scheduleId, customerIds);
+    if (actor.scope === 'admin') {
+      for (const visit of visits) assertUserInAccessScope(actor.userAccess, visit.assignedUserId);
+    }
+    return visits;
   }
 
   private async checkCustomers(
@@ -545,6 +577,7 @@ export class BeatPlanService {
     this.requireActor(actor, true);
     const planName = name(body.name);
     const assignedUserId = id(body.assignedUserId, 'assignedUserId');
+    if (actor.scope === 'admin') assertUserInAccessScope(actor.userAccess, assignedUserId);
     if (!Array.isArray(body.schedules) || !body.schedules.length || body.schedules.length > 50)
       throw fail('schedules must contain 1 to 50 schedules');
     const mode = selectionType(
@@ -613,7 +646,10 @@ export class BeatPlanService {
         throw fail('Invalid search');
       where.name = { [Op.like]: `%${filters.search.replace(/[\\%_]/g, '\\$&')}%` };
     }
-    const result = await this.repo.listPlans(actor.hostId, where, page, limit);
+    const scopedWhere = actor.scope === 'admin'
+      ? applyUserAccessScope(where, actor.userAccess, 'assignedUserId')
+      : where;
+    const result = await this.repo.listPlans(actor.hostId, scopedWhere, page, limit);
     let beatPlans = await this.presentPlans(actor, result.rows);
     const selections = await this.presentSelections(actor, result.rows);
     beatPlans = beatPlans.map((plan, index) => ({ ...plan, ...selections[index] }));
@@ -742,7 +778,8 @@ export class BeatPlanService {
       changed = removed.length > 0 || added.length > 0;
       if (removed.length) {
         const removedIds = [...new Set(removed.map((member) => Number(member.customerId)))];
-        const visits = await this.reconciliation.lockVisits(
+        const visits = await this.lockReconciliationVisits(
+          actor,
           plan,
           transaction,
           Number(schedule.id),
@@ -844,7 +881,7 @@ export class BeatPlanService {
       const schedule = await this.schedule(actor, plan, Number(previous.id), transaction);
       const now = nowSeconds();
       if (plan.selectionType === 'CUSTOMER') {
-        const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+        const visits = await this.lockReconciliationVisits(actor, plan, transaction, Number(schedule.id));
         affectedVisitCount += await this.reconciliation.cancel(
           plan,
           visits,
@@ -961,6 +998,7 @@ export class BeatPlanService {
       let assignedUserChanged = false;
       if (body.assignedUserId !== undefined) {
         update.assignedUserId = id(body.assignedUserId, 'assignedUserId');
+        if (actor.scope === 'admin') assertUserInAccessScope(actor.userAccess, update.assignedUserId);
         if (!(await this.repo.findUser(actor.hostId, update.assignedUserId, transaction)))
           throw fail('Employee not found', 404);
         assignedUserChanged = update.assignedUserId !== Number(plan.assignedUserId);
@@ -975,7 +1013,7 @@ export class BeatPlanService {
         affectedVisitCount += result.affectedVisitCount;
       }
       if (assignedUserChanged && plan.selectionType === 'CUSTOMER') {
-        const visits = await this.reconciliation.lockVisits(plan, transaction);
+        const visits = await this.lockReconciliationVisits(actor, plan, transaction);
         const result = await this.reconciliation.reassign(
           plan,
           visits,
@@ -1052,7 +1090,7 @@ export class BeatPlanService {
         await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
         return { beatPlan: plan.toJSON(), affectedVisitCount: 0 };
       }
-      const visits = await this.reconciliation.lockVisits(plan, transaction);
+      const visits = await this.lockReconciliationVisits(actor, plan, transaction);
       const remarks =
         typeof body.remarks === 'string' && body.remarks.trim()
           ? body.remarks.trim()
@@ -1175,7 +1213,7 @@ export class BeatPlanService {
     if (plan.selectionType === 'AREA') {
       return { revision, affectedVisitCount: 0, recurrenceChanged: true };
     }
-    const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+    const visits = await this.lockReconciliationVisits(actor, plan, transaction, Number(schedule.id));
     const reconciled = await this.reconciliation.schedule(
       plan,
       schedule,
@@ -1236,7 +1274,9 @@ export class BeatPlanService {
           );
           return { schedule: schedule.toJSON(), affectedVisitCount };
         }
-        const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+        const visits = body.isEnabled
+          ? await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id))
+          : await this.lockReconciliationVisits(actor, plan, transaction, Number(schedule.id));
         if (body.isEnabled && plan.status === 'ACTIVE') {
           const members = await this.repo.memberships(
             actor.hostId,
@@ -1288,7 +1328,7 @@ export class BeatPlanService {
         );
         return { schedule: schedule.toJSON(), affectedVisitCount: 0 };
       }
-      const visits = await this.reconciliation.lockVisits(plan, transaction, Number(schedule.id));
+      const visits = await this.lockReconciliationVisits(actor, plan, transaction, Number(schedule.id));
       const affectedVisitCount = await this.reconciliation.cancel(
         plan,
         visits,
@@ -1353,7 +1393,8 @@ export class BeatPlanService {
       const selected = members.filter((member) => ids.includes(Number(member.customerId)));
       if (selected.length !== ids.length) throw fail('Customer membership not found', 404);
       const now = nowSeconds();
-      const visits = await this.reconciliation.lockVisits(
+      const visits = await this.lockReconciliationVisits(
+        actor,
         plan,
         transaction,
         Number(schedule.id),

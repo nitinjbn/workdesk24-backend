@@ -3,9 +3,14 @@ require('ts-node/register/transpile-only');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
 
+const db = require('../../src/models');
 const { DashboardService } = require('../../src/modules/dashboard/services/dashboard.service');
 const { DashboardCacheInvalidationService } = require('../../src/modules/dashboard/services/dashboard-cache-invalidation.service');
+const dashboardService = require('../../src/modules/dashboard/services/dashboard.service').default;
+const dashboardRoutes = require('../../src/routes/v1/admin/dashboard.routes').default;
+const reportService = require('../../src/modules/reporting/services/report.service').default;
 
 class FakeDashboardCache {
   constructor() {
@@ -90,12 +95,11 @@ function createRepository() {
 
   return {
     calls,
-    async resolveScopedEmployeeIds(hostId, filters) {
-      calls.scopes.push({ hostId, filters });
-      if (filters.employeeIds || filters.teamIds) {
-        return filters.employeeIds || [301, 302];
-      }
-      return undefined;
+    async resolveScopedEmployeeIds(hostId, filters, userAccess) {
+      calls.scopes.push({ hostId, filters, userAccess });
+      const selected = filters.employeeIds || (filters.teamIds ? [301, 302] : undefined);
+      if (userAccess.allowedUserIds === null) return selected;
+      return (selected || userAccess.allowedUserIds).filter((id) => userAccess.allowedUserIds.includes(id)).sort((a, b) => a - b);
     },
     async getKpiCounts(scope) {
       calls.aggregate += 1;
@@ -148,8 +152,8 @@ function createService(options = {}) {
     async getTopPaymentPerformers(params) { performanceCalls.push(['payments', params]); return [{ rank: 1, employee: { id: 4 } }]; },
   };
   const reporting = {
-    async getAllActivitiesReport(payload) {
-      activityCalls.push(payload);
+    async getAllActivitiesReport(payload, scope) {
+      activityCalls.push({ payload, scope });
       return { activities: [{ id: 1, module: 'ATTENDANCE' }] };
     },
   };
@@ -158,7 +162,7 @@ function createService(options = {}) {
     repository,
     cache,
     performance,
-    reporting,
+    options.reporting || reporting,
     versionReader,
     async () => ({ timeZone: 'Asia/Kolkata' })
   );
@@ -170,12 +174,33 @@ const overviewRequest = {
   filter: { date: { type: 'custom', startDate: '2026-09-03', endDate: '2026-09-03' } },
   options: { trendGranularity: 'day', topPerformersLimit: 5, activityLimit: 10, includeActivity: true },
 };
+const adminAccess = { allowedUserIds: null };
+
+test('overview route takes access scope from trusted context, not the body', async (t) => {
+  const getOverview = t.mock.method(dashboardService, 'getOverview', async (payload) => payload);
+  const handler = dashboardRoutes.stack.find((layer) => layer.route?.path === '/dashboard/overview').route.stack.at(-1).handle;
+  const body = { userAccess: { allowedUserIds: null }, allowedUsers: [99] };
+  const user = { id: 9, hostId: 105 };
+  let response;
+  let error;
+  await handler(
+    { user, body, context: { isTeamLeader: true, isAdminUser: false, allowedUsers: [22, 23] } },
+    { json: (value) => { response = value; } },
+    (caught) => { error = caught; }
+  );
+  assert.equal(error, undefined);
+  assert.deepEqual(response.data.userAccess, { allowedUserIds: [22, 23] });
+  assert.deepEqual(body.allowedUsers, [99]);
+  await handler({ user, body }, { json() {} }, (caught) => { error = caught; });
+  assert.equal(error.code, 'ADMIN_ACCESS_CONTEXT_REQUIRED');
+  assert.equal(getOverview.mock.callCount(), 1);
+});
 
 test('authenticated tenant receives its own dashboard and tenant cache keys are isolated', async () => {
   const { service } = createService();
 
-  const tenantA = await service.getOverview({ hostId: 100, requestUserId: 1, request: overviewRequest });
-  const tenantB = await service.getOverview({ hostId: 200, requestUserId: 1, request: overviewRequest });
+  const tenantA = await service.getOverview({ hostId: 100, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
+  const tenantB = await service.getOverview({ hostId: 200, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
 
   assert.equal(tenantA.meta.hostId, 100);
   assert.equal(tenantB.meta.hostId, 200);
@@ -188,13 +213,13 @@ test('authenticated tenant receives its own dashboard and tenant cache keys are 
 
 test('dashboard cache hit avoids database aggregation and miss stores result', async () => {
   const first = createService();
-  const result = await first.service.getOverview({ hostId: 101, requestUserId: 1, request: overviewRequest });
+  const result = await first.service.getOverview({ hostId: 101, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   assert.equal(first.repository.calls.aggregate, 1);
   assert.equal(first.cache.values.size, 1);
   assert.equal(result.meta.cache.hit, false);
   assert.equal(result.meta.cache.source, 'database');
 
-  const second = await first.service.getOverview({ hostId: 101, requestUserId: 1, request: overviewRequest });
+  const second = await first.service.getOverview({ hostId: 101, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   assert.equal(first.repository.calls.aggregate, 1);
   assert.deepEqual(second.kpis, result.kpis);
   assert.equal(second.meta.cache.hit, true);
@@ -203,14 +228,14 @@ test('dashboard cache hit avoids database aggregation and miss stores result', a
 
 test('expired dashboard cache recalculates and Redis unavailable falls back to aggregation', async () => {
   const cached = createService();
-  await cached.service.getOverview({ hostId: 102, requestUserId: 1, request: overviewRequest });
+  await cached.service.getOverview({ hostId: 102, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   cached.cache.advance(601000);
-  await cached.service.getOverview({ hostId: 102, requestUserId: 1, request: overviewRequest });
+  await cached.service.getOverview({ hostId: 102, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   assert.equal(cached.repository.calls.aggregate, 2);
 
   const failing = createService();
   failing.cache.fail = true;
-  const result = await failing.service.getOverview({ hostId: 103, requestUserId: 1, request: overviewRequest });
+  const result = await failing.service.getOverview({ hostId: 103, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   assert.equal(result.meta.hostId, 103);
   assert.equal(result.meta.cache.hit, false);
   assert.equal(result.meta.cache.source, 'database');
@@ -219,10 +244,11 @@ test('expired dashboard cache recalculates and Redis unavailable falls back to a
 
 test('date filters generate different cache keys', async () => {
   const { service } = createService();
-  const today = await service.getOverview({ hostId: 104, requestUserId: 1, request: overviewRequest });
+  const today = await service.getOverview({ hostId: 104, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
   const yesterday = await service.getOverview({
     hostId: 104,
     requestUserId: 1,
+    userAccess: adminAccess,
     request: {
       ...overviewRequest,
       filter: { date: { type: 'custom', startDate: '2026-09-02', endDate: '2026-09-02' } },
@@ -234,10 +260,11 @@ test('date filters generate different cache keys', async () => {
 
 test('dashboard reuses top performer and activity services without changing existing APIs', async () => {
   const { service, performanceCalls, activityCalls } = createService();
-  const result = await service.getOverview({ hostId: 105, requestUserId: 1, request: overviewRequest });
+  const result = await service.getOverview({ hostId: 105, requestUserId: 1, userAccess: adminAccess, request: overviewRequest });
 
   assert.equal(performanceCalls.length, 4);
   assert.equal(activityCalls.length, 1);
+  assert.deepEqual(activityCalls[0].scope, { hostId: 105, userAccess: adminAccess });
   assert.deepEqual(result.performance.overall, [{ rank: 1, employee: { id: 1 } }]);
   assert.deepEqual(result.activity.items, [{ id: 1, module: 'ATTENDANCE' }]);
 
@@ -247,6 +274,71 @@ test('dashboard reuses top performer and activity services without changing exis
   assert.match(reportsRoutes, /reports\/getLastLocations/);
   assert.match(performanceRepository, /getBestPerformers/);
   assert.match(performanceRepository, /getTopVisitPerformers/);
+});
+
+test('dashboard scopes aggregation, performance, activity and cache by permitted users', async () => {
+  const { service, repository, performanceCalls, activityCalls } = createService();
+  const request = { ...overviewRequest, filter: { ...overviewRequest.filter, employeeIds: [22, 23, 99] } };
+  const base = { hostId: 105, requestUserId: 9, request };
+
+  const admin = await service.getOverview({ ...base, userAccess: adminAccess });
+  const leader = await service.getOverview({ ...base, userAccess: { allowedUserIds: [23, 22] } });
+  assert.deepEqual(leader.meta.filters.employeeIds, [22, 23]);
+  assert.deepEqual(repository.calls.scopes.at(-1).userAccess.allowedUserIds, [23, 22]);
+  assert.deepEqual(performanceCalls.at(-1)[1].employeeIds, [22, 23]);
+  assert.deepEqual(activityCalls.at(-1).scope.userAccess.allowedUserIds, [22, 23]);
+  assert.notEqual(admin.meta.cache.key, leader.meta.cache.key);
+  assert.equal(leader.meta.cache.hit, false);
+
+  const repeated = await service.getOverview({ ...base, userAccess: { allowedUserIds: [22, 23] } });
+  assert.equal(repeated.meta.cache.hit, true);
+  const other = await service.getOverview({ ...base, userAccess: { allowedUserIds: [99] } });
+  assert.notEqual(other.meta.cache.key, leader.meta.cache.key);
+  assert.deepEqual(activityCalls.at(-1).scope.userAccess.allowedUserIds, [99]);
+  assert.equal(activityCalls.at(-1).payload.filter.userId, 99);
+
+  const before = { performance: performanceCalls.length, activity: activityCalls.length };
+  const empty = await service.getOverview({ ...base, userAccess: { allowedUserIds: [] } });
+  assert.notEqual(empty.meta.cache.key, admin.meta.cache.key);
+  assert.deepEqual(empty.meta.filters.employeeIds, []);
+  assert.deepEqual(empty.performance, { overall: [], byVisits: [], byOrders: [], byPayments: [] });
+  assert.deepEqual(empty.activity.items, []);
+  assert.equal(performanceCalls.length, before.performance);
+  assert.equal(activityCalls.length, before.activity);
+});
+
+test('unfiltered admin and empty leader scopes never share cache entries', async () => {
+  const { service, repository } = createService();
+  const base = { hostId: 106, requestUserId: 9, request: overviewRequest };
+  const admin = await service.getOverview({ ...base, userAccess: adminAccess });
+  const empty = await service.getOverview({ ...base, userAccess: { allowedUserIds: [] } });
+  assert.notEqual(admin.meta.cache.key, empty.meta.cache.key);
+  assert.equal(empty.meta.cache.hit, false);
+  assert.equal(repository.calls.aggregate, 2);
+});
+
+test('activity feed applies multiple permitted users before its limit', async (t) => {
+  const memory = new DatabaseSync(':memory:');
+  t.after(() => memory.close());
+  memory.exec(`CREATE TABLE activity (hostId INTEGER, userId INTEGER, activityTime INTEGER, module TEXT, action TEXT, entityId INTEGER);
+    INSERT INTO activity VALUES (105, 22, 1788422400, 'VISIT', 'CREATE', 1),
+      (105, 23, 1788422500, 'VISIT', 'CREATE', 2),
+      (105, 99, 1788422600, 'VISIT', 'CREATE', 3);`);
+  t.mock.method(db.HostSettings, 'findAll', async () => []);
+  t.mock.method(db.ActivityLog, 'findAndCountAll', async (options) => {
+    const where = db.sequelize.getQueryInterface().queryGenerator.whereQuery(options.where);
+    const count = memory.prepare(`SELECT COUNT(*) AS count FROM activity ${where}`).get().count;
+    const rows = memory.prepare(`SELECT * FROM activity ${where} ORDER BY activityTime DESC LIMIT ${options.limit} OFFSET ${options.offset}`).all();
+    return { rows, count };
+  });
+  const { service } = createService({ reporting: reportService });
+  const result = await service.getOverview({
+    hostId: 105,
+    requestUserId: 9,
+    userAccess: { allowedUserIds: [22, 23] },
+    request: { ...overviewRequest, options: { ...overviewRequest.options, activityLimit: 2 } },
+  });
+  assert.deepEqual(result.activity.items.map((row) => row.userId), [23, 22]);
 });
 
 test('business invalidation bumps only tenant dashboard overview version', async () => {

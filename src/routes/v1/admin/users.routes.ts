@@ -12,7 +12,10 @@ router.post('/users/updateDesignation', userController.updateDesignation.bind(us
 router.post('/users/getDesignations', userController.getDesignations.bind(userController));
 router.post('/users/getRoles', userController.getRoles.bind(userController));
 router.post('/users/getUsers', userController.getAppUsers.bind(userController));
-router.post('/users/getAllUsers', adminUserController.getUserFilterOptions.bind(adminUserController));
+router.post(
+  '/users/getAllUsers',
+  adminUserController.getUserFilterOptions.bind(adminUserController)
+);
 router.post('/users/getUserDetails', userController.getUserDetails.bind(userController));
 router.post('/users/getDeviceHealth', userController.getDeviceHealth.bind(userController));
 

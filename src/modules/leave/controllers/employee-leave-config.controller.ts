@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { ApiResponse } from '../../../shared/types/base.types';
 import employeeLeaveConfigService from '../services/employee-leave-config.service';
+import { assertUserInAccessScope, resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class EmployeeLeaveConfigController {
   async getEmployeeLeaveConfiguration(
@@ -21,6 +22,7 @@ export class EmployeeLeaveConfigController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await employeeLeaveConfigService.getEmployeeLeaveConfiguration({
         hostId,
         userId,
@@ -53,6 +55,7 @@ export class EmployeeLeaveConfigController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await employeeLeaveConfigService.updateEmployeeLeaveConfiguration({
         hostId,
         userId,
@@ -79,6 +82,14 @@ export class EmployeeLeaveConfigController {
       const hostId = req.user!.hostId;
       const { employees } = req.body;
 
+      const userAccess = resolveUserAccessScope(req.context);
+      if (Array.isArray(employees)) {
+        for (const employee of employees) {
+          if (employee && employee.userId) {
+            assertUserInAccessScope(userAccess, employee.userId);
+          }
+        }
+      }
       const result = await employeeLeaveConfigService.bulkUpdateEmployeeLeaveConfiguration({
         hostId,
         employees,

@@ -89,6 +89,9 @@ export class VisitPlanRepository {
     ];
     if (scope.userId !== null) conditions.push('p.assignedUserId = :userId');
     if (scope.customerId !== null) conditions.push('p.customerId = :customerId');
+    if (scope.allowedUserIds !== null) {
+      conditions.push(scope.allowedUserIds.length ? 'p.assignedUserId IN (:allowedUserIds)' : '1 = 0');
+    }
     if (scope.teamId !== null) {
       conditions.push(`EXISTS (
         SELECT 1 FROM wd_team_members tm

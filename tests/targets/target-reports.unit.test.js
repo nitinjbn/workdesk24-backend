@@ -41,8 +41,9 @@ function fixture(overrides = {}) {
   const repo = {
     readTransaction: async (work) => work({ marker: 'read' }),
     findReportTeam: async () => overrides.team ?? { id: 2 },
-    findReportUsers: async (_hostId, userIds) =>
-      userIds ? users.filter((user) => userIds.includes(Number(user.id))) : users,
+    findReportUsers: async (_hostId, userIds, _teamId, _transaction, scope) =>
+      users.filter((user) => (!userIds || userIds.includes(Number(user.id))) &&
+        (scope.allowedUserIds === null || scope.allowedUserIds.includes(Number(user.id)))),
     findReportTargets: async (_hostId, period, start, end) => targets.filter((target) => {
       const from = period === 'DAILY' ? target.startDate : target.startMonth;
       const to = period === 'DAILY' ? target.endDate : target.endMonth;
@@ -59,8 +60,55 @@ function fixture(overrides = {}) {
     findReportSummaries: async (_hostId, ids, start, end) => summaries.filter((row) =>
       !row.isDeleted && ids.includes(Number(row.userId)) && Number(row.reportDate) >= start && Number(row.reportDate) < end),
   };
-  return new TargetService(repo, overrides.settings ?? settings);
+  const service = new TargetService(repo, overrides.settings ?? settings);
+  for (const method of ['dailyReport', 'dailyHistory', 'monthlyReport', 'monthlyHistory']) {
+    const original = service[method].bind(service);
+    service[method] = (actor, body, scope = { allowedUserIds: null }) => original(actor, body, scope);
+  }
+  return service;
 }
+
+test('target reports scope employees, charts and history to allowed users', async () => {
+  const date = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
+  const service = fixture({
+    targets: [
+      { id: 1, targetPeriod: 'DAILY', applicableToAllUsers: true, startDate: date, endDate: null,
+        timeZone: 'Asia/Kolkata', totalOrders: 10, totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0 },
+      { id: 2, targetPeriod: 'MONTHLY', applicableToAllUsers: true, startMonth: date, endMonth: null,
+        timeZone: 'Asia/Kolkata', totalOrders: 20, totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0 },
+    ],
+    summaries: [
+      { userId: 47, reportDate: date, totalOrders: 3 },
+      { userId: 56, reportDate: date, totalOrders: 9 },
+    ],
+  });
+  const scope = { allowedUserIds: [47] };
+  for (const [method, filters, target] of [
+    ['dailyReport', { reportDate: '2025-01-01' }, 10],
+    ['monthlyReport', { reportMonth: '2025-01' }, 20],
+  ]) {
+    const report = await service[method](actor, { filters, allowedUsers: [56], limit: 1 }, scope);
+    assert.deepEqual(report.employees.map((employee) => employee.userId), [47]);
+    assert.equal(report.pagination.total, 1);
+    assert.equal(report.charts.totalOrders.target, target);
+    assert.equal(report.charts.totalOrders.achieved, 3);
+    const filtered = await service[method](actor, { filters: { ...filters, userId: [47, 56] } }, scope);
+    assert.deepEqual(filtered.employees.map((employee) => employee.userId), [47]);
+    const denied = await service[method](actor, { filters: { ...filters, userId: 56 } }, scope);
+    assert.equal(denied.pagination.total, 0);
+    const empty = await service[method](actor, { filters }, { allowedUserIds: [] });
+    assert.equal(empty.pagination.total, 0);
+    assert.equal(empty.charts.totalOrders.target, 0);
+  }
+  for (const [method, filters] of [
+    ['dailyHistory', { userId: 56, startDate: '2025-01-01', endDate: '2025-01-01' }],
+    ['monthlyHistory', { userId: 56, startMonth: '2025-01', endMonth: '2025-01' }],
+  ]) {
+    await assert.rejects(service[method](actor, { filters }, scope), (error) => error.code === 'USER_NOT_FOUND');
+    await assert.rejects(service[method](actor, { filters: { ...filters, userId: 47 } }, { allowedUserIds: [] }),
+      (error) => error.code === 'USER_NOT_FOUND');
+  }
+});
 
 test('daily consolidated report combines metrics, excludes missing summaries, and keeps charts independent of pagination', async () => {
   const date = moment.tz('2026-12-19', 'Asia/Kolkata').startOf('day').unix();

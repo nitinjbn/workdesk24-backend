@@ -8,6 +8,7 @@ import {
   GetVisitsReportPayload,
 } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   buildCommonReportOrder,
   buildDynamicModelFilters,
@@ -17,8 +18,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class VisitsReportRepository {
-  async getVisitsReport(params: GetVisitsReportPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
+  async getVisitsReport(params: GetVisitsReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let where: Record<string, any> = { hostId, isDeleted: 0 };
@@ -74,13 +75,15 @@ export class VisitsReportRepository {
           [db.Sequelize.col('user.employeeCode'), 'employeeCode'],
         ],
       },
-      where,
+      where: userAccess ? applyUserAccessScope(where, userAccess, 'userId') : where,
       include: [
         {
           model: db.VisitSummary,
           as: 'visitSummary',
           attributes: ['totalOrders', 'totalPayments', 'totalFeedbacks', 'totalImages'],
-          where: {
+          where: userAccess && userAccess.allowedUserIds !== null ? applyUserAccessScope({
+            hostId, isDeleted: 0,
+          }, userAccess, 'userId') : {
             isDeleted: 0,
           },
           required: true,

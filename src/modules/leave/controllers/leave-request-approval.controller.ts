@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { ApiResponse } from '../../../shared/types/base.types';
 import leaveRequestApprovalService from '../services/leave-request-approval.service';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class LeaveRequestApprovalController {
   async listLeaveRequests(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -13,6 +14,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.listLeaveRequests({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         filter,
@@ -48,6 +50,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.getLeaveRequestDetails({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -79,6 +82,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.approveLeaveRequest({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -111,6 +115,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.rejectLeaveRequest({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -143,6 +148,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.approveLeaveRequestV1({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -175,6 +181,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.rejectLeaveRequestV1({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -207,6 +214,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.cancelLeaveRequest({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -239,6 +247,7 @@ export class LeaveRequestApprovalController {
 
       const result = await leaveRequestApprovalService.viewApprovalHistory({
         hostId,
+        userAccess: resolveUserAccessScope(req.context),
         approverUserId,
         approverRoleId,
         leaveRequestId,

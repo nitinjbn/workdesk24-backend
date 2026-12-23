@@ -7,6 +7,11 @@ import visitPlanRepository from '../repositories/visit-plan.repository';
 import { getHostDateTimeSettings, type HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { FIELD_FORMAT_CONFIG, formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import {
+  applyUserAccessScope,
+  isUserInAccessScope,
+  type UserAccessScope,
+} from '../../../shared/utils/user-access-scope.util';
 import type { AuthRequest } from '../../../shared/types/auth.types';
 import type VisitPlan from '../../../models/schemas/VisitPlan';
 import type { VisitPlanAttributes, VisitPlanStatus } from '../../../models/schemas/VisitPlan';
@@ -29,9 +34,11 @@ interface AuthUser {
   id: number;
   hostId: number;
   isAdminUser?: number;
+  isTeamLeader?: boolean;
   isFieldAppUser?: number;
   isSuperAdmin?: number;
   apiScope?: 'app' | 'admin';
+  userAccess?: UserAccessScope;
 }
 
 interface CustomerIdentifiers {
@@ -108,6 +115,7 @@ export class VisitPlanService {
       teamId: filters.teamId,
       userId: filters.userId,
       customerId: filters.customerId,
+      allowedUserIds: this.userAccessScope(user).allowedUserIds,
       ...(zones.length ? {
         beatZones: zones.map((zone) => {
           const localNow = now.clone().tz(zone);
@@ -443,11 +451,27 @@ export class VisitPlanService {
   }
 
   private isAdmin(user: AuthUser): boolean {
-    return user.isAdminUser === 1 || user.isSuperAdmin === 1;
+    return user.isAdminUser === 1 || user.isSuperAdmin === 1 ||
+      (user.apiScope === 'admin' && user.isTeamLeader === true);
   }
 
   private isFieldOfficer(user: AuthUser): boolean {
     return user.isFieldAppUser === 1 && !this.isAdmin(user);
+  }
+
+  private userAccessScope(user: AuthUser): UserAccessScope {
+    if (user.apiScope !== 'admin') return { allowedUserIds: null };
+    if (!user.userAccess) {
+      throw createConfiguredError('ADMIN_ACCESS_CONTEXT_REQUIRED', 'Valid admin access context is required', 500);
+    }
+    return user.userAccess;
+  }
+
+  private assertUserInScope(user: AuthUser, userId: number | string): void {
+    const id = this.toPositiveInteger(userId);
+    if (!id || !isUserInAccessScope(this.userAccessScope(user), id)) {
+      throw createConfiguredError('FORBIDDEN', 'User is outside the allowed user scope', 403);
+    }
   }
 
   private async ensureAssignmentEligible(
@@ -504,6 +528,10 @@ export class VisitPlanService {
   }
 
   private canAccessVisit(user: AuthUser, visit: { assignedUserId: number | string }): boolean {
+    if (user.apiScope === 'admin') {
+      const id = this.toPositiveInteger(visit.assignedUserId);
+      return id !== null && isUserInAccessScope(this.userAccessScope(user), id);
+    }
     if (this.isAdmin(user)) return true;
     if (this.isFieldOfficer(user)) return user.id === this.toPositiveInteger(visit.assignedUserId);
     return true;
@@ -590,6 +618,7 @@ export class VisitPlanService {
         'ASSIGNED_USER_REQUIRED'
       );
     }
+    if (fallbackUser.apiScope === 'admin') this.assertUserInScope(fallbackUser, resolvedId);
     const user = await visitPlanRepository.findUser(hostId, resolvedId, transaction, resolvedId !== fallbackUser.id);
     if (!user) {
       throw createConfiguredError(
@@ -653,6 +682,7 @@ export class VisitPlanService {
           );
           if (existing) {
             this.assertMatchingScheduleRequest(existing, user, requestHash!);
+            if (user.apiScope === 'admin') this.assertUserInScope(user, existing.assignedUserId);
             await customerService.lockCustomerForAssignment(hostId, existing.customerId, transaction);
             await this.ensureCustomerAccessible(user, existing.customerId, transaction, true);
             return this.formatVisitResponse(existing.toJSON(), await this.visitDateTimeSettings(hostId));
@@ -740,6 +770,7 @@ export class VisitPlanService {
         if (existing) {
           notification = null;
           this.assertMatchingScheduleRequest(existing, user, requestHash!);
+          if (user.apiScope === 'admin') this.assertUserInScope(user, existing.assignedUserId);
           await this.ensureCustomerAccessible(user, existing.customerId);
           return this.formatVisitResponse(existing.toJSON(), await this.visitDateTimeSettings(hostId));
         }
@@ -784,11 +815,14 @@ export class VisitPlanService {
       }
       const plan = await visitPlanRepository.findById(hostId, visitId, transaction, !!transaction);
       if (!plan) throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
+      if (user.apiScope === 'admin') this.assertUserInScope(user, plan.assignedUserId);
       if (transaction) {
         await customerService.lockCustomerForAssignment(hostId, plan.customerId, transaction);
       }
       await this.ensureCustomerAccessible(user, plan.customerId, transaction, !!transaction);
-      return JSON.parse(operation.result);
+      const result = JSON.parse(operation.result);
+      if (user.apiScope === 'admin') this.assertUserInScope(user, result.assignedUserId);
+      return result;
     };
 
     if (keyHash) {
@@ -801,6 +835,7 @@ export class VisitPlanService {
       const result = await db.sequelize.transaction(async (transaction: Transaction) => {
       const plan = await visitPlanRepository.findById(hostId, visitId, transaction, true);
       if (!plan) throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
+      if (user.apiScope === 'admin') this.assertUserInScope(user, plan.assignedUserId);
       if (keyHash) {
         const existing = await visitPlanRepository.findRescheduleOperation(hostId, user.id, keyHash, transaction);
         if (existing) return replay(existing, transaction);
@@ -821,6 +856,7 @@ export class VisitPlanService {
         body.assignedUserId === undefined
           ? plan.assignedUserId
           : await this.validateAssignedUser(hostId, body.assignedUserId, user, plan.customerId, transaction);
+      if (user.apiScope === 'admin') this.assertUserInScope(user, assignedUserId);
       await this.ensureAssignmentEligible(user, Number(assignedUserId), 'RESCHEDULE_VISIT', transaction);
       if (Number(assignedUserId) !== Number(plan.assignedUserId)) {
         await this.assignVisitUserToCustomer(user, plan.customerId, assignedUserId, transaction);
@@ -1246,7 +1282,10 @@ export class VisitPlanService {
             ['createdAt', 'ASC'],
             ['id', 'ASC'],
           ];
-    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order, true, user.apiScope === 'admin');
+    const result = await visitPlanRepository.findAndCount(
+      hostId, applyUserAccessScope(where, this.userAccessScope(user), 'assignedUserId'),
+      page, limit, order, true, user.apiScope === 'admin'
+    );
     const rows = result.rows.map((row) => {
       const { data, settings } = this.visitRow(row, dateTimeSettings, user.apiScope === 'admin');
       data.overdue = false;
@@ -1392,7 +1431,10 @@ export class VisitPlanService {
       ['createdAt', 'ASC'],
       ['id', 'ASC'],
     ];
-    const result = await visitPlanRepository.findAndCount(hostId, where, page, limit, order, true, user.apiScope === 'admin');
+    const result = await visitPlanRepository.findAndCount(
+      hostId, applyUserAccessScope(where, this.userAccessScope(user), 'assignedUserId'),
+      page, limit, order, true, user.apiScope === 'admin'
+    );
     const rows = result.rows.map((row) => {
       const { data, settings } = this.visitRow(row, dateTimeSettings, user.apiScope === 'admin');
       const localNow = now.clone().tz(settings.timeZone);
@@ -1478,11 +1520,11 @@ export class VisitPlanService {
     this.applyCustomerVisibility(user, hostId, where);
     const result = await visitPlanRepository.findAndCount(
       hostId,
-      {
+      applyUserAccessScope({
         ...where,
         status: { [Op.in]: ['SCHEDULED', 'IN_PROGRESS'] },
         ...(this.isFieldOfficer(user) ? { assignedUserId: user.id } : {}),
-      },
+      }, this.userAccessScope(user), 'assignedUserId'),
       page,
       limit,
       order,
@@ -1518,7 +1560,7 @@ export class VisitPlanService {
     const limit = Math.min(this.toPositiveInteger(body.limit) ?? 20, 100);
     const result = await visitPlanRepository.findAndCount(
       hostId,
-      { customerId: customer.id },
+      applyUserAccessScope({ customerId: customer.id }, this.userAccessScope(user), 'assignedUserId'),
       page,
       limit,
       [['scheduledDate', 'DESC'], ['createdAt', 'DESC']]
@@ -1561,13 +1603,16 @@ export class VisitPlanService {
     await this.ensureCustomerAccessible(user, plan.customerId);
     const result = await visitPlanRepository.findAndCount(
       user.hostId,
-      { id: plan.id },
+      applyUserAccessScope({ id: plan.id }, this.userAccessScope(user), 'assignedUserId'),
       1,
       1,
       [['id', 'DESC']]
     );
     const settings = await this.visitDateTimeSettings(user.hostId);
     const row = result.rows[0];
+    if (!row && this.userAccessScope(user).allowedUserIds !== null) {
+      throw createConfiguredError('NOT_FOUND', 'Visit plan not found', 404);
+    }
     const rowData: { data: Record<string, unknown>; settings: HostDateTimeSettings } = row
       ? this.visitRow(row, settings)
       : {

@@ -81,7 +81,7 @@ test('management reconciles generated visits atomically while preserving protect
       async notifyVisitRescheduled(visit, actorId) { notifications.push({ event: 'rescheduled', visit, actorId }); },
     }, async () => ({ dateFormat: 'YYYY-MM-DD', timeZone: 'UTC' }));
     const service = new BeatPlanService(managementRepo, async () => ({ timeZone: 'America/New_York' }), generation);
-    const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+    const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
     const { beatPlan } = await service.create(admin, {
       name: 'Route', assignedUserId: 2, schedules: [{
         recurrenceType: 'INTERVAL', intervalDays: 7, startDate: date(-7),

@@ -17,6 +17,7 @@ export class TeamController {
       const data = await teamService[action]({
         hostId: Number(req.user?.hostId),
         isAdmin: Number(req.user?.isAdminUser) === 1 ||
+          req.context?.isTeamLeader === true ||
           (req.authContext?.isSupportSession === true && Number(req.user?.isSuperAdmin) === 1),
         teamName: body.teamName,
         isEnabled: body.isEnabled,

@@ -1,3 +1,5 @@
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
 export interface ReportPaginationParams {
   page?: number;
   limit?: number;
@@ -269,6 +271,7 @@ export interface MonthlyAttendanceReportResponse {
 export interface ReportScope {
   hostId: number;
   requestUserId?: number;
+  userAccess?: UserAccessScope;
 }
 
 export interface GetVisitsReportPayload extends ReportPaginationParams, ReportSortParams {

@@ -34,6 +34,7 @@ import {
 import { GpsHistory, Attendance, User } from '../../../models/schemas';
 import baseReportHelper from '../helpers/base-report.helper';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { isUserInAccessScope } from '../../../shared/utils/user-access-scope.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { CONFIG } from '../../../config/constants';
@@ -77,6 +78,7 @@ export class ReportService {
         'VALIDATION_ERROR'
       );
     }
+    this.requireUserAccess(scope, userId);
 
     const startTime = baseReportHelper.parseNumber(
       payload.filter?.createdAt?.from ?? payload.filter?.createdAt?.from
@@ -131,6 +133,7 @@ export class ReportService {
         'VALIDATION_ERROR'
       );
     }
+    this.requireUserAccess(scope, userId);
 
     const fromDate = baseReportHelper.parseNumber(payload.filter?.reportTime.from);
     const tillDate = baseReportHelper.parseNumber(payload.filter?.reportTime.to);
@@ -156,6 +159,7 @@ export class ReportService {
     const report = await gpsHistoryReportRepository.getAdminGpsHistoryReport({
       hostId,
       userId,
+      userAccess: scope.userAccess,
       fromDate,
       tillDate,
     });
@@ -216,6 +220,7 @@ export class ReportService {
       limit,
       filter,
       userId,
+      userAccess: scope.userAccess,
       enforceActiveUsersOnly,
       sortBy: sorting.sortBy,
       sortOrder: sorting.sortOrder,
@@ -279,6 +284,12 @@ export class ReportService {
     return normalizedHostId;
   }
 
+  private requireUserAccess(scope: ReportScope, userId: number): void {
+    if (scope.userAccess && !isUserInAccessScope(scope.userAccess, userId)) {
+      throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+    }
+  }
+
   private normalizeCommonSorting(payload: UserScopedReportPayload): CommonReportSorting {
     const requestedSortBy = payload.sort?.by || payload.sortBy;
     const requestedSortOrder = payload.sort?.order || payload.sortOrder;
@@ -301,13 +312,16 @@ export class ReportService {
   }
 
   async getVisitsReport(
-    payload: GetVisitsReportPayload
+    payload: GetVisitsReportPayload,
+    scope?: ReportScope
   ): Promise<{ visits: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await visitsReportRepository.getVisitsReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -328,13 +342,16 @@ export class ReportService {
   }
 
   async getOrdersReport(
-    payload: GetOrdersReportPayload
+    payload: GetOrdersReportPayload,
+    scope?: ReportScope
   ): Promise<{ orders: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await ordersReportRepository.getOrdersReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -355,13 +372,16 @@ export class ReportService {
   }
 
   async getPaymentsReport(
-    payload: GetPaymentsReportPayload
+    payload: GetPaymentsReportPayload,
+    scope?: ReportScope
   ): Promise<{ payments: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await paymentsReportRepository.getPaymentsReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -381,13 +401,16 @@ export class ReportService {
   }
 
   async getFeedbacksReport(
-    payload: GetFeedbacksReportPayload
+    payload: GetFeedbacksReportPayload,
+    scope?: ReportScope
   ): Promise<{ feedbacks: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await feedbacksReportRepository.getFeedbacksReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -408,13 +431,16 @@ export class ReportService {
   }
 
   async getImagesReport(
-    payload: GetImagesReportPayload
+    payload: GetImagesReportPayload,
+    scope?: ReportScope
   ): Promise<{ images: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await imagesReportRepository.getImagesReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -442,11 +468,13 @@ export class ReportService {
     sort?: { by?: string; order?: 'ASC' | 'DESC' };
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
-  }): Promise<{ activities: any[]; pagination: any }> {
-    const { hostId, filter, page, limit, sort, sortBy, sortOrder } = payload;
+  }, scope?: ReportScope): Promise<{ activities: any[]; pagination: any }> {
+    const { filter, page, limit, sort, sortBy, sortOrder } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await activityLogsReportRepository.getAllActivitiesReport({
       hostId,
+      userAccess: scope?.userAccess,
       page,
       limit,
       filter,
@@ -478,8 +506,9 @@ export class ReportService {
   async getLastLocationsReport(payload: {
     hostId: number;
     filter?: Record<string, any>;
-  }): Promise<{ lastLocations: any[] }> {
-    const { hostId, filter } = payload;
+  }, scope?: ReportScope): Promise<{ lastLocations: any[] }> {
+    const { filter } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const dateTimeSettings = await getHostDateTimeSettings(hostId);
 
@@ -495,6 +524,7 @@ export class ReportService {
 
     const report = await gpsHistoryReportRepository.getLastLocationsReport({
       hostId,
+      userAccess: scope?.userAccess,
       filter: {
         ...filter,
         createdAt: {
@@ -514,9 +544,10 @@ export class ReportService {
   }
 
   async getActivityTrendReport(
-    payload: ActivityTrendReportPayload
+    payload: ActivityTrendReportPayload,
+    scope?: ReportScope
   ): Promise<{ activityTrend: ActivityTrendPoint[] }> {
-    const hostId = this.resolveRequiredHostId(payload.hostId);
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
     const dateTimeSettings = await getHostDateTimeSettings(hostId);
     const timeZone = dateTimeSettings.timeZone || CONFIG.REPORTING.TIMEZONE;
     const { fromDateUnix, tillDateUnix } = this.resolveActivityTrendRange(
@@ -528,6 +559,7 @@ export class ReportService {
       hostId,
       fromDateUnix,
       tillDateUnix,
+      ...(scope?.userAccess ? { userAccess: scope.userAccess } : {}),
     });
 
     return {
@@ -663,7 +695,8 @@ export class ReportService {
     const employeeRows = await employeePerformanceReportRepository.getEmployees(
       hostId,
       teamId,
-      userId
+      userId,
+      scope.userAccess
     );
     const userIds = employeeRows.map((employee) => Number(employee.id));
     const [activityRows, customerRows] = await Promise.all([
@@ -806,9 +839,11 @@ export class ReportService {
   }
 
   async getMonthlyAttendanceReport(
-    payload: MonthlyAttendanceReportPayload
+    payload: MonthlyAttendanceReportPayload,
+    scope?: ReportScope
   ): Promise<MonthlyAttendanceReportResponse> {
-    const { hostId, filter } = payload;
+    const { filter } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
     const attendanceTime = filter?.attendanceTime;
     if (!attendanceTime) {
       throw createConfiguredError(
@@ -825,12 +860,14 @@ export class ReportService {
     const report = await attendanceReportRepository.getMonthlyAttendanceReport(
       {
         ...payload,
+        hostId,
         filter: {
           ...filter,
           attendanceTime: normalizedRange,
         },
       },
-      timeZone
+      timeZone,
+      scope?.userAccess
     );
     const attendanceByUserAndDate = new Map<string, string>();
     report.attendance.forEach((record) => {

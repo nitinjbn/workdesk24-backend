@@ -90,12 +90,12 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const service = new BeatPlanService(repo, async () => ({
       timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
     }), generation);
-    const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
-    const anotherAdmin = { id: 3, hostId: 7, scope: 'admin', isAdmin: true };
+    const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
+    const anotherAdmin = { id: 3, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
     const employee = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
     const otherEmployee = { id: 3, hostId: 7, scope: 'app', isAdmin: false };
     const nonAdmin = { id: 3, hostId: 7, scope: 'admin', isAdmin: false };
-    const otherTenant = { id: 4, hostId: 8, scope: 'admin', isAdmin: true };
+    const otherTenant = { id: 4, hostId: 8, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
     const startDate = moment.tz('Asia/Kolkata').add(3, 'days').format('YYYY-MM-DD');
     const effectiveDate = moment.tz('Asia/Kolkata').add(4, 'days').format('YYYY-MM-DD');
     const schedule = (customerId) => ({ recurrenceType: 'INTERVAL', intervalDays: 15, startDate, customerIds: [customerId] });

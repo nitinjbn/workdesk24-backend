@@ -8,6 +8,7 @@ import {
   User,
 } from '../../../models';
 import { buildPagination, buildSafeOrder, resolvePagination } from './query-safety.util';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class LeaveRequestApprovalRepository {
   async getPendingLeaveRequests(params: {
@@ -17,8 +18,9 @@ export class LeaveRequestApprovalRepository {
     limit?: number;
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
+    userAccess: UserAccessScope;
   }): Promise<{ data: any[]; pagination?: any }> {
-    const { hostId, filter, page, limit, sortBy, sortOrder } = params;
+    const { hostId, filter, page, limit, sortBy, sortOrder, userAccess } = params;
 
     const where: any = {
       hostId,
@@ -77,7 +79,7 @@ export class LeaveRequestApprovalRepository {
     });
 
     const query: FindAndCountOptions<any> = {
-      where,
+      where: applyUserAccessScope(where, userAccess, 'userId'),
       order,
       include: [
         {
@@ -132,13 +134,10 @@ export class LeaveRequestApprovalRepository {
     return { data: rows };
   }
 
-  async getLeaveRequestById(hostId: number, leaveRequestId: number): Promise<any | null> {
+  async getLeaveRequestById(hostId: number, leaveRequestId: number, userAccess: UserAccessScope): Promise<any | null> {
+    const where = { hostId, id: leaveRequestId, isDeleted: 0 };
     return LeaveRequest.findOne({
-      where: {
-        hostId,
-        id: leaveRequestId,
-        isDeleted: 0,
-      },
+      where: applyUserAccessScope(where, userAccess, 'userId'),
       include: [
         {
           model: User,
@@ -166,14 +165,12 @@ export class LeaveRequestApprovalRepository {
   async getLeaveRequestByIdForUpdate(
     hostId: number,
     leaveRequestId: number,
-    transaction: Transaction
+    transaction: Transaction,
+    userAccess: UserAccessScope
   ): Promise<any | null> {
+    const where = { hostId, id: leaveRequestId, isDeleted: 0 };
     return LeaveRequest.findOne({
-      where: {
-        hostId,
-        id: leaveRequestId,
-        isDeleted: 0,
-      },
+      where: applyUserAccessScope(where, userAccess, 'userId'),
       transaction,
       lock: transaction.LOCK.UPDATE,
     } as any);
@@ -234,6 +231,7 @@ export class LeaveRequestApprovalRepository {
 
   async updateLeaveRequestStatus(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     leaveRequestId: number;
     status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'WITHDRAWN';
     approvedAt?: number | null;
@@ -245,7 +243,8 @@ export class LeaveRequestApprovalRepository {
     const request = await this.getLeaveRequestByIdForUpdate(
       payload.hostId,
       payload.leaveRequestId,
-      payload.transaction
+      payload.transaction,
+      payload.userAccess
     );
 
     if (!request) {

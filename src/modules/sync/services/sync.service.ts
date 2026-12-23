@@ -1734,7 +1734,7 @@ export class SyncService {
   }
 
   async getUsers(hostId: number) {
-    return { users: await userDirectoryService.getFieldUsers(hostId) };
+    return { users: await userDirectoryService.getFieldUsers(hostId, { allowedUserIds: null }) };
   }
 
   async getProducts(payload: { userId: number; hostId: number }): Promise<any> {

@@ -37,6 +37,7 @@ interface UserAttributes extends BaseModel {
   timezone?: string;
   holidayCalendarId?: number;
   leavePolicyId?: number;
+  isTeamLeader?: number;
   isFieldAppUser?: number;
   isAdminUser?: number;
   isSuperAdmin?: number;
@@ -117,6 +118,7 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public holidayCalendarId?: number;
   public leavePolicyId?: number;
   public dateOfBirth?: number;
+  public isTeamLeader!: number;
   public isFieldAppUser!: number;
   public isAdminUser!: number;
   public isSuperAdmin!: number;
@@ -339,6 +341,11 @@ export function initUser(sequelize: Sequelize): typeof User {
       leavePolicyId: {
         type: DataTypes.BIGINT,
         allowNull: true,
+      },
+      isTeamLeader: {
+        type: DataTypes.TINYINT,
+        allowNull: false,
+        defaultValue: 0,
       },
       isFieldAppUser: {
         type: DataTypes.TINYINT,

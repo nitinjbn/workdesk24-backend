@@ -349,6 +349,7 @@ test('category CRUD HTTP routes enforce JWT/admin/CSRF and serialize plain categ
   const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
   const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
   const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+  const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
   const { errorHandler } = require('../../src/shared/middleware/error-handler.middleware');
   const serializer = require('../../src/shared/middleware/response-serializer.middleware').default;
   const routes = require('../../src/routes/v1/admin/tasks.routes').default;
@@ -368,7 +369,7 @@ test('category CRUD HTTP routes enforce JWT/admin/CSRF and serialize plain categ
   app.use(express.json());
   app.use(cookieParser());
   app.use(serializer);
-  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy);
+  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy, loadAdminAccessContext);
   app.use('/api/v1/admin/tasks', routes);
   app.use(errorHandler);
   const server = app.listen(0, '127.0.0.1');

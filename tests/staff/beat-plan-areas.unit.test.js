@@ -14,7 +14,7 @@ const Sequelize = require('sequelize');
 
 test.after(() => sequelize.close());
 
-const actor = { hostId: 7, id: 1, scope: 'admin', isAdmin: true };
+const actor = { hostId: 7, id: 1, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
 const settings = async () => ({ timeZone: 'UTC', dateTimeFormat: 'YYYY-MM-DD HH:mm' });
 const baseSchedule = { recurrenceType: 'INTERVAL', intervalDays: 7, startDate: '2099-01-01' };
 

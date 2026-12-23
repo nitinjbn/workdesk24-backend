@@ -5,6 +5,7 @@ import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import reportPagination from '../../../shared/utils/report-pagination.util';
+import { isUserInAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import type { HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import targetRepository, { TargetRepository } from '../repositories/target.repository';
 import type EmployeeTarget from '../../../models/schemas/EmployeeTarget';
@@ -206,7 +207,7 @@ export class TargetService {
     private readonly settings = getHostDateTimeSettings
   ) {}
 
-  async list(actor: TargetActor, body: Body) {
+  async list(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
     if (!Number.isSafeInteger(actor.hostId) || actor.hostId <= 0 ||
         !Number.isSafeInteger(actor.id) || actor.id <= 0) {
       throw createConfiguredError('AUTH_REQUIRED', 'Valid authenticated host and user are required', 401, 'AUTH_REQUIRED');
@@ -246,6 +247,10 @@ export class TargetService {
       (range.start !== undefined && range.start !== null && range.start !== '') ||
       (range.end !== undefined && range.end !== null && range.end !== '');
 
+    if (userAccess.allowedUserIds?.length === 0 || (userId !== undefined && !isUserInAccessScope(userAccess, userId))) {
+      return { targets: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+    }
+
     const result = await this.repo.readTransaction(async (transaction) => {
       const asOf = Math.floor(Date.now() / 1000);
       const filteredPeriods = periods.filter((period) => hasRange(ranges[period]));
@@ -284,11 +289,11 @@ export class TargetService {
         [Op.or]: branches,
         ...(search ? { name: { [Op.like]: `%${search.replace(/[\\%_]/g, '\\$&')}%` } } : {}),
       };
-      const { rows, count } = await this.repo.listTargets(actor.hostId, where, page, limit, userId, asOf, transaction);
+      const { rows, count } = await this.repo.listTargets(actor.hostId, where, page, limit, userId, asOf, userAccess, transaction);
       const explicitIds = rows.filter((row) => !storedApplicability(row.applicableToAllUsers))
         .map((row) => storedInteger(row.id, 'ID'));
       const assignments = explicitIds.length
-        ? await this.repo.listAssignments(actor.hostId, explicitIds, asOf, transaction)
+        ? await this.repo.listAssignments(actor.hostId, explicitIds, asOf, userAccess, transaction)
         : [];
       const usersByTarget = new Map<number, number[]>();
       for (const assignment of assignments) {
@@ -894,7 +899,7 @@ export class TargetService {
     return charts;
   }
 
-  async dailyReport(actor: TargetActor, body: Body) {
+  async dailyReport(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const reportDateText = filters.reportDate;
@@ -906,19 +911,19 @@ export class TargetService {
     const reportDate = reportMoment.startOf('day').unix();
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
-    const userIds = this.reportUserIds(filters.userId);
+    const userIds = this.reportUserIds(filters.userId)?.filter((id) => isUserInAccessScope(userAccess, id));
     const { page, limit, offset } = this.reportPagination(body);
     const result = await this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
-      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction, userAccess);
       if (userIds?.length) {
         const found = new Set(users.map((row) => Number(row.id)));
         if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
       }
       const endDate = reportMoment.clone().add(1, 'day').unix();
-      const targets = this.resolveReportPeriod(
+      const targets = users.length || userAccess.allowedUserIds === null ? this.resolveReportPeriod(
         await this.loadReportHistory(actor.hostId, 'DAILY', reportDate, endDate, transaction), reportDate
-      );
+      ) : [];
       const employees = this.normalizeReportEmployees(users);
       const applicableEmployees = employees.flatMap((employee) => {
         const targetMetrics = this.reportUserTargetMetrics(targets, employee.userId);
@@ -955,7 +960,7 @@ export class TargetService {
     return result;
   }
 
-  async dailyHistory(actor: TargetActor, body: Body) {
+  async dailyHistory(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
@@ -975,9 +980,12 @@ export class TargetService {
     if (!startMoment.isValid() || startMoment.format('YYYY-MM-DD') !== filters.startDate) throw fail('Invalid startDate');
     if (!endMoment.isValid() || endMoment.format('YYYY-MM-DD') !== filters.endDate) throw fail('Invalid endDate');
     if (startMoment.unix() > endMoment.unix()) throw fail('startDate must not be greater than endDate');
+    if (!isUserInAccessScope(userAccess, userId)) {
+      throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+    }
     return this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
-      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction, userAccess);
       if (users.length !== 1 || Number(users[0].id) !== userId) {
         throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
       }
@@ -1026,7 +1034,7 @@ export class TargetService {
     });
   }
 
-  async monthlyReport(actor: TargetActor, body: Body) {
+  async monthlyReport(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     if (typeof filters.reportMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.reportMonth)) {
@@ -1037,19 +1045,19 @@ export class TargetService {
     const reportMonth = reportMonthMoment.startOf('month').unix();
     const teamId = filters.teamId === undefined || filters.teamId === null
       ? undefined : this.positiveReportId(filters.teamId, 'teamId');
-    const userIds = this.reportUserIds(filters.userId);
+    const userIds = this.reportUserIds(filters.userId)?.filter((id) => isUserInAccessScope(userAccess, id));
     const { page, limit, offset } = this.reportPagination(body);
     return this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
-      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, userIds, teamId, transaction, userAccess);
       if (userIds?.length) {
         const found = new Set(users.map((row) => Number(row.id)));
         if (userIds.some((id) => !found.has(id))) throw fail('One or more users are unavailable in this host');
       }
       const monthEnd = reportMonthMoment.clone().add(1, 'month').startOf('month');
-      const targets = this.resolveReportPeriod(
+      const targets = users.length || userAccess.allowedUserIds === null ? this.resolveReportPeriod(
         await this.loadReportHistory(actor.hostId, 'MONTHLY', reportMonth, monthEnd.unix(), transaction), reportMonth
-      );
+      ) : [];
       const employees = this.normalizeReportEmployees(users);
       const applicableEmployees = employees.flatMap((employee) => {
         const targetMetrics = this.reportUserTargetMetrics(targets, employee.userId);
@@ -1096,7 +1104,7 @@ export class TargetService {
     });
   }
 
-  async monthlyHistory(actor: TargetActor, body: Body) {
+  async monthlyHistory(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
@@ -1112,9 +1120,12 @@ export class TargetService {
     if (!startMoment.isValid() || startMoment.format('YYYY-MM') !== filters.startMonth) throw fail('Invalid startMonth');
     if (!endMoment.isValid() || endMoment.format('YYYY-MM') !== filters.endMonth) throw fail('Invalid endMonth');
     if (startMoment.unix() > endMoment.unix()) throw fail('startMonth must not be greater than endMonth');
+    if (!isUserInAccessScope(userAccess, userId)) {
+      throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+    }
     return this.repo.readTransaction(async (transaction) => {
       await this.validateReportTeam(actor.hostId, teamId, transaction);
-      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction);
+      const users = await this.repo.findReportUsers(actor.hostId, [userId], teamId, transaction, userAccess);
       if (users.length !== 1 || Number(users[0].id) !== userId) {
         throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
       }

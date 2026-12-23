@@ -1,10 +1,16 @@
 import { Op, literal, Transaction } from 'sequelize';
-import { Task, TaskCategory } from '../../../models';
+import { sequelize, Task, TaskCategory } from '../../../models';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type Category = InstanceType<typeof TaskCategory>;
-const taskCount = literal(
-  '(SELECT COUNT(*) FROM wd_tasks AS categoryTasks WHERE categoryTasks.taskCategoryId = TaskCategory.id AND categoryTasks.hostId = TaskCategory.hostId)'
-);
+const taskCount = (scope?: UserAccessScope) => {
+  const allowed = scope?.allowedUserIds;
+  const condition = allowed == null ? '' :
+    ` AND categoryTasks.assignedToUserId IN (${allowed.length ? allowed.map((id) => sequelize.escape(id)).join(', ') : 'NULL'})`;
+  return literal(
+    `(SELECT COUNT(*) FROM wd_tasks AS categoryTasks WHERE categoryTasks.taskCategoryId = TaskCategory.id AND categoryTasks.hostId = TaskCategory.hostId${condition})`
+  );
+};
 
 export class TaskCategoryRepository {
   find(hostId: number, taskCategoryId: number, transaction?: Transaction) {
@@ -15,9 +21,9 @@ export class TaskCategoryRepository {
     });
   }
 
-  detail(hostId: number, taskCategoryId: number) {
+  detail(hostId: number, taskCategoryId: number, userAccess?: UserAccessScope) {
     return TaskCategory.findOne({
-      attributes: { include: [[taskCount, 'taskCount']] },
+      attributes: { include: [[taskCount(userAccess), 'taskCount']] },
       where: { id: taskCategoryId, hostId, isDeleted: 0 },
     });
   }
@@ -25,9 +31,10 @@ export class TaskCategoryRepository {
   list(params: {
     hostId: number; search?: string; isEnabled?: number;
     page?: number; limit?: number; sortBy: string; sortOrder: 'ASC' | 'DESC';
+    userAccess?: UserAccessScope;
   }) {
     return TaskCategory.findAndCountAll({
-      attributes: { include: [[taskCount, 'taskCount']] },
+      attributes: { include: [[taskCount(params.userAccess), 'taskCount']] },
       where: {
         hostId: params.hostId,
         isDeleted: 0,

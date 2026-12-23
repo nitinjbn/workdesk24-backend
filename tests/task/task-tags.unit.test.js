@@ -363,6 +363,7 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
   const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
   const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+  const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
   const { errorHandler } = require('../../src/shared/middleware/error-handler.middleware');
   const serializer = require('../../src/shared/middleware/response-serializer.middleware').default;
   const h = harness();
@@ -374,7 +375,7 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   t.mock.method(userRepository, 'findById', async () => user);
   const app = express();
   app.use(express.json(), cookieParser(), serializer);
-  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy);
+  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy, loadAdminAccessContext);
   app.use('/api/v1/admin/tasks', require('../../src/routes/v1/admin/tasks.routes').default);
   app.use('/api/v1/app/task', authMiddleware, require('../../src/routes/v1/app/tasks.routes').default);
   app.use((_req, res) => res.status(404).json({ success: false }));

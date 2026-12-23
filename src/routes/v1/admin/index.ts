@@ -29,6 +29,7 @@ import hostSettingsRoutes from './host-settings.routes';
 import targetRoutes from './targets.routes';
 import { apiLogRouteContext } from '../../../modules/api-logs';
 import { requireSupportReadOnlyPolicy } from '../../../shared/middleware/support-access.middleware';
+import { loadAdminAccessContext } from '../../../shared/middleware/admin-access-context.middleware';
 
 const router = Router();
 
@@ -71,6 +72,7 @@ router.use(authMiddleware);
 router.use(requireAdminRole);
 router.use(requireAdminCsrfToken);
 router.use(requireSupportReadOnlyPolicy);
+router.use(loadAdminAccessContext);
 // IMPORTANT: req.user contains the authenticated admin user's information
 
 router.post(

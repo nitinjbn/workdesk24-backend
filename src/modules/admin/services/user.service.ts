@@ -1,10 +1,11 @@
 import userRepository from '../../auth/repositories/user.repository';
 import { PaginationParams } from '../../../shared/types/base.types';
 import userDirectoryService from '../../auth/services/user-directory.service';
+import { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class UserService {
-  async getUserFilterOptions(hostId: number) {
-    return { users: await userDirectoryService.getFieldUsers(hostId) };
+  async getUserFilterOptions(hostId: number, userAccess: UserAccessScope) {
+    return { users: await userDirectoryService.getFieldUsers(hostId, userAccess) };
   }
 
   async getAllUsers(params: PaginationParams) {

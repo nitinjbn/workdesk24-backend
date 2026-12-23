@@ -14,6 +14,8 @@ const routes = require('../../src/routes/v1/admin/targets.routes').default;
 const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
 
 const actor = { hostId: 7, id: 8 };
+const adminScope = { allowedUserIds: null };
+const leaderScope = { allowedUserIds: [42] };
 const epoch = (date, zone = 'Asia/Kolkata') => moment.tz(date, zone).unix();
 
 function setup(t, settings = async () => ({
@@ -62,7 +64,10 @@ function setup(t, settings = async () => ({
   });
   const repo = new TargetRepository();
   repo.readTransaction = (work) => work({});
-  return { service: new TargetService(repo, settings), statements, db };
+  const service = new TargetService(repo, settings);
+  const list = service.list.bind(service);
+  service.list = (actor, body, scope = adminScope) => list(actor, body, scope);
+  return { service, statements, db };
 }
 
 const ids = (result) => result.targets.map((target) => target.id);
@@ -83,6 +88,41 @@ test('employee filter includes dynamic and explicit targets but excludes other a
   assert.deepEqual(result.targets.find((target) => target.id === 2).userIds, [42, 44]);
   assert.equal(statements.filter((sql) => sql.includes('FROM `wd_employee_target_assignments`')).length, 1);
   assert.deepEqual(ids(await service.list(actor, { filters: { userId: 999 } })), [8, 7, 1]);
+});
+
+test('team leader scope limits targets, assignments and pagination before counting', async (t) => {
+  const { service, db } = setup(t);
+  const now = epoch('2026-12-22 12:00:00');
+  t.mock.method(Date, 'now', () => now * 1000);
+  db.exec(`
+    INSERT INTO wd_employee_target_assignments VALUES
+      (8, 7, 3, 42, 0, ${now + 1}, NULL),
+      (9, 7, 3, 42, 0, ${now - 100}, ${now}),
+      (10, 9, 3, 42, 0, 0, NULL);
+  `);
+  const first = await service.list(actor, { page: 1, limit: 2, allowedUsers: [43] }, leaderScope);
+  const second = await service.list(actor, { page: 2, limit: 2 }, leaderScope);
+  const third = await service.list(actor, { page: 3, limit: 2 }, leaderScope);
+  assert.deepEqual(ids(first), [8, 7]);
+  assert.deepEqual(ids(second), [4, 2]);
+  assert.deepEqual(ids(third), [1]);
+  assert.deepEqual(first.pagination, { page: 1, limit: 2, total: 5, totalPages: 3 });
+  assert.deepEqual(second.targets.find((target) => target.id === 2).userIds, [42]);
+  assert.deepEqual(third.targets[0].userIds, []);
+});
+
+test('team leader employee filter and empty scope cannot expose all-user targets', async (t) => {
+  const { service } = setup(t);
+  assert.deepEqual(ids(await service.list(actor, { filters: { userId: 42 } }, leaderScope)), [8, 7, 4, 2, 1]);
+  for (const [body, scope] of [
+    [{ filters: { userId: 43 }, allowedUsers: [43] }, leaderScope],
+    [{}, { allowedUserIds: [] }],
+    [{ filters: { userId: 42 } }, { allowedUserIds: [] }],
+  ]) {
+    assert.deepEqual(await service.list(actor, body, scope), {
+      targets: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+    });
+  }
 });
 
 test('list and user filtering use unique currently effective assignments without breaking pagination', async (t) => {
@@ -221,9 +261,19 @@ test('invalid inputs are rejected before database access', async (t) => {
 test('controller uses authenticated identity and support read-only access is permitted', async (t) => {
   const list = t.mock.method(targetService, 'list', async () => ({ targets: [], pagination: {} }));
   const res = { json(body) { this.body = body; return this; } };
-  await controller.list({ user: { hostId: '7', id: '8' }, body: { hostId: 9 } }, res, assert.ifError);
+  const body = { hostId: 9, allowedUsers: [43], isAdminUser: true };
+  await controller.list({
+    user: { hostId: '7', id: '8' }, body,
+    context: { isAdminUser: false, isTeamLeader: true, allowedUsers: [42] },
+  }, res, assert.ifError);
   assert.deepEqual(list.mock.calls[0].arguments[0], actor);
+  assert.equal(list.mock.calls[0].arguments[1], body);
+  assert.deepEqual(list.mock.calls[0].arguments[2], leaderScope);
   assert.equal(res.body.success, true);
+  let contextError;
+  await controller.list({ user: { hostId: 7, id: 8 }, body }, res, (error) => { contextError = error; });
+  assert.equal(contextError.code, 'ADMIN_ACCESS_CONTEXT_REQUIRED');
+  assert.equal(list.mock.calls.length, 1);
   assert.ok(routes.stack.some((layer) => layer.route?.path === '/list' && layer.route.methods.post));
   let allowed = false;
   requireSupportReadOnlyPolicy({

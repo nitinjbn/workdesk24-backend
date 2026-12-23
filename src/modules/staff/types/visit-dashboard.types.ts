@@ -15,6 +15,7 @@ export interface VisitDashboardScope {
   teamId: number | null;
   userId: number | null;
   customerId: number | null;
+  allowedUserIds: number[] | null;
   beatZones?: Array<{
     timeZone: string;
     startUnix: number | null;

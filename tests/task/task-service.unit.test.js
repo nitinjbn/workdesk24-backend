@@ -846,6 +846,7 @@ test('app users can create tasks and update or reassign only their assigned task
 
 test('combined task creation HTTP contract and standalone API compatibility', async (context) => {
   const cookieParser = require('cookie-parser');
+  const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
   const { requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
   const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
   const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
@@ -869,7 +870,7 @@ test('combined task creation HTTP contract and standalone API compatibility', as
   app.use(express.json());
   app.use(cookieParser());
   app.use(serializer);
-  app.use('/api/v1/admin/tasks', authMiddleware, requireAdminRole, requireAdminCsrfToken, adminTaskRoutes);
+  app.use('/api/v1/admin/tasks', authMiddleware, requireAdminRole, requireAdminCsrfToken, loadAdminAccessContext, adminTaskRoutes);
   app.use(errorHandler);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

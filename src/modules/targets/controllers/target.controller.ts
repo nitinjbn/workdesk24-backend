@@ -1,6 +1,7 @@
 import { NextFunction, Response } from 'express';
 import type { AuthRequest } from '../../../shared/types/auth.types';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import targetService from '../services/target.service';
 
 export class TargetController {
@@ -29,7 +30,8 @@ export class TargetController {
           hostId: Number(req.user?.hostId),
           id: Number(req.user?.id),
         },
-        req.body ?? {}
+        req.body ?? {},
+        resolveUserAccessScope(req.context)
       );
       res.json({ success: true, message: 'Daily target report retrieved successfully', data });
     } catch (error) {
@@ -44,7 +46,8 @@ export class TargetController {
           hostId: Number(req.user?.hostId),
           id: Number(req.user?.id),
         },
-        req.body ?? {}
+        req.body ?? {},
+        resolveUserAccessScope(req.context)
       );
       res.json({ success: true, message: 'Daily target history retrieved successfully', data });
     } catch (error) {
@@ -59,7 +62,8 @@ export class TargetController {
           hostId: Number(req.user?.hostId),
           id: Number(req.user?.id),
         },
-        req.body ?? {}
+        req.body ?? {},
+        resolveUserAccessScope(req.context)
       );
       res.json({ success: true, message: 'Monthly target report retrieved successfully', data });
     } catch (error) {
@@ -74,7 +78,8 @@ export class TargetController {
           hostId: Number(req.user?.hostId),
           id: Number(req.user?.id),
         },
-        req.body ?? {}
+        req.body ?? {},
+        resolveUserAccessScope(req.context)
       );
       res.json({ success: true, message: 'Monthly target history retrieved successfully', data });
     } catch (error) {
@@ -119,7 +124,8 @@ export class TargetController {
           hostId: Number(req.user?.hostId),
           id: Number(req.user?.id),
         },
-        req.body ?? {}
+        req.body ?? {},
+        resolveUserAccessScope(req.context)
       );
       res.json({ success: true, message: 'Targets retrieved successfully', data });
     } catch (error) {

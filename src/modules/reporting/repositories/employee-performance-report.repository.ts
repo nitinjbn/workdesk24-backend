@@ -1,5 +1,6 @@
 import { QueryTypes } from 'sequelize';
 import db from '../../../models';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export interface EmployeePerformanceEmployeeRow {
   id: number;
@@ -38,8 +39,11 @@ export class EmployeePerformanceReportRepository {
   async getEmployees(
     hostId: number,
     teamId?: number,
-    userId?: number
+    userId?: number,
+    userAccess?: UserAccessScope
   ): Promise<EmployeePerformanceEmployeeRow[]> {
+    const allowedUserIds = userAccess?.allowedUserIds;
+    if (allowedUserIds?.length === 0) return [];
     const teamJoin = teamId
       ? `INNER JOIN wd_team_members tm
          ON tm.hostId = u.hostId AND tm.userId = u.id
@@ -54,9 +58,13 @@ export class EmployeePerformanceReportRepository {
          AND u.isFieldAppUser = 1
          AND u.accountStatus = 'ACTIVE'
          ${userId ? 'AND u.id = :userId' : ''}
+         ${allowedUserIds ? 'AND u.id IN (:allowedUserIds)' : ''}
        ORDER BY u.name ASC, u.id ASC`,
       {
-        replacements: { hostId, ...(teamId ? { teamId } : {}), ...(userId ? { userId } : {}) },
+        replacements: {
+          hostId, ...(teamId ? { teamId } : {}), ...(userId ? { userId } : {}),
+          ...(allowedUserIds ? { allowedUserIds } : {}),
+        },
         type: QueryTypes.SELECT,
       }
     );

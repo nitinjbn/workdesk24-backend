@@ -2,12 +2,13 @@ import { FindAndCountOptions, Includeable, Op } from 'sequelize';
 import db, { Image } from '../../../models';
 import { CommonReportSortBy, ReportResponse, ReportSortDirection } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import { buildCommonReportOrder, buildDynamicModelFilters, buildUserInclude, buildUserScopedWhere, extractUserFilter } from './user-scoped-report.helper';
 
 
 export class ActivityLogsReportRepository {
-  async getAllActivitiesReport(params: { hostId: number; filter?: Record<string, any>; page?: number; limit?: number; sortBy?: string; sortOrder?: 'ASC' | 'DESC' }): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder } = params;
+  async getAllActivitiesReport(params: { hostId: number; filter?: Record<string, any>; page?: number; limit?: number; sortBy?: string; sortOrder?: 'ASC' | 'DESC'; userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, userAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let activityWhere: Record<string, any> = { hostId };
@@ -41,7 +42,7 @@ export class ActivityLogsReportRepository {
           attributes: [],
         }
       ],
-      where: activityWhere,
+      where: userAccess ? applyUserAccessScope(activityWhere, userAccess, 'userId') : activityWhere,
       order: [sortBy && sortOrder ? [sortBy, sortOrder] : ['activityTime', 'DESC']],
       logging: console.log, // Enable logging for debugging
     };

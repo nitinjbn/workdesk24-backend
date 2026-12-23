@@ -11,6 +11,7 @@ import {
   sequelize,
 } from '../../../models';
 import type { BeatPlanAttributes } from '../../../models/schemas/BeatPlan';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import type BeatPlanModel from '../../../models/schemas/BeatPlan';
 import type { BeatPlanScheduleAttributes } from '../../../models/schemas/BeatPlanSchedule';
 import type { BeatPlanScheduleRevisionAttributes } from '../../../models/schemas/BeatPlanScheduleRevision';
@@ -32,14 +33,21 @@ export class BeatPlanRepository {
     return sequelize.transaction(work);
   }
 
-  findPlan(hostId: number, id: number, assignedUserId?: number, transaction?: Transaction) {
+  findPlan(
+    hostId: number,
+    id: number,
+    assignedUserId?: number,
+    transaction?: Transaction,
+    userAccess?: UserAccessScope
+  ) {
+    const where = {
+      hostId,
+      id,
+      isDeleted: 0,
+      ...(assignedUserId === undefined ? {} : { assignedUserId }),
+    };
     return BeatPlan.findOne({
-      where: {
-        hostId,
-        id,
-        isDeleted: 0,
-        ...(assignedUserId === undefined ? {} : { assignedUserId }),
-      },
+      where: userAccess ? applyUserAccessScope(where, userAccess, 'assignedUserId') : where,
       transaction,
       lock: transaction ? transaction.LOCK.UPDATE : undefined,
     });

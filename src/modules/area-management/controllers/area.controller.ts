@@ -26,6 +26,7 @@ export class AreaController {
           id,
           isAdmin:
             Number(req.user?.isAdminUser) === 1 ||
+            req.context?.isTeamLeader === true ||
             (req.authContext?.isSupportSession === true && Number(req.user?.isSuperAdmin) === 1),
         };
         if (!isRecord(req.body)) {

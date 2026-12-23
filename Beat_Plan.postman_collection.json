@@ -14,7 +14,7 @@
   "item": [
     {
       "name": "Admin",
-      "description": "Admin-only management. CUSTOMER plans generate visits; AREA plans save schedule-level areas and never generate visits. Modes are immutable. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie. Customer and area schedule conflicts are checked within the same Beat Plan.",
+      "description": "Admins have host-wide access. Team leaders can manage only plans assigned to allowed users and can assign only allowed users; an empty scope returns an empty list, and inaccessible plans or assignees return 404. Changes that would reconcile scheduled visits outside the scope are rejected. CUSTOMER plans generate visits; AREA plans save schedule-level areas and never generate visits. Modes are immutable. All requests require ADMIN_TOKEN and the matching admin CSRF header and cookie. Customer and area schedule conflicts are checked within the same Beat Plan.",
       "event": [{
         "listen": "prerequest",
         "script": {

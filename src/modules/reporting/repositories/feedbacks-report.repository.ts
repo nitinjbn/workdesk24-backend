@@ -8,6 +8,7 @@ import {
   GetFeedbacksReportPayload,
 } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   buildCommonReportOrder,
   buildDynamicModelFilters,
@@ -17,8 +18,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class FeedbacksReportRepository {
-  async getFeedbacksReport(params: GetFeedbacksReportPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
+  async getFeedbacksReport(params: GetFeedbacksReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let feedbackWhere: Record<string, any> = { hostId, isDeleted: 0 };
@@ -61,7 +62,8 @@ export class FeedbacksReportRepository {
         [db.Sequelize.col('user.name'), 'employeeName'],
         [db.Sequelize.col('user.employeeCode'), 'employeeCode'],
       ],
-      where: visitWhere,
+      where: userAccess && userAccess.allowedUserIds !== null
+        ? applyUserAccessScope({ ...visitWhere, hostId }, userAccess, 'userId') : visitWhere,
       include: [
         {
           model: db.User,
@@ -81,7 +83,7 @@ export class FeedbacksReportRepository {
             'address',
           ],
           required: true,
-          where: feedbackWhere,
+          where: userAccess ? applyUserAccessScope(feedbackWhere, userAccess, 'userId') : feedbackWhere,
         },
       ],
       order: [sortBy && sortOrder ? [sortBy, sortOrder] : ['checkInTime', 'DESC']],

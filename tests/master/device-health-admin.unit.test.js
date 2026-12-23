@@ -146,3 +146,16 @@ test('read-only support may use the endpoint', () => {
   }, {}, () => { continued = true; });
   assert.equal(continued, true);
 });
+
+test('admin access context does not interfere with strict request validation', async (t) => {
+  setup(t);
+  const res = { json(value) { this.body = value; return this; } };
+  let error;
+  await controller.getDeviceHealth({
+    user: { hostId: 1, id: 8 },
+    context: { allowedUsers: [3], isTeamLeader: true, isAdminUser: true },
+    body: { hostId: 1, userId: 3 },
+  }, res, (value) => { error = value; });
+  assert.ifError(error);
+  assert.equal(res.body.data.deviceHealth, null);
+});

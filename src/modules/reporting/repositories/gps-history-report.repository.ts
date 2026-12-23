@@ -13,6 +13,7 @@ import {
   ReportSortDirection,
 } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   buildCommonReportOrder,
   buildUserInclude,
@@ -36,6 +37,7 @@ export interface GpsHistoryReportQuery {
 export interface AdminGpsHistoryReportQuery {
   hostId: number;
   userId: number;
+  userAccess?: UserAccessScope;
   fromDate: number;
   tillDate: number;
 }
@@ -184,7 +186,7 @@ export class GpsHistoryReportRepository {
   async getAdminGpsHistoryReport(
     params: AdminGpsHistoryReportQuery
   ): Promise<AdminGpsHistoryResponse> {
-    const { hostId, userId, fromDate, tillDate } = params;
+    const { hostId, userId, fromDate, tillDate, userAccess } = params;
 
     const [user, attendance, visits, dailySummary] = await Promise.all([
       db.User.findOne({
@@ -257,7 +259,9 @@ export class GpsHistoryReportRepository {
             model: db.VisitSummary,
             as: 'visitSummary',
             attributes: ['totalOrders', 'totalPayments', 'totalFeedbacks', 'totalImages'],
-            where: {
+            where: userAccess && userAccess.allowedUserIds !== null ? applyUserAccessScope({
+              hostId, isDeleted: 0,
+            }, userAccess, 'userId') : {
               isDeleted: 0,
             },
             required: false,
@@ -765,8 +769,9 @@ export class GpsHistoryReportRepository {
   async getLastLocationsReport(params: {
     hostId: number;
     filter?: Record<string, any>;
+    userAccess?: UserAccessScope;
   }): Promise<{ lastLocations: any[] }> {
-    const { hostId, filter } = params;
+    const { hostId, filter, userAccess } = params;
     const attendanceWhere: Record<string, any> = {
       hostId,
       isDeleted: 0,
@@ -789,7 +794,7 @@ export class GpsHistoryReportRepository {
 
     const presentAttendanceRows = await db.Attendance.findAll({
       attributes: ['userId'],
-      where: attendanceWhere,
+      where: userAccess ? applyUserAccessScope(attendanceWhere, userAccess, 'userId') : attendanceWhere,
       include: [
         {
           model: db.User,

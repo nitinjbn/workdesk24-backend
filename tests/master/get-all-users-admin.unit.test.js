@@ -8,6 +8,8 @@ const controller = require('../../src/modules/admin/controllers/user.controller'
 const routes = require('../../src/routes/v1/admin/users.routes').default;
 const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
 
+const adminContext = { isAdminUser: true, isTeamLeader: false, allowedUsers: [] };
+
 function response() {
   return {
     statusCode: 200,
@@ -42,6 +44,7 @@ test('admin filter lookup returns the complete sorted field-user list for the au
 
   await controller.getUserFilterOptions({
     user: { hostId: '3' },
+    context: adminContext,
     body: { hostId: 4, page: 2, limit: 1, filter: { name: 'Zoe' } },
   }, res, assert.ifError);
 
@@ -63,7 +66,7 @@ test('admin filter lookup returns the complete sorted field-user list for the au
 test('empty results and invalid authenticated hosts are handled without trusting the body', async (t) => {
   const findAll = t.mock.method(User, 'findAll', async () => []);
   const res = response();
-  await controller.getUserFilterOptions({ user: { hostId: 3 } }, res, assert.ifError);
+  await controller.getUserFilterOptions({ user: { hostId: 3 }, context: adminContext }, res, assert.ifError);
   assert.deepEqual(res.body.data, { users: [] });
 
   for (const hostId of [
@@ -83,7 +86,7 @@ test('forwards query failures and exposes the route to read-only support', async
   t.mock.method(User, 'findAll', async () => { throw error; });
   const res = response();
   let forwarded;
-  await controller.getUserFilterOptions({ user: { hostId: 3 } }, res, (err) => { forwarded = err; });
+  await controller.getUserFilterOptions({ user: { hostId: 3 }, context: adminContext }, res, (err) => { forwarded = err; });
   assert.equal(forwarded, error);
   assert.equal(res.body, undefined);
 
@@ -95,4 +98,40 @@ test('forwards query failures and exposes the route to read-only support', async
     authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
   }, response(), () => { allowed = true; });
   assert.equal(allowed, true);
+});
+
+test('filter lookup applies allowed IDs in SQL without accepting scope from the body', async (t) => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  database.exec(`
+    CREATE TABLE wd_users (id INTEGER, hostId INTEGER, name TEXT, isDeleted INTEGER, isFieldAppUser INTEGER);
+    INSERT INTO wd_users VALUES
+      (1, 3, 'Allowed', 0, 1),
+      (2, 3, 'Not allowed', 0, 1),
+      (3, 4, 'Other host', 0, 1),
+      (4, 3, 'Deleted', 1, 1),
+      (5, 3, 'Not field user', 0, 0);
+  `);
+  t.mock.method(User.sequelize, 'query', async (sql) =>
+    database.prepare(sql).all().map((row) => User.build({ ...row })));
+  const context = { isAdminUser: false, isTeamLeader: true, allowedUsers: [1, 3, 4, 5] };
+  const res = response();
+  await controller.getUserFilterOptions({
+    user: { hostId: 3 }, context, body: { allowedUsers: [2], isAdminUser: true },
+  }, res, assert.ifError);
+  assert.deepEqual(res.body.data, { users: [{ userId: 1, name: 'Allowed' }] });
+
+  const empty = response();
+  await controller.getUserFilterOptions({
+    user: { hostId: 3 }, context: { ...context, allowedUsers: [] },
+  }, empty, assert.ifError);
+  assert.deepEqual(empty.body.data, { users: [] });
+});
+
+test('filter lookup rejects missing access context rather than exposing all users', async (t) => {
+  const findAll = t.mock.method(User, 'findAll', async () => []);
+  let error;
+  await controller.getUserFilterOptions({ user: { hostId: 3 }, body: {} }, response(), (err) => { error = err; });
+  assert.equal(error.code, 'ADMIN_ACCESS_CONTEXT_REQUIRED');
+  assert.equal(findAll.mock.callCount(), 0);
 });

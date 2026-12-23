@@ -7,6 +7,7 @@ import {
   GetImagesReportPayload,
 } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   buildCommonReportOrder,
   buildDynamicModelFilters,
@@ -16,8 +17,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class ImagesReportRepository {
-  async getImagesReport(params: GetImagesReportPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
+  async getImagesReport(params: GetImagesReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let imageWhere: Record<string, any> = { hostId, isDeleted: 0 };
@@ -60,7 +61,8 @@ export class ImagesReportRepository {
         [db.Sequelize.col('user.name'), 'employeeName'],
         [db.Sequelize.col('user.employeeCode'), 'employeeCode'],
       ],
-      where: visitWhere,
+      where: userAccess && userAccess.allowedUserIds !== null
+        ? applyUserAccessScope({ ...visitWhere, hostId }, userAccess, 'userId') : visitWhere,
       include: [
         {
           model: db.User,
@@ -80,7 +82,7 @@ export class ImagesReportRepository {
             'address',
           ],
           required: true,
-          where: imageWhere,
+          where: userAccess ? applyUserAccessScope(imageWhere, userAccess, 'userId') : imageWhere,
         },
       ],
       order: [sortBy && sortOrder ? [sortBy, sortOrder] : ['checkInTime', 'DESC']],

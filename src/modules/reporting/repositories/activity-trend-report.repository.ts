@@ -1,14 +1,18 @@
 import { QueryTypes } from 'sequelize';
 import db from '../../../models';
 import { ActivityTrendSummaryRow } from '../types/report.types';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class ActivityTrendReportRepository {
   async getActivityTrendReport(params: {
     hostId: number;
     fromDateUnix: number;
     tillDateUnix: number;
+    userAccess?: UserAccessScope;
   }): Promise<ActivityTrendSummaryRow[]> {
-    const { hostId, fromDateUnix, tillDateUnix } = params;
+    const { hostId, fromDateUnix, tillDateUnix, userAccess } = params;
+    const allowedUserIds = userAccess?.allowedUserIds;
+    if (allowedUserIds?.length === 0) return [];
 
     const rows = (await db.sequelize.query(
       `SELECT reportDate,
@@ -19,11 +23,12 @@ export class ActivityTrendReportRepository {
       FROM wd_user_daily_summary
       WHERE hostId = :hostId
         AND isDeleted = 0
+        ${allowedUserIds ? 'AND userId IN (:allowedUserIds)' : ''}
         AND reportDate BETWEEN :fromDateUnix AND :tillDateUnix
       GROUP BY reportDate
       ORDER BY reportDate ASC`,
       {
-        replacements: { hostId, fromDateUnix, tillDateUnix },
+        replacements: { hostId, fromDateUnix, tillDateUnix, ...(allowedUserIds ? { allowedUserIds } : {}) },
         type: QueryTypes.SELECT,
       }
     )) as ActivityTrendSummaryRow[];

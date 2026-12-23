@@ -18,6 +18,7 @@ import {
 } from './user-scoped-report.helper';
 import moment from 'moment-timezone';
 import { CONFIG } from '../../../config/constants';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type AttendanceInstance = typeof Attendance.prototype;
 const ATTENDANCE_COLUMNS = Object.keys(
@@ -37,6 +38,7 @@ export interface AttendanceReportQuery {
   sortBy: CommonReportSortBy;
   sortOrder: ReportSortDirection;
   download?: boolean;
+  userAccess?: UserAccessScope;
 }
 
 export interface MonthlyAttendanceSource {
@@ -62,7 +64,8 @@ type MonthlyAttendanceQuery = Omit<MonthlyAttendanceReportPayload, 'filter'> & {
 export class AttendanceReportRepository {
   async getMonthlyAttendanceReport(
     payload: MonthlyAttendanceQuery,
-    timeZone = CONFIG.REPORTING.TIMEZONE
+    timeZone = CONFIG.REPORTING.TIMEZONE,
+    userAccess?: UserAccessScope
   ): Promise<MonthlyAttendanceSource> {
     const { hostId, filter } = payload;
     const userIds = filter.userId;
@@ -80,16 +83,17 @@ export class AttendanceReportRepository {
 
     const { offset, page, limit } = baseReportHelper.normalizePagination(payload);
 
+    const attendanceWhere = {
+      hostId,
+      isDeleted: 0,
+      ...(userIds?.length ? { userId: { [Op.in]: userIds } } : {}),
+      attendanceTime: { [Op.gte]: attendanceTime.from, [Op.lt]: attendanceTime.to },
+    };
     // Fetch attendance first so users deleted after marking attendance
     // can still be identified for the selected period
     const attendance = (await Attendance.findAll({
       attributes: ['userId', 'attendanceTime', 'attendanceStatus'],
-      where: {
-        hostId,
-        isDeleted: 0,
-        ...(userIds?.length ? { userId: { [Op.in]: userIds } } : {}),
-        attendanceTime: { [Op.gte]: attendanceTime.from, [Op.lt]: attendanceTime.to },
-      },
+      where: userAccess ? applyUserAccessScope(attendanceWhere, userAccess, 'userId') : attendanceWhere,
       raw: true,
     })) as Array<{ userId: number; attendanceTime: number; attendanceStatus?: string }>;
 
@@ -107,7 +111,7 @@ export class AttendanceReportRepository {
     }
 
     const userQuery = {
-      where: userWhere,
+      where: userAccess ? applyUserAccessScope(userWhere, userAccess, 'id') : userWhere,
       attributes: ['id', 'employeeCode', 'name', 'holidayCalendarId'],
       include: [
         {
@@ -208,6 +212,7 @@ export class AttendanceReportRepository {
       sortBy,
       sortOrder,
       download,
+      userAccess,
     } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
     const where = this.buildWhere(filter, userId);
@@ -227,7 +232,7 @@ export class AttendanceReportRepository {
           [db.Sequelize.col('user.employeeCode'), 'employeeCode'],
         ],
       },
-      where: {
+      where: userAccess ? applyUserAccessScope({ ...where, hostId }, userAccess, 'userId') : {
         ...where,
         hostId,
       },

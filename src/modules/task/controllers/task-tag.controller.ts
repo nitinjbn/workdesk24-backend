@@ -17,7 +17,8 @@ export class TaskTagController {
       const data = await tagService[action]({
         ...body,
         hostId: Number(req.user!.hostId),
-        isAdmin: Number(req.user!.isAdminUser) === 1 || req.authContext?.isSupportSession === true,
+        isAdmin: Number(req.user!.isAdminUser) === 1 ||
+          req.context?.isTeamLeader === true || req.authContext?.isSupportSession === true,
       });
       res.json({ success: true, message, data });
     } catch (error) {

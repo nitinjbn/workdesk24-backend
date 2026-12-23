@@ -9,6 +9,7 @@ export interface AuthUser {
   isFieldAppUser?: number;
   isAdminUser?: number;
   isSuperAdmin?: number;
+  isTeamLeader?: number;
 }
 
 export interface AuthContext {
@@ -20,9 +21,16 @@ export interface AuthContext {
   accessMode?: 'SUPPORT_FULL' | 'SUPPORT_READ_ONLY';
 }
 
+export interface AdminAccessContext {
+  allowedUsers: number[];
+  isTeamLeader: boolean;
+  isAdminUser: boolean;
+}
+
 export interface AuthRequest extends Request {
   user?: AuthUser;
   authContext?: AuthContext;
+  context?: AdminAccessContext;
   body: any;
   headers: any;
 }

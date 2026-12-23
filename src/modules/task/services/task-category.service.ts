@@ -1,9 +1,10 @@
 import { Transaction, UniqueConstraintError } from 'sequelize';
 import { sequelize, TaskCategory } from '../../../models';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import categoryRepository, { TaskCategoryRepository } from '../repositories/task-category.repository';
 
-interface CategoryScope { hostId: number; isAdmin: boolean }
+interface CategoryScope { hostId: number; isAdmin: boolean; userAccess?: UserAccessScope }
 interface CategoryFields {
   name?: unknown; description?: unknown; taskNumberPrefix?: unknown;
   nextTaskNumber?: unknown; isEnabled?: unknown;
@@ -142,6 +143,7 @@ export class TaskCategoryService {
     }
     const result = await this.repository.list({
       hostId: payload.hostId,
+      ...(payload.userAccess ? { userAccess: payload.userAccess } : {}),
       ...(paginated ? { page, limit } : {}),
       search: typeof payload.search === 'string' ? payload.search.trim() : undefined,
       isEnabled: payload.isEnabled === undefined ? undefined : this.enabled(payload.isEnabled),
@@ -173,7 +175,7 @@ export class TaskCategoryService {
 
   async detail(payload: CategoryScope & { taskCategoryId: unknown }) {
     this.requireScope(payload);
-    const category = await this.repository.detail(payload.hostId, taskCategoryId(payload.taskCategoryId));
+    const category = await this.repository.detail(payload.hostId, taskCategoryId(payload.taskCategoryId), payload.userAccess);
     if (!category) throw categoryError('TASK_CATEGORY_NOT_FOUND', 'Task category not found', 404);
     return { category: categoryData(category) };
   }

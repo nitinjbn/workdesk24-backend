@@ -71,6 +71,27 @@ test('admin refresh retains the established response and rotates its existing se
   assert.deepEqual(result.subscription, subscription);
 });
 
+test('team leaders can refresh admin sessions without being admins', async (context) => {
+  const user = createUser({ isAdminUser: 0, isTeamLeader: 1, isSuperAdmin: 0 });
+  mockRotation(context, user);
+  context.mock.method(authService, 'getPermissionsByModuleForUser', async () => []);
+  context.mock.method(authService, 'getSubscriptionStatusForHost', async () => ({}));
+
+  const result = await authService.refreshAdminSession('old-refresh-token');
+  assert.equal(result.user.id, user.id);
+  assert.equal(result.refreshToken, issuedTokens.refreshToken);
+});
+
+test('admin refresh denies and revokes sessions for users without either flag', async (context) => {
+  const user = createUser({ isAdminUser: 0, isTeamLeader: 0 });
+  context.mock.method(authService, 'verifyRefreshToken', () => refreshPayload);
+  context.mock.method(userRepository, 'findById', async () => user);
+  const revoke = context.mock.method(refreshTokenRepository, 'revokeAllActiveForUser', async () => {});
+
+  await assert.rejects(authService.refreshAdminSession('old-refresh-token'), { code: 'ADMIN_PORTAL_ACCESS_DENIED' });
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
 test('Super Admin refresh preserves its existing response and original identity', async (context) => {
   const user = createUser({ isAdminUser: 0, isSuperAdmin: 1 });
   mockRotation(context, user);

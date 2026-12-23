@@ -31,6 +31,21 @@ A production-ready Node.js REST API with Express, Sequelize ORM, MySQL, JWT auth
 - SQL injection protection (Sequelize ORM)
 - Input validation framework ready
 
+Protected admin requests receive server-generated `req.context.allowedUsers`,
+`req.context.isTeamLeader`, and `req.context.isAdminUser` fields. The flags are booleans
+reflecting the authenticated user's stored flags, including for support sessions.
+For a team leader it contains direct, non-deleted reports in the current host;
+for other users it is empty. These values are independent of client-supplied
+request body fields. The admin `/users/getUsers`, `/users/getAllUsers`, and
+visit and task endpoints restrict non-admin access to `allowedUsers`. Visit and
+task scheduling or reassignment also require the assignee to be allowed. Task
+tags and categories remain host-wide, but category task counts are scoped.
+Other endpoints do not yet use this scope.
+Admin portal access is granted to admins and team leaders. Team leaders can
+access admin routes before the remaining endpoints have user-scope filtering;
+route-specific business rules still apply.
+Apply the team-leader migration before deploying this middleware.
+
 ### Developer Experience
 - Hot reload with Nodemon
 - Comprehensive documentation

@@ -7,6 +7,12 @@ only read plans assigned to their authenticated user ID. Host and actor come
 from authentication, never the request body. Responses use
 `{ "success": true, "message": "...", "data": { ... } }`.
 
+Admin users retain host-wide access. Team leaders can list and manage only plans
+assigned to their allowed users and can create or reassign plans only to those
+users. An empty scope returns an empty list; inaccessible plans or assignees
+return 404. Changes that would reconcile scheduled visits assigned to users
+outside the scope are rejected and rolled back. App access is unchanged.
+
 The standalone [Beat Plan Postman collection](../Beat_Plan.postman_collection.json)
 contains all admin and app requests. Set its `BASE_URL`, `ADMIN_TOKEN`, `TOKEN`
 and `ADMIN_CSRF_TOKEN` collection variables; set `ADMIN_CSRF_COOKIE_NAME` if the

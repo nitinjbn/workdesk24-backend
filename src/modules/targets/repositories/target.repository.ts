@@ -12,6 +12,7 @@ import {
 import type { EmployeeTargetAttributes } from '../../../models/schemas/EmployeeTarget';
 import type { EmployeeTargetRevisionAttributes } from '../../../models/schemas/EmployeeTargetRevision';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 const targetAttributes = ['id', 'name', 'targetPeriod', 'applicableToAllUsers', 'startDate', 'endDate',
   'startMonth', 'endMonth', 'timeZone', 'totalOrders', 'totalOrderAmount', 'totalVisits',
@@ -42,7 +43,7 @@ export class TargetRepository {
     });
   }
 
-  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined, transaction?: Transaction) {
+  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined, transaction: Transaction, userAccess: UserAccessScope) {
     const membersPromise = teamId === undefined
       ? Promise.resolve<number[] | undefined>(undefined)
       : TeamMember.findAll({
@@ -55,17 +56,17 @@ export class TargetRepository {
     return membersPromise.then((teamUserIds) => {
       const allowedIds = teamUserIds === undefined
         ? userIds
-        : userIds?.length
+        : userIds !== undefined
           ? userIds.filter((id) => teamUserIds.includes(id))
           : teamUserIds;
       if (allowedIds && allowedIds.length === 0) return [];
       return User.findAll({
         attributes: ['id', 'name', 'profileImageUrl'],
-        where: {
+        where: applyUserAccessScope({
           hostId,
           isDeleted: 0,
           ...(allowedIds ? { id: { [Op.in]: allowedIds } } : {}),
-        },
+        }, userAccess, 'id'),
         order: [['name', 'ASC'], ['id', 'ASC']],
         transaction,
       });
@@ -352,14 +353,31 @@ export class TargetRepository {
     limit: number,
     userId: number | undefined,
     asOf: number,
+    userAccess: UserAccessScope,
     transaction: Transaction
   ) {
+    const allowedUserIds = userAccess.allowedUserIds === null ? null :
+      userAccess.allowedUserIds.map((id) => sequelize.escape(id)).join(', ') || 'NULL';
     return EmployeeTarget.findAndCountAll({
       attributes: targetAttributes,
       where: {
         [Op.and]: [
           where,
           { hostId, isDeleted: 0 },
+          ...(allowedUserIds === null ? [] : userAccess.allowedUserIds?.length === 0 ? [{
+            id: { [Op.in]: [] },
+          }] : [{
+            [Op.or]: [
+              { applicableToAllUsers: true },
+              sequelize.literal(`EXISTS (
+                SELECT 1 FROM wd_employee_target_assignments AS a
+                WHERE a.hostId = EmployeeTarget.hostId AND a.targetId = EmployeeTarget.id
+                  AND a.userId IN (${allowedUserIds}) AND a.isDeleted = 0
+                  AND a.effectiveFrom <= ${sequelize.escape(asOf)}
+                  AND (a.effectiveTo IS NULL OR a.effectiveTo > ${sequelize.escape(asOf)})
+              )`),
+            ],
+          }]),
           ...(userId === undefined ? [] : [{
             [Op.or]: [
               { applicableToAllUsers: true },
@@ -381,14 +399,14 @@ export class TargetRepository {
     });
   }
 
-  listAssignments(hostId: number, targetIds: number[], asOf: number, transaction: Transaction) {
+  listAssignments(hostId: number, targetIds: number[], asOf: number, userAccess: UserAccessScope, transaction: Transaction) {
     return EmployeeTargetAssignment.findAll({
       attributes: ['targetId', 'userId'],
-      where: {
+      where: applyUserAccessScope({
         hostId, targetId: { [Op.in]: targetIds }, isDeleted: 0,
         effectiveFrom: { [Op.lte]: asOf },
         [Op.or]: [{ effectiveTo: null }, { effectiveTo: { [Op.gt]: asOf } }],
-      },
+      }, userAccess, 'userId'),
       group: ['targetId', 'userId'],
       order: [['targetId', 'ASC'], ['userId', 'ASC']],
       transaction,

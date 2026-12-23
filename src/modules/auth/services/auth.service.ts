@@ -40,6 +40,7 @@ import {
 } from '../../../shared/utils/host-settings.util';
 import hostService from '../../master/services/host.service';
 import { JwtPayload } from '../../../shared/types/auth.types';
+import { hasAdminPortalAccess } from '../../../shared/utils/admin-portal-access.util';
 
 interface RegisterDto {
   hostId?: number;
@@ -188,6 +189,10 @@ type LoginUser = NonNullable<Awaited<ReturnType<typeof userRepository.findWithPa
 type AuthUser = NonNullable<Awaited<ReturnType<typeof userRepository.findById>>>;
 
 export class AuthService {
+  async getDirectReportIds(hostId: number, userId: number): Promise<number[]> {
+    return userRepository.findDirectReportIds(hostId, userId);
+  }
+
   async register(data: RegisterDto): Promise<AuthResponse> {
     const {
       hostId,
@@ -479,7 +484,7 @@ export class AuthService {
       ? await this.validateHostSpecificCredentials(data)
       : await this.validateCredentials(data);
 
-    if (!user.isAdminUser) {
+    if (!hasAdminPortalAccess(user)) {
       throw createConfiguredError('ADMIN_PORTAL_ACCESS_DENIED');
     }
 
@@ -890,7 +895,7 @@ export class AuthService {
       throw createConfiguredError('ACCOUNT_INACTIVE');
     }
 
-    if (!user.isAdminUser) {
+    if (!hasAdminPortalAccess(user)) {
       await userRefreshTokenRepository.revokeAllActiveForUser(payload.userId);
       throw createConfiguredError('ADMIN_PORTAL_ACCESS_DENIED');
     }

@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import userService from '../services/user.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class UserController {
   async getUserFilterOptions(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -20,7 +21,10 @@ export class UserController {
         return;
       }
 
-      const result = await userService.getUserFilterOptions(hostId);
+      const result = await userService.getUserFilterOptions(
+        hostId,
+        resolveUserAccessScope(req.context)
+      );
       res.json({
         success: true,
         message: 'Users retrieved successfully',

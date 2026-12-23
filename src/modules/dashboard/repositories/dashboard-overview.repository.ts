@@ -1,6 +1,7 @@
 import { Op, QueryTypes } from 'sequelize';
 import moment from 'moment-timezone';
 import db from '../../../models';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import type {
   DashboardResolvedDateRange,
   DashboardResolvedFilters,
@@ -76,8 +77,19 @@ interface LeaveTrendRow {
 export class DashboardOverviewRepository {
   public async resolveScopedEmployeeIds(
     hostId: number,
-    filters: DashboardResolvedFilters
+    filters: DashboardResolvedFilters,
+    userAccess: UserAccessScope
   ): Promise<number[] | undefined> {
+    if (!filters.employeeIds?.length && !filters.teamIds?.length) {
+      return userAccess.allowedUserIds === null
+        ? undefined
+        : [...new Set(userAccess.allowedUserIds)].sort((a, b) => a - b);
+    }
+
+    if (userAccess.allowedUserIds?.length === 0) {
+      return [];
+    }
+
     const where: Record<string, unknown> = {
       hostId,
       isDeleted: 0,
@@ -93,19 +105,16 @@ export class DashboardOverviewRepository {
       where.reportingManagerId = { [Op.in]: filters.teamIds };
     }
 
-    if (!filters.employeeIds?.length && !filters.teamIds?.length) {
-      return undefined;
-    }
-
     const users = await db.User.findAll({
       attributes: ['id'],
-      where,
+      where: applyUserAccessScope(where, userAccess, 'id'),
       raw: true,
     });
 
     return users
       .map((user: any) => Number(user.id))
-      .filter((userId) => Number.isInteger(userId) && userId > 0);
+      .filter((userId) => Number.isInteger(userId) && userId > 0)
+      .sort((a, b) => a - b);
   }
 
   public async getKpiCounts(scope: DashboardAggregateScope): Promise<DashboardKpiCounts> {

@@ -8,6 +8,7 @@ import {
   GetPaymentsReportPayload,
 } from '../types/report.types';
 import baseReportHelper from '../helpers/base-report.helper';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   buildCommonReportOrder,
   buildDynamicModelFilters,
@@ -17,8 +18,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class PaymentsReportRepository {
-  async getPaymentsReport(params: GetPaymentsReportPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
+  async getPaymentsReport(params: GetPaymentsReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let paymentWhere: Record<string, any> = { hostId, isDeleted: 0 };
@@ -62,14 +63,17 @@ export class PaymentsReportRepository {
         [db.Sequelize.col('user.name'), 'employeeName'],
         [db.Sequelize.col('user.employeeCode'), 'employeeCode'],
       ],
-      where: visitWhere,
+      where: userAccess && userAccess.allowedUserIds !== null
+        ? applyUserAccessScope({ ...visitWhere, hostId }, userAccess, 'userId') : visitWhere,
       include: [
         {
           model: db.VisitSummary,
           as: 'visitSummary',
           attributes: [],
           required: true,
-          where: {
+          where: userAccess && userAccess.allowedUserIds !== null ? applyUserAccessScope({
+            hostId, isDeleted: 0,
+          }, userAccess, 'userId') : {
             isDeleted: 0,
           },
         },
@@ -95,7 +99,7 @@ export class PaymentsReportRepository {
             'address',
           ],
           required: true,
-          where: paymentWhere,
+          where: userAccess ? applyUserAccessScope(paymentWhere, userAccess, 'userId') : paymentWhere,
         },
       ],
       order: [sortBy && sortOrder ? [sortBy, sortOrder] : ['checkInTime', 'DESC']],

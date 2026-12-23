@@ -142,7 +142,11 @@ test('Beat Plan endpoints return plain records through the response serializer',
   };
   const request = async (action, body, scope = 'admin') => {
     const controller = new BeatPlanController(scope, service);
-    const req = { user: { id: scope === 'app' ? 2 : 1, hostId: 7, isAdminUser: 1 }, body };
+    const req = {
+      user: { id: scope === 'app' ? 2 : 1, hostId: 7, isAdminUser: 1 },
+      context: scope === 'admin' ? { isAdminUser: true, isTeamLeader: false, allowedUsers: [] } : undefined,
+      body,
+    };
     let response;
     const res = {
       status(code) { this.code = code; return this; },
@@ -260,7 +264,7 @@ test('Beat Plan update replaces schedules by ID and creates entries without IDs'
   const generation = { generateSchedule: async () => [], notify: async () => {} };
   const service = new BeatPlanService(repo, async () => ({ timeZone: 'Asia/Kolkata' }), generation, reconciliation);
 
-  const result = await service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true }, {
+  const result = await service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } }, {
     beatPlanId: 1,
     name: 'Updated Route',
     schedules: [
@@ -281,7 +285,7 @@ test('Beat Plan update replaces schedules by ID and creates entries without IDs'
   assert.equal(createdRevisions[0].effectiveDate, startDate);
   assert.equal(Number(removed.isDeleted), 1);
   assert.equal(result.affectedVisitCount, 0);
-  await assert.rejects(service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true }, {
+  await assert.rejects(service.update({ id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } }, {
     beatPlanId: 1,
     schedules: [
       { id: 32, recurrenceType: 'INTERVAL', intervalDays: 21, startDate: '2099-01-16', customerIds: [11] },
@@ -319,7 +323,7 @@ test('admin list and detail format audit timestamps using current host settings 
     calls++;
     return { timeZone, dateTimeFormat: 'YYYY-MM-DD HH:mm', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' };
   });
-  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
   const app = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
   const list = await service.list(admin, {});
   assert.equal(list.beatPlans[0].createdAt, '2024-12-31 19:00');
@@ -372,7 +376,7 @@ test('admin detail batches customers by schedule and preserves empty schedules',
     },
   };
   const service = new BeatPlanService(repo, async () => ({ timeZone: 'UTC' }));
-  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
   const app = { id: 2, hostId: 7, scope: 'app', isAdmin: false };
   const detail = (await service.detail(admin, { beatPlanId: 1 })).beatPlan;
   assert.deepEqual(detail.schedules.map((schedule) => schedule.customers), [
@@ -407,7 +411,7 @@ test('admin list batches schedule counts for the current page and returns zero w
     },
   };
   const service = new BeatPlanService(repo, async () => ({ timeZone: 'UTC' }));
-  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true };
+  const admin = { id: 1, hostId: 7, scope: 'admin', isAdmin: true, userAccess: { allowedUserIds: null } };
   const result = await service.list(admin, { page: 2, limit: 3 });
   assert.deepEqual(result.beatPlans.map((plan) => plan.assignedUserName), ['Employee', 'Other', 'Admin']);
   assert.deepEqual(userCalls, [{ hostId: 7, ids: [1, 2, 3] }]);
