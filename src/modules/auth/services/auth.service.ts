@@ -193,10 +193,15 @@ export class AuthService {
     return userRepository.findDirectReportIds(hostId, userId);
   }
 
-  async getReportHierarchyIds(hostId: number, userId: number): Promise<number[]> {
-    const visited = new Set<number>([userId]);
-    const allowedUsers: number[] = [userId];
-    let managerIds = [Number(userId)];
+  async getReportHierarchyIds(hostId: number, userId: number | string): Promise<number[]> {
+    const rootId = typeof userId === 'number' || /^[1-9]\d*$/.test(userId) ? Number(userId) : NaN;
+    if (!Number.isSafeInteger(rootId) || rootId <= 0) {
+      throw new Error('Hierarchy root has an invalid user ID');
+    }
+
+    const visited = new Set<number>([rootId]);
+    const allowedUsers: number[] = [rootId];
+    let managerIds = [rootId];
 
     while (managerIds.length > 0) {
       const reportIds = await userRepository.findDirectReportIds(hostId, managerIds);

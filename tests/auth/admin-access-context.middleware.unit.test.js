@@ -12,6 +12,7 @@ const userRepository = require('../../src/modules/auth/repositories/user.reposit
 const authService = require('../../src/modules/auth/services/auth.service').default;
 const { authMiddleware, requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
 const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
+const { resolveUserAccessScope } = require('../../src/shared/utils/user-access-scope.util');
 
 test.after(async () => {
   await models.sequelize.close();
@@ -79,12 +80,23 @@ test('leader scope includes the complete same-host hierarchy and terminates on c
       .map((user) => ({ id: String(user.id) }));
   });
 
-  const req = { user: { hostId: 7, id: 11, isTeamLeader: 1, isAdminUser: 0 } };
+  const req = { user: { hostId: 7, id: '11', isTeamLeader: 1, isAdminUser: 0 } };
   await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
   assert.deepEqual(req.context, {
     allowedUsers: [11, 12, 13, 14, 15, 16], isTeamLeader: true, isAdminUser: false,
   });
+  assert.deepEqual(resolveUserAccessScope(req.context), { allowedUserIds: [11, 12, 13, 14, 15, 16] });
   assert.deepEqual(batches, [[11], [12, 13], [14], [15], [16]]);
+});
+
+test('hierarchy includes a numeric root without reports and rejects invalid root IDs', async (t) => {
+  const findReports = t.mock.method(userRepository, 'findDirectReportIds', async () => []);
+  assert.deepEqual(await authService.getReportHierarchyIds(7, '48'), [48]);
+  assert.deepEqual(findReports.mock.calls[0].arguments, [7, [48]]);
+  for (const id of ['9007199254740993', '0', '-1', '1.5', '', ' 48', 0]) {
+    await assert.rejects(authService.getReportHierarchyIds(7, id), /invalid user ID/);
+  }
+  assert.equal(findReports.mock.callCount(), 1);
 });
 
 test('an error at a deeper hierarchy level is forwarded without setting partial context', async (t) => {
