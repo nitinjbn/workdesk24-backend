@@ -109,10 +109,14 @@ test('authenticated read-only support is scoped on both admin endpoints', async 
     id: 8, hostId: 2, email: 'support@example.com', roleId: 1,
     isAdminUser: 0, isTeamLeader: 1, isSuperAdmin: 1, accountStatus: 'ACTIVE',
   }));
-  t.mock.method(userRepository, 'findDirectReportIds', async (hostId, userId) => {
+  t.mock.method(userRepository, 'findDirectReportIds', async (hostId, managerIds) => {
     assert.equal(hostId, 3);
-    assert.equal(userId, 8);
-    return [1, 3];
+    if (managerIds.includes(8)) {
+      assert.deepEqual(managerIds, [8]);
+      return [1, 3];
+    }
+    assert.deepEqual(managerIds, [1, 3]);
+    return [];
   });
   t.mock.method(switchRepository, 'findBySwitchSessionId', async () => ({
     userId: 8, switchSessionId: 'switch-id', contextVersion: 1,

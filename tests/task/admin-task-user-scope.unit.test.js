@@ -227,7 +227,7 @@ test('authenticated admin routes enforce leader scope without restricting admins
   let user = { ...leader, accountStatus: 'ACTIVE' };
   let allowed = [22];
   t.mock.method(users, 'findById', async () => user);
-  t.mock.method(authService, 'getDirectReportIds', async () => allowed);
+  t.mock.method(authService, 'getReportHierarchyIds', async () => allowed);
   t.mock.method(db.HostSettings, 'findAll', async () => []);
   const repository = {
     async getTask(_hostId, taskId) {

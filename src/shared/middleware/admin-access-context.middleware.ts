@@ -16,7 +16,7 @@ export const loadAdminAccessContext = async (
 
     const isTeamLeader = Number(req.user.isTeamLeader) === 1;
     const allowedUsers = isTeamLeader
-      ? await authService.getDirectReportIds(req.user.hostId, req.user.id)
+      ? await authService.getReportHierarchyIds(req.user.hostId, req.user.id)
       : [];
     req.context = {
       ...req.context,

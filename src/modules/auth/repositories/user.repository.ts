@@ -12,10 +12,19 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     super(User as any);
   }
 
-  async findDirectReportIds(hostId: number, reportingManagerId: number): Promise<number[]> {
+  async findDirectReportIds(
+    hostId: number,
+    reportingManagerId: number | number[]
+  ): Promise<number[]> {
     const users = await User.findAll({
       attributes: ['id'],
-      where: { hostId, reportingManagerId, isDeleted: 0 },
+      where: {
+        hostId,
+        reportingManagerId: Array.isArray(reportingManagerId)
+          ? { [Op.in]: reportingManagerId }
+          : reportingManagerId,
+        isDeleted: 0,
+      },
     });
 
     return users.map((user) => {

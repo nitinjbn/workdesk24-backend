@@ -354,7 +354,7 @@ test('admin report share is mounted behind authentication, role, CSRF, and acces
   t.mock.method(users, 'findById', async () => ({
     id: 100, hostId: 42, isAdminUser: 0, isTeamLeader: teamLeader, accountStatus: 'ACTIVE',
   }));
-  t.mock.method(authService, 'getDirectReportIds', async () => [7]);
+  t.mock.method(authService, 'getReportHierarchyIds', async () => [7]);
   const generate = t.mock.method(orderShareService, 'generate', async (params) => ({
     format: 'TEXT', orderId: params.orderId, shareText: 'Test order', fileName: 'order.txt',
   }));

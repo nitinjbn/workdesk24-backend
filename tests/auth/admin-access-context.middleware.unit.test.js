@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
+const { Op } = require('sequelize');
 const models = require('../../src/models');
 const User = require('../../src/models/schemas/User').default;
 const userRepository = require('../../src/modules/auth/repositories/user.repository').default;
@@ -52,8 +53,55 @@ test('direct report IDs cannot silently lose numeric precision', async (t) => {
   await assert.rejects(userRepository.findDirectReportIds(7, 11), /invalid user ID/);
 });
 
+test('leader scope includes the complete same-host hierarchy and terminates on cycles', async (t) => {
+  const users = [
+    { id: 11, hostId: 7, reportingManagerId: 16, isDeleted: 0 },
+    { id: 12, hostId: 7, reportingManagerId: 11, isDeleted: 0 },
+    { id: 13, hostId: 7, reportingManagerId: 11, isDeleted: 0 },
+    { id: 14, hostId: 7, reportingManagerId: 12, isDeleted: 0 },
+    { id: 15, hostId: 7, reportingManagerId: 14, isDeleted: 0 },
+    { id: 16, hostId: 7, reportingManagerId: 15, isDeleted: 0 },
+    { id: 17, hostId: 7, reportingManagerId: 12, isDeleted: 1 },
+    { id: 18, hostId: 7, reportingManagerId: 17, isDeleted: 0 },
+    { id: 19, hostId: 8, reportingManagerId: 12, isDeleted: 0 },
+    { id: 20, hostId: 7, reportingManagerId: 19, isDeleted: 0 },
+  ];
+  const batches = [];
+  t.mock.method(User, 'findAll', async ({ attributes, where }) => {
+    assert.deepEqual(attributes, ['id']);
+    assert.equal(where.hostId, 7);
+    assert.equal(where.isDeleted, 0);
+    const managerIds = where.reportingManagerId[Op.in];
+    batches.push(managerIds);
+    return users
+      .filter((user) => user.hostId === where.hostId && user.isDeleted === where.isDeleted &&
+        managerIds.includes(user.reportingManagerId))
+      .map((user) => ({ id: String(user.id) }));
+  });
+
+  const req = { user: { hostId: 7, id: 11, isTeamLeader: 1, isAdminUser: 0 } };
+  await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
+  assert.deepEqual(req.context, {
+    allowedUsers: [12, 13, 14, 15, 16], isTeamLeader: true, isAdminUser: false,
+  });
+  assert.deepEqual(batches, [[11], [12, 13], [14], [15], [16]]);
+});
+
+test('an error at a deeper hierarchy level is forwarded without setting partial context', async (t) => {
+  const failure = new Error('Database unavailable');
+  t.mock.method(userRepository, 'findDirectReportIds', async (_hostId, managerIds) => {
+    if (managerIds.includes(11)) return [12];
+    throw failure;
+  });
+  const req = { user: { hostId: 7, id: 11, isTeamLeader: 1 } };
+  let result;
+  await loadAdminAccessContext(req, {}, (error) => { result = error; });
+  assert.equal(result, failure);
+  assert.equal(req.context, undefined);
+});
+
 test('a leader receives trusted context without changing client-supplied body fields', async (t) => {
-  t.mock.method(authService, 'getDirectReportIds', async (hostId, userId) => {
+  t.mock.method(authService, 'getReportHierarchyIds', async (hostId, userId) => {
     assert.equal(hostId, 7);
     assert.equal(userId, 11);
     return [12, 13];
@@ -73,7 +121,7 @@ test('a leader receives trusted context without changing client-supplied body fi
 });
 
 test('a non-leader receives an empty array without a database lookup', async (t) => {
-  t.mock.method(authService, 'getDirectReportIds', async () => assert.fail('Unexpected lookup'));
+  t.mock.method(authService, 'getReportHierarchyIds', async () => assert.fail('Unexpected lookup'));
   const req = {
     user: { hostId: 7, id: 11, isTeamLeader: 0, isAdminUser: 0 },
     body: { allowedUsers: [99], isTeamLeader: true, isAdminUser: true },
@@ -84,7 +132,7 @@ test('a non-leader receives an empty array without a database lookup', async (t)
 });
 
 test('a leader with no direct reports receives an empty array', async (t) => {
-  t.mock.method(authService, 'getDirectReportIds', async () => []);
+  t.mock.method(authService, 'getReportHierarchyIds', async () => []);
   const req = { user: { hostId: 7, id: 11, isTeamLeader: 1, isAdminUser: 0 }, body: {} };
   await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
   assert.deepEqual(req.context, { allowedUsers: [], isTeamLeader: true, isAdminUser: false });
@@ -92,7 +140,7 @@ test('a leader with no direct reports receives an empty array', async (t) => {
 });
 
 test('a non-leader admin keeps the admin flag', async (t) => {
-  t.mock.method(authService, 'getDirectReportIds', async () => assert.fail('Unexpected lookup'));
+  t.mock.method(authService, 'getReportHierarchyIds', async () => assert.fail('Unexpected lookup'));
   const req = { user: { hostId: 7, id: 11, isTeamLeader: 0, isAdminUser: 1 }, body: {} };
   await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
   assert.deepEqual(req.context, { allowedUsers: [], isTeamLeader: false, isAdminUser: true });
@@ -108,7 +156,7 @@ test('a request without a body remains without a body', async () => {
 
 test('lookup failures are forwarded rather than returning an empty list', async (t) => {
   const failure = new Error('Database unavailable');
-  t.mock.method(authService, 'getDirectReportIds', async () => { throw failure; });
+  t.mock.method(authService, 'getReportHierarchyIds', async () => { throw failure; });
   let result;
   await loadAdminAccessContext({ user: { hostId: 7, id: 11, isTeamLeader: 1 }, body: {} }, {}, (error) => { result = error; });
   assert.equal(result, failure);
@@ -142,7 +190,7 @@ test('the protected admin router preserves JSON and multipart bodies while setti
     id: 11, hostId: 7, email: 'admin@example.com', roleId: 1,
     isAdminUser: 0, isTeamLeader: 1, accountStatus: 'ACTIVE',
   }));
-  t.mock.method(authService, 'getDirectReportIds', async (hostId, userId) => {
+  t.mock.method(authService, 'getReportHierarchyIds', async (hostId, userId) => {
     assert.equal(hostId, 7);
     assert.equal(userId, 11);
     return [12, 13];

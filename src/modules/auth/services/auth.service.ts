@@ -193,6 +193,26 @@ export class AuthService {
     return userRepository.findDirectReportIds(hostId, userId);
   }
 
+  async getReportHierarchyIds(hostId: number, userId: number): Promise<number[]> {
+    const visited = new Set<number>([userId]);
+    const allowedUsers: number[] = [];
+    let managerIds = [userId];
+
+    while (managerIds.length > 0) {
+      const reportIds = await userRepository.findDirectReportIds(hostId, managerIds);
+      managerIds = [];
+      for (const id of reportIds) {
+        if (!visited.has(id)) {
+          visited.add(id);
+          allowedUsers.push(id);
+          managerIds.push(id);
+        }
+      }
+    }
+
+    return allowedUsers;
+  }
+
   async register(data: RegisterDto): Promise<AuthResponse> {
     const {
       hostId,
