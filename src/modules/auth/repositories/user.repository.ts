@@ -29,9 +29,15 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
 
   async getFieldUsers(
     hostId: number,
-    userAccess: UserAccessScope
+    userAccess: UserAccessScope,
+    excludedUserIds: number[] = [],
+    reportingManagerId?: number | null
   ): Promise<Array<{ userId: number; name: string }>> {
-    const where = { hostId, isDeleted: 0, isFieldAppUser: 1 };
+    const where = {
+      hostId, isDeleted: 0, isFieldAppUser: 1,
+      ...(excludedUserIds.length ? { id: { [Op.notIn]: excludedUserIds } } : {}),
+      ...(reportingManagerId !== undefined ? { reportingManagerId } : {}),
+    };
     const users = await User.findAll({
       attributes: ['id', 'name'],
       where: applyUserAccessScope(where, userAccess, 'id'),

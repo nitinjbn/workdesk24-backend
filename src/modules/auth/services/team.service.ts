@@ -10,9 +10,20 @@ import type Team from '../../../models/schemas/Team';
 import type { TeamAttributes } from '../../../models/schemas/Team';
 import type User from '../../../models/schemas/User';
 
-interface TeamScope { hostId: number; isAdmin: boolean }
-interface TeamFields { teamName?: unknown; teamLeaderId?: unknown; isEnabled?: unknown; members?: unknown }
-interface MemberPayload extends TeamScope { teamId: unknown; userId: unknown }
+interface TeamScope {
+  hostId: number;
+  isAdmin: boolean;
+}
+interface TeamFields {
+  teamName?: unknown;
+  teamLeaderId?: unknown;
+  isEnabled?: unknown;
+  members?: unknown;
+}
+interface MemberPayload extends TeamScope {
+  teamId: unknown;
+  userId: unknown;
+}
 interface MemberSummary {
   id: number;
   userId: number;
@@ -33,9 +44,11 @@ function serializeTeam(team: Team) {
   };
   const teamLeaderId = details.teamLeaderId;
   if (teamLeaderId != null) {
-    if ((typeof teamLeaderId !== 'number' && typeof teamLeaderId !== 'string') ||
-        (typeof teamLeaderId === 'string' && !/^[1-9]\d*$/.test(teamLeaderId)) ||
-        !Number.isSafeInteger(Number(teamLeaderId))) {
+    if (
+      (typeof teamLeaderId !== 'number' && typeof teamLeaderId !== 'string') ||
+      (typeof teamLeaderId === 'string' && !/^[1-9]\d*$/.test(teamLeaderId)) ||
+      !Number.isSafeInteger(Number(teamLeaderId))
+    ) {
       throw teamError('TEAM_DATA_ERROR', 'Stored team has an invalid team leader ID', 500);
     }
   }
@@ -49,24 +62,33 @@ function serializeTeam(team: Team) {
 function serializeMember(member: TeamMember): TeamMemberAttributes {
   const details = member.toJSON();
   const value: unknown = details.teamId;
-  if ((typeof value !== 'number' && typeof value !== 'string') ||
-      (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) ||
-      !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
+  if (
+    (typeof value !== 'number' && typeof value !== 'string') ||
+    (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) ||
+    !Number.isSafeInteger(Number(value)) ||
+    Number(value) <= 0
+  ) {
     throw teamError('TEAM_DATA_ERROR', 'Stored membership has an invalid team ID', 500);
   }
   return { ...details, teamId: Number(value) };
 }
 
 function memberNumber(value: unknown, field: string, minimum: number): number {
-  if ((typeof value !== 'number' && typeof value !== 'string') ||
-      (typeof value === 'string' && !/^(0|[1-9]\d*)$/.test(value)) ||
-      !Number.isSafeInteger(Number(value)) || Number(value) < minimum) {
+  if (
+    (typeof value !== 'number' && typeof value !== 'string') ||
+    (typeof value === 'string' && !/^(0|[1-9]\d*)$/.test(value)) ||
+    !Number.isSafeInteger(Number(value)) ||
+    Number(value) < minimum
+  ) {
     throw teamError('TEAM_DATA_ERROR', `Stored membership has an invalid ${field}`, 500);
   }
   return Number(value);
 }
 
-function summarizeMember(member: TeamMember, user: Pick<User, 'name' | 'employeeCode'> | null | undefined = member.user): MemberSummary {
+function summarizeMember(
+  member: TeamMember,
+  user: Pick<User, 'name' | 'employeeCode'> | null | undefined = member.user
+): MemberSummary {
   const details = serializeMember(member);
   return {
     id: memberNumber(details.id, 'ID', 1),
@@ -75,7 +97,9 @@ function summarizeMember(member: TeamMember, user: Pick<User, 'name' | 'employee
     employeeCode: user?.employeeCode ?? null,
     isEnabled: details.isEnabled,
     createdAt: memberNumber(details.createdAt, 'createdAt', 0),
-    ...(details.updatedAt == null ? {} : { updatedAt: memberNumber(details.updatedAt, 'updatedAt', 0) }),
+    ...(details.updatedAt == null
+      ? {}
+      : { updatedAt: memberNumber(details.updatedAt, 'updatedAt', 0) }),
   };
 }
 
@@ -93,9 +117,12 @@ export class TeamService {
   }
 
   private positiveInteger(value: unknown, field: string): number {
-    if ((typeof value !== 'number' && typeof value !== 'string') ||
-        (typeof value === 'string' && (value !== value.trim() || !/^[1-9]\d*$/.test(value))) ||
-        !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
+    if (
+      (typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && (value !== value.trim() || !/^[1-9]\d*$/.test(value))) ||
+      !Number.isSafeInteger(Number(value)) ||
+      Number(value) <= 0
+    ) {
       throw teamError('VALIDATION_ERROR', `${field} must be a positive integer`);
     }
     return Number(value);
@@ -114,15 +141,19 @@ export class TeamService {
   }
 
   private memberIds(value: unknown): number[] {
-    if (!Array.isArray(value)) throw teamError('VALIDATION_ERROR', 'members must be an array of user IDs');
-    return [...new Set(value.map((id) => this.positiveInteger(id, 'members')))].sort((a, b) => a - b);
+    if (!Array.isArray(value) || value.length === 0) {
+      throw teamError('VALIDATION_ERROR', 'At least one member is required in team');
+    }
+    return [...new Set(value.map((id) => this.positiveInteger(id, 'members')))].sort(
+      (a, b) => a - b
+    );
   }
 
-  private leaderId(value: unknown): number | null {
-    return value === null ? null : this.positiveInteger(value, 'teamLeaderId');
-  }
-
-  private async validateLeader(hostId: number, teamLeaderId: number | null, transaction: Transaction): Promise<void> {
+  private async validateLeader(
+    hostId: number,
+    teamLeaderId: number | null,
+    transaction: Transaction
+  ): Promise<void> {
     if (teamLeaderId === null) return;
     const user = await this.repository.findUser(hostId, teamLeaderId, transaction);
     if (!user || Number(user.isDeleted) !== 0) {
@@ -138,16 +169,34 @@ export class TeamService {
     teamLeaderId: unknown,
     transaction: Transaction
   ): Promise<void> {
-    const previousIds = previousMembers.map((member) => this.positiveInteger(member.userId, 'stored member user ID'));
-    const currentIds = currentMembers.map((member) => this.positiveInteger(member.userId, 'stored member user ID'));
-    const previousLeader = previousLeaderId == null ? null : this.positiveInteger(previousLeaderId, 'stored team leader ID');
-    const teamLeader = teamLeaderId == null ? null : this.positiveInteger(teamLeaderId, 'stored team leader ID');
+    const previousIds = previousMembers.map((member) =>
+      this.positiveInteger(member.userId, 'stored member user ID')
+    );
+    const currentIds = currentMembers.map((member) =>
+      this.positiveInteger(member.userId, 'stored member user ID')
+    );
+    const previousLeader =
+      previousLeaderId == null
+        ? null
+        : this.positiveInteger(previousLeaderId, 'stored team leader ID');
+    const teamLeader =
+      teamLeaderId == null ? null : this.positiveInteger(teamLeaderId, 'stored team leader ID');
     await this.repository.syncReportingManagers(
-      hostId, previousIds, currentIds, previousLeader, teamLeader, transaction
+      hostId,
+      previousIds,
+      currentIds,
+      previousLeader,
+      teamLeader,
+      transaction
     );
   }
 
-  private async replaceMembers(hostId: number, teamId: number, userIds: number[], transaction: Transaction) {
+  private async replaceMembers(
+    hostId: number,
+    teamId: number,
+    userIds: number[],
+    transaction: Transaction
+  ) {
     const active = await this.repository.listActiveMembers(hostId, [teamId], transaction);
     const activeIds = new Set(active.map((member) => Number(member.userId)));
     const requestedIds = new Set(userIds);
@@ -155,23 +204,35 @@ export class TeamService {
       if (activeIds.has(userId)) continue;
       const user = await this.repository.findUser(hostId, userId, transaction);
       if (!user || Number(user.isDeleted) !== 0) {
-        throw teamError('TEAM_USER_NOT_FOUND', `${user?.name || 'User'} is unavailable in this host`, 404);
+        throw teamError(
+          'TEAM_USER_NOT_FOUND',
+          `${user?.name || 'User'} is unavailable in this host`,
+          404
+        );
       }
       const existing = await this.repository.findMember(hostId, teamId, userId, transaction);
       if (existing) {
         await this.repository.updateMember(existing, 1, transaction);
       } else {
         try {
-          await this.repository.createMember({
-            hostId, teamId, userId, isEnabled: 1, createdAt: Math.floor(Date.now() / 1000),
-          }, transaction);
+          await this.repository.createMember(
+            {
+              hostId,
+              teamId,
+              userId,
+              isEnabled: 1,
+              createdAt: Math.floor(Date.now() / 1000),
+            },
+            transaction
+          );
         } catch (error) {
           this.duplicate(error, user.name || 'User');
         }
       }
     }
     for (const member of active) {
-      if (!requestedIds.has(Number(member.userId))) await this.repository.updateMember(member, 0, transaction);
+      if (!requestedIds.has(Number(member.userId)))
+        await this.repository.updateMember(member, 0, transaction);
     }
   }
 
@@ -179,7 +240,9 @@ export class TeamService {
     if (error instanceof UniqueConstraintError) {
       throw teamError(
         memberLabel ? 'TEAM_MEMBER_EXISTS' : 'TEAM_NAME_EXISTS',
-        memberLabel ? `${memberLabel} is already a member of this team` : 'A non-deleted team with this name already exists in this host',
+        memberLabel
+          ? `${memberLabel} is already a member of this team`
+          : 'A non-deleted team with this name already exists in this host',
         409
       );
     }
@@ -189,43 +252,71 @@ export class TeamService {
   async create(payload: TeamScope & TeamFields) {
     this.requireScope(payload);
     const teamName = this.name(payload.teamName);
-    const teamLeaderId = payload.teamLeaderId === undefined ? null : this.leaderId(payload.teamLeaderId);
+    const teamLeaderId = this.positiveInteger(payload.teamLeaderId, 'teamLeaderId');
     const isEnabled = payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled);
-    const memberIds = payload.members === undefined ? undefined : this.memberIds(payload.members);
+    const memberIds = this.memberIds(payload.members);
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
-    const transaction = memberIds === undefined && teamLeaderId === null
-      ? undefined
-      : await this.transactionFactory();
+    const transaction = await this.transactionFactory();
     try {
-      if (transaction) await this.validateLeader(payload.hostId, teamLeaderId, transaction);
-      const team = await this.repository.create({
-        hostId: payload.hostId, teamName, teamLeaderId, isEnabled, createdAt: Math.floor(Date.now() / 1000),
-      }, transaction);
-      if (memberIds !== undefined && transaction) {
-        await this.replaceMembers(payload.hostId, team.id, memberIds, transaction);
-      }
-      const members = await this.repository.listActiveMembers(payload.hostId, [team.id], transaction);
-      if (teamLeaderId !== null && transaction) {
-        await this.syncReportingManagers(payload.hostId, [], members, null, teamLeaderId, transaction);
-      }
+      await this.validateLeader(payload.hostId, teamLeaderId, transaction);
+      const team = await this.repository.create(
+        {
+          hostId: payload.hostId,
+          teamName,
+          teamLeaderId,
+          isEnabled,
+          createdAt: Math.floor(Date.now() / 1000),
+        },
+        transaction
+      );
+      await this.replaceMembers(payload.hostId, team.id, memberIds, transaction);
+      const members = await this.repository.listActiveMembers(
+        payload.hostId,
+        [team.id],
+        transaction
+      );
+      await this.syncReportingManagers(
+        payload.hostId,
+        [],
+        members,
+        null,
+        teamLeaderId,
+        transaction
+      );
+      await this.repository.markTeamLeader(payload.hostId, teamLeaderId, transaction);
       const resultTeam = await this.repository.find(payload.hostId, team.id, transaction);
       if (!resultTeam) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
       const result = formatDateTimeFieldsBySettings(
-        { team: { ...serializeTeam(resultTeam), members: members.map((member) => summarizeMember(member)) } },
+        {
+          team: {
+            ...serializeTeam(resultTeam),
+            members: members.map((member) => summarizeMember(member)),
+          },
+        },
         dateTimeSettings
       );
-      if (transaction) await transaction.commit();
+      await transaction.commit();
       return result;
     } catch (error) {
-      if (transaction) await transaction.rollback();
+      await transaction.rollback();
       return this.duplicate(error);
     }
   }
 
-  async list(payload: TeamScope & { search?: unknown; page?: unknown; limit?: unknown; filters?: unknown }) {
+  async getAllTeams(payload: TeamScope) {
     this.requireScope(payload);
-    if (payload.search !== undefined &&
-        (typeof payload.search !== 'string' || Array.from(payload.search).length > 100)) {
+    const teams = await this.repository.getAllTeams(payload.hostId);
+    return teams.map(({ id, teamName }) => ({ teamId: id, teamName }));
+  }
+
+  async list(
+    payload: TeamScope & { search?: unknown; page?: unknown; limit?: unknown; filters?: unknown }
+  ) {
+    this.requireScope(payload);
+    if (
+      payload.search !== undefined &&
+      (typeof payload.search !== 'string' || Array.from(payload.search).length > 100)
+    ) {
       throw teamError('VALIDATION_ERROR', 'search must be a string of at most 100 characters');
     }
     const search = typeof payload.search === 'string' ? payload.search.trim() : undefined;
@@ -236,7 +327,11 @@ export class TeamService {
     }
     let userId: number | undefined;
     if (payload.filters !== undefined) {
-      if (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters)) {
+      if (
+        !payload.filters ||
+        typeof payload.filters !== 'object' ||
+        Array.isArray(payload.filters)
+      ) {
         throw teamError('VALIDATION_ERROR', 'filters must be an object');
       }
       if ('userId' in payload.filters) {
@@ -248,7 +343,10 @@ export class TeamService {
     }
     const { rows, count } = await this.repository.list(payload.hostId, page, limit, search, userId);
     const members = rows.length
-      ? await this.repository.listActiveMembers(payload.hostId, rows.map((team) => team.id))
+      ? await this.repository.listActiveMembers(
+          payload.hostId,
+          rows.map((team) => team.id)
+        )
       : [];
     const membersByTeam = new Map<number, MemberSummary[]>();
     for (const member of members) {
@@ -258,10 +356,16 @@ export class TeamService {
       membersByTeam.set(teamId, group);
     }
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
-    return formatDateTimeFieldsBySettings({
-      teams: rows.map((team) => ({ ...serializeTeam(team), members: membersByTeam.get(Number(team.id)) || [] })),
-      pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
-    }, dateTimeSettings);
+    return formatDateTimeFieldsBySettings(
+      {
+        teams: rows.map((team) => ({
+          ...serializeTeam(team),
+          members: membersByTeam.get(Number(team.id)) || [],
+        })),
+        pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
+      },
+      dateTimeSettings
+    );
   }
 
   async detail(payload: TeamScope & { teamId: unknown }) {
@@ -272,14 +376,22 @@ export class TeamService {
     const members = await this.repository.listActiveMembers(payload.hostId, [teamId]);
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
     return formatDateTimeFieldsBySettings(
-      { team: { ...serializeTeam(team), members: members.map((member) => summarizeMember(member)) } },
+      {
+        team: { ...serializeTeam(team), members: members.map((member) => summarizeMember(member)) },
+      },
       dateTimeSettings
     );
   }
 
   private async mutateTeam(
     payload: TeamScope & { teamId: unknown },
-    data: { teamName?: string; teamLeaderId?: number | null; isEnabled?: number; isDeleted?: number; deletedAt?: number },
+    data: {
+      teamName?: string;
+      teamLeaderId?: number | null;
+      isEnabled?: number;
+      isDeleted?: number;
+      deletedAt?: number;
+    },
     memberIds?: number[],
     includeMembers = false,
     dateTimeSettings?: Awaited<ReturnType<typeof getHostDateTimeSettings>>
@@ -289,27 +401,60 @@ export class TeamService {
     try {
       const team = await this.repository.find(payload.hostId, teamId, transaction);
       if (!team) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
-      const previousMembers = data.teamLeaderId !== undefined || memberIds !== undefined
-        ? await this.repository.listActiveMembers(payload.hostId, [teamId], transaction)
-        : [];
-      const previousLeaderId = team.teamLeaderId ?? null;
-      if (data.teamLeaderId !== undefined) await this.validateLeader(payload.hostId, data.teamLeaderId, transaction);
-      const persisted = await this.repository.update(team, { ...data, updatedAt: Math.floor(Date.now() / 1000) }, transaction);
-      if (memberIds !== undefined) await this.replaceMembers(payload.hostId, teamId, memberIds, transaction);
+      const previousMembers =
+        data.teamLeaderId !== undefined || memberIds !== undefined
+          ? await this.repository.listActiveMembers(payload.hostId, [teamId], transaction)
+          : [];
+      const previousLeaderId =
+        team.teamLeaderId == null
+          ? null
+          : this.positiveInteger(team.teamLeaderId, 'stored team leader ID');
+      if (data.teamLeaderId !== undefined)
+        await this.validateLeader(payload.hostId, data.teamLeaderId, transaction);
+      const persisted = await this.repository.update(
+        team,
+        { ...data, updatedAt: Math.floor(Date.now() / 1000) },
+        transaction
+      );
+      if (data.isDeleted === 1 && previousLeaderId !== null) {
+        await this.repository.clearDeletedTeamReportingManagers(
+          payload.hostId, teamId, previousLeaderId, transaction
+        );
+      }
+      if (memberIds !== undefined)
+        await this.replaceMembers(payload.hostId, teamId, memberIds, transaction);
       const members = includeMembers
         ? await this.repository.listActiveMembers(payload.hostId, [teamId], transaction)
         : [];
       if (data.teamLeaderId !== undefined || memberIds !== undefined) {
-        const currentTeamLeaderId = data.teamLeaderId === undefined ? previousLeaderId : data.teamLeaderId;
+        const currentTeamLeaderId =
+          data.teamLeaderId === undefined ? previousLeaderId : data.teamLeaderId;
         await this.syncReportingManagers(
-          payload.hostId, previousMembers, members, previousLeaderId, currentTeamLeaderId, transaction
+          payload.hostId,
+          previousMembers,
+          members,
+          previousLeaderId,
+          currentTeamLeaderId,
+          transaction
         );
       }
+      if (data.teamLeaderId !== undefined && data.teamLeaderId !== previousLeaderId) {
+        if (previousLeaderId !== null) {
+          await this.repository.clearTeamLeader(payload.hostId, previousLeaderId, transaction);
+        }
+        if (data.teamLeaderId !== null) {
+          await this.repository.markTeamLeader(payload.hostId, data.teamLeaderId, transaction);
+        }
+      }
       const serializedMembers = members.map((member) => summarizeMember(member));
-      const updated = includeMembers ? await this.repository.find(payload.hostId, teamId, transaction) : persisted;
+      const updated = includeMembers
+        ? await this.repository.find(payload.hostId, teamId, transaction)
+        : persisted;
       if (!updated) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
       const result = { team: { ...serializeTeam(updated), members: serializedMembers } };
-      const response = includeMembers ? formatDateTimeFieldsBySettings(result, dateTimeSettings) : result;
+      const response = includeMembers
+        ? formatDateTimeFieldsBySettings(result, dateTimeSettings)
+        : result;
       await transaction.commit();
       return response;
     } catch (error) {
@@ -320,12 +465,12 @@ export class TeamService {
 
   async update(payload: TeamScope & TeamFields & { teamId: unknown }) {
     this.requireScope(payload);
-    const data: { teamName?: string; teamLeaderId?: number | null; isEnabled?: number } = {};
-    if (payload.teamName !== undefined) data.teamName = this.name(payload.teamName);
-    if (payload.teamLeaderId !== undefined) data.teamLeaderId = this.leaderId(payload.teamLeaderId);
+    const data: { teamName: string; teamLeaderId: number; isEnabled?: number } = {
+      teamName: this.name(payload.teamName),
+      teamLeaderId: this.positiveInteger(payload.teamLeaderId, 'teamLeaderId'),
+    };
     if (payload.isEnabled !== undefined) data.isEnabled = this.enabled(payload.isEnabled);
-    const memberIds = payload.members === undefined ? undefined : this.memberIds(payload.members);
-    if (!Object.keys(data).length && memberIds === undefined) throw teamError('VALIDATION_ERROR', 'At least one team field is required');
+    const memberIds = this.memberIds(payload.members);
     this.positiveInteger(payload.teamId, 'teamId');
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
     return this.mutateTeam(payload, data, memberIds, true, dateTimeSettings);
@@ -333,7 +478,10 @@ export class TeamService {
 
   async remove(payload: TeamScope & { teamId: unknown }) {
     this.requireScope(payload);
-    const result = await this.mutateTeam(payload, { isDeleted: 1, deletedAt: Math.floor(Date.now() / 1000) });
+    const result = await this.mutateTeam(payload, {
+      isDeleted: 1,
+      deletedAt: Math.floor(Date.now() / 1000),
+    });
     return { teamId: result.team.id };
   }
 
@@ -344,15 +492,24 @@ export class TeamService {
     if (!team) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
     const members = await this.repository.listMembers(payload.hostId, teamId);
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
-    return formatDateTimeFieldsBySettings({ members: members.map((member) => summarizeMember(member)) }, dateTimeSettings);
+    return formatDateTimeFieldsBySettings(
+      { members: members.map((member) => summarizeMember(member)) },
+      dateTimeSettings
+    );
   }
 
-  private async mutateMember(payload: MemberPayload, action: 'add' | 'update' | 'remove', isEnabled: number) {
+  private async mutateMember(
+    payload: MemberPayload,
+    action: 'add' | 'update' | 'remove',
+    isEnabled: number
+  ) {
     const teamId = this.positiveInteger(payload.teamId, 'teamId');
     const isBatch = Array.isArray(payload.userId);
     const values: unknown[] = Array.isArray(payload.userId) ? payload.userId : [payload.userId];
     if (!values.length) throw teamError('VALIDATION_ERROR', 'userId must not be an empty array');
-    const userIds = [...new Set(values.map((value) => this.positiveInteger(value, 'userId')))].sort((a, b) => a - b);
+    const userIds = [...new Set(values.map((value) => this.positiveInteger(value, 'userId')))].sort(
+      (a, b) => a - b
+    );
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
     const transaction = await this.transactionFactory();
     let memberLabel = 'User';
@@ -360,7 +517,11 @@ export class TeamService {
       // Serialize membership changes with team deletion and concurrent additions.
       const team = await this.repository.find(payload.hostId, teamId, transaction);
       if (!team) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
-      const previousMembers = await this.repository.listActiveMembers(payload.hostId, [teamId], transaction);
+      const previousMembers = await this.repository.listActiveMembers(
+        payload.hostId,
+        [teamId],
+        transaction
+      );
       const members: TeamMemberAttributes[] = [];
       const summaries: MemberSummary[] = [];
       // Lock users in ID order to avoid opposite-order batch locks across teams.
@@ -370,27 +531,57 @@ export class TeamService {
         if (!user || (action === 'add' && Number(user.isDeleted) !== 0)) {
           throw teamError('TEAM_USER_NOT_FOUND', `${memberLabel} is unavailable in this host`, 404);
         }
-        const existing = await this.repository.findMember(payload.hostId, teamId, userId, transaction);
+        const existing = await this.repository.findMember(
+          payload.hostId,
+          teamId,
+          userId,
+          transaction
+        );
         if (action === 'add' && existing && Number(existing.isEnabled) === 1) {
-          throw teamError('TEAM_MEMBER_EXISTS', `${memberLabel} is already a member of this team`, 409);
+          throw teamError(
+            'TEAM_MEMBER_EXISTS',
+            `${memberLabel} is already a member of this team`,
+            409
+          );
         }
         if (action !== 'add' && !existing) {
-          throw teamError('TEAM_MEMBER_NOT_FOUND', `Team membership not found for ${memberLabel}`, 404);
+          throw teamError(
+            'TEAM_MEMBER_NOT_FOUND',
+            `Team membership not found for ${memberLabel}`,
+            404
+          );
         }
         const member = existing
           ? await this.repository.updateMember(existing, isEnabled, transaction)
-          : await this.repository.createMember({
-            hostId: payload.hostId, teamId, userId, isEnabled: 1, createdAt: Math.floor(Date.now() / 1000),
-          }, transaction);
+          : await this.repository.createMember(
+              {
+                hostId: payload.hostId,
+                teamId,
+                userId,
+                isEnabled: 1,
+                createdAt: Math.floor(Date.now() / 1000),
+              },
+              transaction
+            );
         if (isBatch) summaries.push(summarizeMember(member, user));
         else members.push(serializeMember(member));
       }
-      const currentMembers = await this.repository.listActiveMembers(payload.hostId, [teamId], transaction);
-      const teamLeaderId = team.teamLeaderId == null
-        ? null
-        : this.positiveInteger(team.teamLeaderId, 'stored team leader ID');
+      const currentMembers = await this.repository.listActiveMembers(
+        payload.hostId,
+        [teamId],
+        transaction
+      );
+      const teamLeaderId =
+        team.teamLeaderId == null
+          ? null
+          : this.positiveInteger(team.teamLeaderId, 'stored team leader ID');
       await this.syncReportingManagers(
-        payload.hostId, previousMembers, currentMembers, teamLeaderId, teamLeaderId, transaction
+        payload.hostId,
+        previousMembers,
+        currentMembers,
+        teamLeaderId,
+        teamLeaderId,
+        transaction
       );
       const result = isBatch ? { members: summaries } : { member: members[0] };
       const response = formatDateTimeFieldsBySettings(result, dateTimeSettings);

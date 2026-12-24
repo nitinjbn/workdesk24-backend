@@ -7,6 +7,7 @@ const { User } = require('../../src/models');
 const controller = require('../../src/modules/admin/controllers/user.controller').default;
 const routes = require('../../src/routes/v1/admin/users.routes').default;
 const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+const userDirectoryService = require('../../src/modules/auth/services/user-directory.service').default;
 
 const adminContext = { isAdminUser: true, isTeamLeader: false, allowedUsers: [] };
 
@@ -133,5 +134,125 @@ test('filter lookup rejects missing access context rather than exposing all user
   let error;
   await controller.getUserFilterOptions({ user: { hostId: 3 }, body: {} }, response(), (err) => { error = err; });
   assert.equal(error.code, 'ADMIN_ACCESS_CONTEXT_REQUIRED');
+  assert.equal(findAll.mock.callCount(), 0);
+});
+
+test('filter lookup excludes single or multiple user IDs within the authenticated access scope', async (t) => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  database.exec(`
+    CREATE TABLE wd_users (id INTEGER, hostId INTEGER, name TEXT, isDeleted INTEGER, isFieldAppUser INTEGER);
+    INSERT INTO wd_users VALUES
+      (1, 3, 'Alice', 0, 1),
+      (2, 3, 'Bob', 0, 1),
+      (3, 3, 'Charlie', 0, 1),
+      (4, 4, 'Foreign', 0, 1),
+      (5, 3, 'Deleted', 1, 1),
+      (6, 3, 'Not field user', 0, 0);
+  `);
+  t.mock.method(User.sequelize, 'query', async (sql) =>
+    database.prepare(sql).all().map((row) => User.build({ ...row })));
+  const getUsers = async (excludeUserId, context = adminContext) => {
+    const res = response();
+    await controller.getUserFilterOptions({
+      user: { hostId: 3 }, context, body: { filter: { excludeUserId }, hostId: 4, allowedUsers: [3] },
+    }, res, assert.ifError);
+    return res.body.data.users;
+  };
+  assert.deepEqual(await getUsers(2), [
+    { userId: 1, name: 'Alice' }, { userId: 3, name: 'Charlie' },
+  ]);
+  assert.deepEqual(await getUsers([1, 3, 3, 999]), [{ userId: 2, name: 'Bob' }]);
+  assert.deepEqual(await getUsers([]), [
+    { userId: 1, name: 'Alice' }, { userId: 2, name: 'Bob' }, { userId: 3, name: 'Charlie' },
+  ]);
+  assert.deepEqual(await userDirectoryService.getFieldUsers(3, { allowedUserIds: null }), [
+    { userId: 1, name: 'Alice' }, { userId: 2, name: 'Bob' }, { userId: 3, name: 'Charlie' },
+  ]);
+  const restricted = { isAdminUser: false, isTeamLeader: true, allowedUsers: [1, 2, 4] };
+  assert.deepEqual(await getUsers([1, 3], restricted), [{ userId: 2, name: 'Bob' }]);
+  assert.deepEqual(await getUsers([1, 2], restricted), []);
+});
+
+test('filter lookup rejects invalid excluded user IDs without querying', async (t) => {
+  const findAll = t.mock.method(User, 'findAll', async () => []);
+  for (const excludeUserId of [null, 0, -1, 1.5, '2', true, {}, [1, null], [1, '2'], [[1]], Number.MAX_SAFE_INTEGER + 1]) {
+    let error;
+    await controller.getUserFilterOptions({
+      user: { hostId: 3 }, context: adminContext, body: { filter: { excludeUserId } },
+    }, response(), (err) => { error = err; });
+    assert.equal(error?.code, 'VALIDATION_ERROR');
+    assert.equal(error?.statusCode, 400);
+  }
+  assert.equal(findAll.mock.callCount(), 0);
+});
+
+test('filter lookup applies reporting-manager selection together with exclusions and access scope', async (t) => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  database.exec(`
+    CREATE TABLE wd_users (
+      id INTEGER, hostId INTEGER, name TEXT, isDeleted INTEGER,
+      isFieldAppUser INTEGER, reportingManagerId INTEGER
+    );
+    INSERT INTO wd_users VALUES
+      (1, 3, 'Unassigned', 0, 1, NULL),
+      (2, 3, 'First report', 0, 1, 10),
+      (3, 3, 'Second report', 0, 1, 10),
+      (4, 3, 'Other report', 0, 1, 11),
+      (5, 4, 'Foreign', 0, 1, 10),
+      (6, 3, 'Deleted', 1, 1, 10),
+      (7, 3, 'Not field user', 0, 0, 10);
+  `);
+  t.mock.method(User.sequelize, 'query', async (sql) =>
+    database.prepare(sql).all().map((row) => User.build({ ...row })));
+  const getUsers = async (filter, context = adminContext) => {
+    const res = response();
+    await controller.getUserFilterOptions({ user: { hostId: 3 }, context, body: { filter } }, res, assert.ifError);
+    return res.body.data.users.map((user) => user.userId);
+  };
+  assert.deepEqual(await getUsers({}), [2, 4, 3, 1]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: false, teamLeaderId: 10 }), [2, 4, 3, 1]);
+  assert.deepEqual(await getUsers({ teamLeaderId: 10 }), [2, 4, 3, 1]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true }), [1]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true, teamLeaderId: null }), [1]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true, teamLeaderId: 10 }), [2, 3]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true, teamLeaderId: 10, excludeUserId: 2 }), [3]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true, teamLeaderId: 99 }), []);
+  const restricted = { isAdminUser: false, isTeamLeader: true, allowedUsers: [1, 2, 4, 5] };
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true, teamLeaderId: 10 }, restricted), [2]);
+  assert.deepEqual(await getUsers({ excludeOtherTeamMembers: true }, restricted), [1]);
+
+  const res = response();
+  await controller.getUserFilterOptions({
+    user: { hostId: 3 }, context: adminContext,
+    body: { excludeUserId: 3, excludeOtherTeamMembers: true, teamLeaderId: 11, filter: { excludeUserId: 2 } },
+  }, res, assert.ifError);
+  assert.deepEqual(res.body.data.users.map((user) => user.userId), [4, 3, 1]);
+});
+
+test('filter lookup validates the reporting-manager options before querying', async (t) => {
+  const findAll = t.mock.method(User, 'findAll', async () => []);
+  for (const filter of [null, [], 1, 'invalid', true]) {
+    let error;
+    await controller.getUserFilterOptions({
+      user: { hostId: 3 }, context: adminContext, body: { filter },
+    }, response(), (err) => { error = err; });
+    assert.equal(error?.code, 'VALIDATION_ERROR');
+    assert.equal(error?.statusCode, 400);
+  }
+  const invalidBodies = [
+    ...[null, 0, 1, 'true', [], {}].map((excludeOtherTeamMembers) => ({ excludeOtherTeamMembers })),
+    ...[0, -1, 1.5, '10', true, [], {}, Number.MAX_SAFE_INTEGER + 1]
+      .map((teamLeaderId) => ({ excludeOtherTeamMembers: true, teamLeaderId })),
+  ];
+  for (const body of invalidBodies) {
+    let error;
+    await controller.getUserFilterOptions({
+      user: { hostId: 3 }, context: adminContext, body: { filter: body },
+    }, response(), (err) => { error = err; });
+    assert.equal(error?.code, 'VALIDATION_ERROR');
+    assert.equal(error?.statusCode, 400);
+  }
   assert.equal(findAll.mock.callCount(), 0);
 });

@@ -136,7 +136,7 @@ test('read-only support permits tag reads but rejects tag writes and assignment'
 
 test('read-only support permits team reads but rejects every team and membership mutation', () => {
   for (const [path, allowed] of [
-    ['/teams/list', true], ['/teams/detail', true], ['/teams/members/list', true],
+    ['/teams/list', true], ['/teams/getAllTeams', true], ['/teams/detail', true], ['/teams/members/list', true],
     ...['create', 'update', 'delete', 'members/add', 'members/update', 'members/remove'].map((action) => [`/teams/${action}`, false]),
   ]) {
     for (const prefix of ['', '/api/v1/admin']) {

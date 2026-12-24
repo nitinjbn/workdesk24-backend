@@ -6,7 +6,7 @@ import teamService from '../../auth/services/team.service';
 export class TeamController {
   private async respond(
     req: AuthRequest, res: Response, next: NextFunction,
-    action: 'create' | 'list' | 'detail' | 'update' | 'remove' | 'listMembers' | 'addMember' | 'updateMember' | 'removeMember',
+    action: 'create' | 'list' | 'getAllTeams' | 'detail' | 'update' | 'remove' | 'listMembers' | 'addMember' | 'updateMember' | 'removeMember',
     message: string
   ): Promise<void> {
     try {
@@ -40,6 +40,8 @@ export class TeamController {
     this.respond(req, res, next, 'create', 'Team created successfully');
   list = (req: AuthRequest, res: Response, next: NextFunction) =>
     this.respond(req, res, next, 'list', 'Teams retrieved successfully');
+  getAllTeams = (req: AuthRequest, res: Response, next: NextFunction) =>
+    this.respond(req, res, next, 'getAllTeams', 'Teams retrieved successfully');
   detail = (req: AuthRequest, res: Response, next: NextFunction) =>
     this.respond(req, res, next, 'detail', 'Team retrieved successfully');
   update = (req: AuthRequest, res: Response, next: NextFunction) =>

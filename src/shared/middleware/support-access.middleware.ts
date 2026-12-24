@@ -3,6 +3,7 @@ import { AuthRequest } from '../types/auth.types';
 
 const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/teams/list',
+  '/teams/getAllTeams',
   '/targets/list',
   '/targets/detail',
   '/teams/detail',

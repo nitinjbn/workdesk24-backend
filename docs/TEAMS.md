@@ -1,6 +1,6 @@
 # Teams, memberships and assignment rules
 
-Teams are functional groups, independent of reporting managers. A user may
+Teams are functional groups. A user may
 belong to multiple teams. Membership does not grant any assignment permission.
 This phase does not change customers, Visit Plans, login, sync or employee lists.
 
@@ -26,7 +26,10 @@ Memberships have a unique `(hostId, teamId, userId)` constraint and no deletion
 lifecycle columns. Removal disables the existing row. Adding a disabled member
 reactivates the same row, preserving its ID and original creation time.
 Deleting a team leaves its membership rows unchanged and inaccessible through
-these APIs. Recreating a deleted team does not inherit the old memberships.
+these APIs. In the same transaction, it clears the reporting manager for its
+members (including disabled memberships and deleted users) only where their
+current manager is the deleted team's leader. Recreating a deleted team does
+not inherit the old memberships.
 
 Foreign keys use RESTRICT on delete and CASCADE on update. Services validate
 that referenced users and teams belong to the authenticated host. User status
@@ -38,14 +41,15 @@ users cannot be added, but existing memberships can still be disabled.
 All requests are POST under `/api/v1/admin/teams`, with the existing admin
 JWT/cookie authentication and CSRF protection. `hostId` in the body is ignored.
 The current switched-session host is authoritative. Read-only support sessions
-can list/detail teams and list members, but cannot mutate them.
+can list/detail teams, get all teams and list members, but cannot mutate them.
 
 | Endpoint | Request fields | Response `data` |
 | --- | --- | --- |
-| `/create` | `teamName`, optional `isEnabled` (default 1) | `{ team }` |
+| `/create` | `teamName`, `teamLeaderId`, non-empty `members`, optional `isEnabled` (default 1) | `{ team }` |
 | `/list` | optional `search`, `page` (default 1), `limit` (default 10, maximum 100) | `{ teams, pagination }` |
+| `/getAllTeams` | none | `[{ teamId, teamName }]` |
 | `/detail` | `teamId` | `{ team, members }` |
-| `/update` | `teamId`, at least one of `teamName`, `isEnabled` | `{ team }` |
+| `/update` | `teamId`, `teamName`, `teamLeaderId`, non-empty `members`, optional `isEnabled` | `{ team }` |
 | `/delete` | `teamId` | `{ teamId }` |
 | `/members/list` | `teamId` | `{ members }` |
 | `/members/add` | `teamId`, `userId` (single ID or array) | `{ member }` for single ID; `{ members }` for array |
@@ -58,6 +62,14 @@ Membership identity is the team/user pair; updates cannot rebind either
 identifier or the host. Member lists include enabled and disabled rows and a
 minimal host-scoped `user` summary. Team lists exclude deleted teams and use
 stable name/ID ordering.
+`/getAllTeams` returns enabled, non-deleted teams for the
+authenticated host in team-name ascending order without pagination or filters.
+
+Create and update require a non-deleted same-host leader and at least one
+member ID. The leader need not be a member. Update replaces the active member
+set; it does not support partial team fields or clearing the leader. These
+requirements apply to the team create/update endpoints; separate member
+mutations can still disable or remove the last member.
 
 Membership mutations accept either `"userId": 42` or `"userId": [42, 43]`.
 Arrays must be non-empty and every element must pass the existing positive ID

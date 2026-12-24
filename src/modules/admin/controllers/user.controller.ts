@@ -23,7 +23,8 @@ export class UserController {
 
       const result = await userService.getUserFilterOptions(
         hostId,
-        resolveUserAccessScope(req.context)
+        resolveUserAccessScope(req.context),
+        req.body?.filter
       );
       res.json({
         success: true,

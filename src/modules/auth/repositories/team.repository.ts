@@ -3,6 +3,15 @@ import { Team, TeamMember, User } from '../../../models';
 import type { TeamAttributes } from '../../../models/schemas/Team';
 
 export class TeamRepository {
+  getAllTeams(hostId: number) {
+    return Team.findAll({
+      attributes: ['id', 'teamName'],
+      where: { hostId, isEnabled: 1, isDeleted: 0 },
+      order: [['teamName', 'ASC'], ['id', 'ASC']],
+      raw: true,
+    });
+  }
+
   list(hostId: number, page: number, limit: number, search?: string, userId?: number) {
     return Team.findAndCountAll({
       where: {
@@ -88,6 +97,40 @@ export class TeamRepository {
 
   updateMember(member: InstanceType<typeof TeamMember>, isEnabled: number, transaction: Transaction) {
     return member.update({ isEnabled, updatedAt: Math.floor(Date.now() / 1000) }, { transaction });
+  }
+
+  async markTeamLeader(hostId: number, userId: number, transaction: Transaction): Promise<void> {
+    await User.update(
+      { isTeamLeader: 1, updatedAt: Math.floor(Date.now() / 1000) },
+      { where: { id: userId, hostId, isDeleted: 0 }, transaction }
+    );
+  }
+
+  async clearTeamLeader(hostId: number, userId: number, transaction: Transaction): Promise<void> {
+    await User.update(
+      { isTeamLeader: 0, updatedAt: Math.floor(Date.now() / 1000) },
+      { where: { id: userId, hostId }, transaction }
+    );
+  }
+
+  async clearDeletedTeamReportingManagers(
+    hostId: number, teamId: number, teamLeaderId: number, transaction: Transaction
+  ): Promise<void> {
+    const members = await TeamMember.findAll({
+      attributes: ['userId'],
+      where: { hostId, teamId },
+      transaction,
+    });
+    if (!members.length) return;
+    await User.update(
+      { reportingManagerId: null, updatedAt: Math.floor(Date.now() / 1000) },
+      {
+        where: {
+          hostId, id: { [Op.in]: members.map((member) => member.userId) }, reportingManagerId: teamLeaderId,
+        },
+        transaction,
+      }
+    );
   }
 
   async syncReportingManagers(

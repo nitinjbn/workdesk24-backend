@@ -40,6 +40,12 @@ request body fields. The admin `/users/getUsers`, `/users/getAllUsers`, and
 visit and task endpoints restrict non-admin access to `allowedUsers`. Visit and
 task scheduling or reassignment also require the assignee to be allowed. Task
 tags and categories remain host-wide, but category task counts are scoped.
+`/users/getAllUsers` accepts an optional `filter` object. Its `excludeUserId` is
+a positive integer or an array of positive integers; an empty array excludes
+nobody. Set `filter.excludeOtherTeamMembers` to true to return users without a
+reporting manager, or provide a positive `filter.teamLeaderId` to return only
+users reporting to that leader. When false or omitted, the reporting-manager
+filter is not applied. Filters do not expand the server-generated access scope.
 Other endpoints do not yet use this scope.
 Admin portal access is granted to admins and team leaders. Team leaders can
 access admin routes before the remaining endpoints have user-scope filtering;
