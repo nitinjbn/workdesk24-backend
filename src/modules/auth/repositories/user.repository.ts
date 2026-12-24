@@ -2,7 +2,7 @@ import { BaseRepository } from '../../../shared/repositories/base.repository';
 import User from '../../../models/schemas/User';
 import UserDevice from '../../../models/schemas/UserDevices';
 import { Op, Transaction, WhereOptions } from 'sequelize';
-import { UserOTP, UserAttendanceSite, AttendanceSite } from '../../../models';
+import { UserOTP, UserAttendanceSite, AttendanceSite, Team } from '../../../models';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import UserOTPDeliveries from '../../../models/schemas/UserOTPDeliveries';
 import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
@@ -40,12 +40,32 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     hostId: number,
     userAccess: UserAccessScope,
     excludedUserIds: number[] = [],
-    reportingManagerId?: number | null
+    reportingManagerId?: number | null,
+    teamLeaderFilter?: { exceptUserId?: number }
   ): Promise<Array<{ userId: number; name: string }>> {
+    const excludedIds = new Set(excludedUserIds);
+    if (teamLeaderFilter) {
+      const teams = await Team.findAll({
+        attributes: ['teamLeaderId'],
+        where: { hostId, isDeleted: 0, teamLeaderId: { [Op.ne]: null } },
+        raw: true,
+      });
+      for (const team of teams) {
+        const id = Number(team.teamLeaderId);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          throw new Error('Team has an invalid leader ID');
+        }
+        if (id !== teamLeaderFilter.exceptUserId) excludedIds.add(id);
+      }
+    }
+    const includeSelectedLeader = teamLeaderFilter?.exceptUserId !== undefined &&
+      reportingManagerId === teamLeaderFilter.exceptUserId;
     const where = {
       hostId, isDeleted: 0, isFieldAppUser: 1,
-      ...(excludedUserIds.length ? { id: { [Op.notIn]: excludedUserIds } } : {}),
-      ...(reportingManagerId !== undefined ? { reportingManagerId } : {}),
+      ...(excludedIds.size ? { id: { [Op.notIn]: [...excludedIds] } } : {}),
+      ...(includeSelectedLeader
+        ? { [Op.or]: [{ reportingManagerId }, { id: teamLeaderFilter.exceptUserId }] }
+        : reportingManagerId !== undefined ? { reportingManagerId } : {}),
     };
     const users = await User.findAll({
       attributes: ['id', 'name'],

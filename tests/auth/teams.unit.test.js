@@ -26,6 +26,8 @@ function harness() {
   const teams = new Map();
   const members = new Map();
   const users = new Map([
+    [20, { id: 20, hostId: 8, name: 'Foreign Leader', isDeleted: 0, isTeamLeader: 0, reportingManagerId: null }],
+    [21, { id: 21, hostId: 7, name: 'Leader', isDeleted: 0, isTeamLeader: 0, reportingManagerId: null }],
     [22, { id: 22, hostId: 7, name: 'Alice', employeeCode: 'E123', isDeleted: 0, isTeamLeader: 0, reportingManagerId: null }],
     [23, { id: 23, hostId: 8, name: 'Foreign User', isDeleted: 0 }],
     [24, { id: 24, hostId: 7, name: 'Deleted User', isDeleted: 1, reportingManagerId: null }],
@@ -182,8 +184,8 @@ function harness() {
   };
   const service = new TeamService(repository, transactionFactory);
   const create = (teamName = 'Telecallers', scope = admin) => {
-    const userId = scope.hostId === 8 ? 23 : 22;
-    return service.create({ ...scope, teamName, teamLeaderId: userId, members: [userId] });
+    const teamLeaderId = scope.hostId === 8 ? 20 : 21;
+    return service.create({ ...scope, teamName, teamLeaderId, members: [scope.hostId === 8 ? 23 : 22] });
   };
   const seedEmptyTeam = async (teamName = 'Telecallers', scope = admin) => {
     const transaction = await transactionFactory();
@@ -198,19 +200,26 @@ function harness() {
       throw error;
     }
   };
-  const createTeam = (payload) => service.create({
-    teamLeaderId: payload.hostId === 8 ? 23 : 22,
-    members: [payload.hostId === 8 ? 23 : 22], ...payload,
-  });
+  const createTeam = (payload) => {
+    const teamLeaderId = payload.teamLeaderId ?? (payload.hostId === 8 ? 20 : 21);
+    const memberId = payload.hostId === 8
+      ? (Number(teamLeaderId) === 23 ? 20 : 23)
+      : (Number(teamLeaderId) === 22 ? 21 : 22);
+    return service.create({ teamLeaderId, members: [memberId], ...payload });
+  };
   const updateTeam = (payload) => {
     const team = teams.get(payload.teamId);
     const currentMembers = [...members.values()]
       .filter((member) => member.hostId === payload.hostId && member.teamId === payload.teamId && member.isEnabled === 1)
       .map((member) => member.userId);
-    const teamLeaderId = team?.teamLeaderId ?? (payload.hostId === 8 ? 23 : 22);
+    const teamLeaderId = payload.teamLeaderId ?? team?.teamLeaderId ?? (payload.hostId === 8 ? 20 : 21);
+    const validMembers = currentMembers.filter((userId) => userId !== Number(teamLeaderId));
+    const fallbackMemberId = payload.hostId === 8
+      ? (Number(teamLeaderId) === 23 ? 20 : 23)
+      : (Number(teamLeaderId) === 22 ? 21 : 22);
     return service.update({
       teamName: team?.teamName ?? 'Team', teamLeaderId,
-      members: currentMembers.length ? currentMembers : [teamLeaderId], ...payload,
+      members: validMembers.length ? validMembers : [fallbackMemberId], ...payload,
     });
   };
   const add = (teamId, userId = 22, scope = admin) => service.addMember({ ...scope, teamId, userId });
@@ -236,7 +245,7 @@ test('team leader is validated, returned by team reads, and synchronizes current
   const h = harness();
   h.users.set(25, { id: 25, hostId: 7, name: 'Bob', employeeCode: 'E456', isDeleted: 0, reportingManagerId: null });
   const created = await h.createTeam({
-    ...admin, teamName: 'Leader Team', teamLeaderId: 22, members: [22, 25],
+    ...admin, teamName: 'Leader Team', teamLeaderId: 22, members: [25],
   });
   const teamId = created.team.id;
   assert.equal(created.team.teamLeaderId, 22);
@@ -249,14 +258,14 @@ test('team leader is validated, returned by team reads, and synchronizes current
   assert.equal((await h.service.list(admin)).teams[0].teamLeaderId, 22);
 
   h.users.get(25).reportingManagerId = 24;
-  await h.updateTeam({ ...admin, teamId, members: [22] });
+  await h.updateTeam({ ...admin, teamId, members: [21] });
   assert.equal(h.users.get(25).reportingManagerId, 24);
-  await h.updateTeam({ ...admin, teamId, teamLeaderId: 25 });
+  await h.updateTeam({ ...admin, teamId, teamLeaderId: 25, members: [22] });
   assert.equal(h.users.get(22).reportingManagerId, 25);
   assert.equal(h.users.get(22).isTeamLeader, 0);
   assert.equal(h.users.get(25).isTeamLeader, 1);
   assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderName, 'Bob');
-  await h.updateTeam({ ...admin, teamId, teamLeaderId: 22 });
+  await h.updateTeam({ ...admin, teamId, teamLeaderId: 22, members: [25] });
   assert.equal(h.users.get(22).reportingManagerId, null);
   assert.equal(h.users.get(25).isTeamLeader, 0);
   assert.equal((await h.service.detail({ ...admin, teamId })).team.teamLeaderId, 22);
@@ -427,7 +436,7 @@ test('deleting a legacy team without a leader leaves member reporting managers u
 
 test('create and update require teamName, teamLeaderId and at least one member', async () => {
   const h = harness();
-  const valid = { ...admin, teamName: 'Required Fields', teamLeaderId: 22, members: [22] };
+  const valid = { ...admin, teamName: 'Required Fields', teamLeaderId: 22, members: [21] };
   const { team } = await h.service.create(valid);
   const transactionsBefore = h.transactions.length;
   for (const field of ['teamName', 'teamLeaderId', 'members']) {
@@ -447,9 +456,71 @@ test('create and update require teamName, teamLeaderId and at least one member',
   }
   assert.equal(h.transactions.length, transactionsBefore);
   assert.equal(h.teams.get(team.id).teamName, valid.teamName);
-  const updated = await h.service.update({ ...valid, teamId: team.id, teamName: 'Updated', members: [22, 22] });
+  const updated = await h.service.update({ ...valid, teamId: team.id, teamName: 'Updated', members: [21, 21] });
   assert.equal(updated.team.teamName, 'Updated');
-  assert.deepEqual(updated.team.members.map((member) => member.userId), [22]);
+  assert.deepEqual(updated.team.members.map((member) => member.userId), [21]);
+});
+
+test('create and update reject the leader in members before writing', async () => {
+  const h = harness();
+  const valid = { ...admin, teamName: 'Valid', teamLeaderId: 22, members: [21] };
+  const { team } = await h.service.create(valid);
+  const before = structuredClone({ teams: [...h.teams], members: [...h.members], users: [...h.users] });
+  const transactionsBefore = h.transactions.length;
+  for (const [teamLeaderId, members] of [
+    [22, [22]], ['22', [21, 22]], [22, ['22']], ['22', ['22', 22]],
+  ]) {
+    for (const action of ['create', 'update']) {
+      await assert.rejects(h.service[action]({
+        ...valid, teamId: team.id, teamName: 'Changed', teamLeaderId, members,
+      }), {
+        code: 'VALIDATION_ERROR', statusCode: 400,
+        message: 'Team leader is not allowed as a member of their own team',
+      });
+    }
+  }
+  assert.equal(h.transactions.length, transactionsBefore);
+  assert.deepEqual({ teams: [...h.teams], members: [...h.members], users: [...h.users] }, before);
+  await h.add(team.id, 22);
+  await assert.rejects(h.service.update({ ...valid, teamId: team.id, members: [21, 22] }), {
+    code: 'VALIDATION_ERROR', statusCode: 400,
+  });
+  const updated = await h.service.update({ ...valid, teamId: team.id, members: [21] });
+  assert.deepEqual(updated.team.members.map((member) => member.userId), [21]);
+});
+
+test('create and update routes return a validation error when the leader is a member', async (t) => {
+  const express = require('express');
+  const { once } = require('node:events');
+  const { requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
+  const h = harness();
+  const valid = { teamName: 'Valid', teamLeaderId: 22, members: [21] };
+  const { team } = await h.service.create({ ...admin, ...valid });
+  t.mock.method(teamService, 'create', (payload) => h.service.create(payload));
+  t.mock.method(teamService, 'update', (payload) => h.service.update(payload));
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { hostId: 7, isAdminUser: 1 };
+    next();
+  });
+  app.use('/api/v1/admin/teams', requireAdminRole, require('../../src/routes/v1/admin/teams.routes').default);
+  app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ code: error.code, message: error.message }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, 'listening');
+  for (const action of ['create', 'update']) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/teams/${action}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...valid, teamId: team.id, members: [21, '22'] }),
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      code: 'VALIDATION_ERROR', message: 'Team leader is not allowed as a member of their own team',
+    });
+  }
+  assert.equal(h.teams.size, 1);
+  assert.equal(h.teams.get(team.id).teamName, 'Valid');
 });
 
 test('team list filters active memberships before pagination while retaining all team members', async () => {
@@ -1106,7 +1177,7 @@ test('all operations reject non-admins and foreign/deleted teams; membership rej
     await assert.rejects(h.service[action]({ ...admin, isAdmin: false, teamId, userId: 22, teamName: 'Other', isEnabled: 0 }), { statusCode: 403 });
   }
   for (const action of ['detail', 'update', 'remove', 'listMembers', 'addMember', 'updateMember', 'removeMember']) {
-    await assert.rejects(h.service[action]({ ...admin, hostId: 8, teamId, userId: 23, teamName: 'Other', teamLeaderId: 23, members: [23], isEnabled: 0 }), { code: 'TEAM_NOT_FOUND', statusCode: 404 });
+    await assert.rejects(h.service[action]({ ...admin, hostId: 8, teamId, userId: 23, teamName: 'Other', teamLeaderId: 23, members: [20], isEnabled: 0 }), { code: 'TEAM_NOT_FOUND', statusCode: 404 });
   }
   for (const userId of [23, 24, 999]) await assert.rejects(h.add(teamId, userId), { code: 'TEAM_USER_NOT_FOUND' });
   await assert.rejects(h.service.updateMember({ ...admin, teamId, userId: 22, isEnabled: 1 }), { code: 'TEAM_MEMBER_NOT_FOUND' });
@@ -1352,8 +1423,8 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
   assert.equal(created.body.data.team.hostId, 7);
   const teamId = created.body.data.team.id;
   h.users.set(25, { id: 25, hostId: 7, isDeleted: 0 });
-  const withMembers = await post('create', { teamName: 'Another', teamLeaderId: 22, members: [22] });
-  assert.deepEqual(withMembers.body.data.team.members.map((member) => member.userId), [22]);
+  const withMembers = await post('create', { teamName: 'Another', teamLeaderId: 22, members: [25] });
+  assert.deepEqual(withMembers.body.data.team.members.map((member) => member.userId), [25]);
   assert.match(withMembers.body.data.team.createdAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.match(withMembers.body.data.team.members[0].createdAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.equal((await post('update', { teamId, teamName: 'Callers', teamLeaderId: 22 })).status, 400);

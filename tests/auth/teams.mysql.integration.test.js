@@ -32,7 +32,7 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       updatedAt: { type: Sequelize.BIGINT },
     });
     await db.query('INSERT INTO wd_hosts (id) VALUES (7), (8)');
-    await db.query("INSERT INTO wd_users (id, hostId, name) VALUES (22, 7, 'Local'), (23, 8, 'Foreign'), (24, 7, 'Local Two')");
+    await db.query("INSERT INTO wd_users (id, hostId, name) VALUES (20, 8, 'Foreign Leader'), (21, 7, 'Leader'), (22, 7, 'Local'), (23, 8, 'Foreign'), (24, 7, 'Local Two')");
     const migration = require('../../src/migrations/20261128090000-create-team-tables');
     await migration.up(qi, Sequelize);
     await migration.up(qi, Sequelize);
@@ -80,8 +80,8 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       team: await Team.create({ hostId, teamName, isEnabled: 1, createdAt: Math.floor(Date.now() / 1000) }),
     });
     const create = (teamName, hostId = 7) => {
-      const userId = hostId === 8 ? 23 : 22;
-      return service.create({ ...scope, hostId, teamName, teamLeaderId: userId, members: [userId] });
+      const teamLeaderId = hostId === 8 ? 20 : 21;
+      return service.create({ ...scope, hostId, teamName, teamLeaderId, members: [hostId === 8 ? 23 : 22] });
     };
     const add = (teamId, userId = 22, hostId = 7) => service.addMember({ ...scope, hostId, teamId, userId });
     const teamId = (await seedEmptyTeam('Telecallers')).team.id;
@@ -179,7 +179,7 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       assert.equal((await User.findByPk(24)).reportingManagerId, null);
       await service.addMember({ ...scope, teamId, userId: 24 });
       assert.equal(Number((await User.findByPk(24)).reportingManagerId), 22);
-      await service.update({ ...scope, teamId, teamName: 'Leader Sync', teamLeaderId: 24, members: [24] });
+      await service.update({ ...scope, teamId, teamName: 'Leader Sync', teamLeaderId: 24, members: [21] });
       assert.equal((await User.findByPk(24)).reportingManagerId, null);
       assert.equal(Number((await User.findByPk(22)).isTeamLeader), 0);
       assert.equal((await service.detail({ ...scope, teamId })).team.teamLeaderName, 'Local Two');
@@ -265,11 +265,14 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
     });
 
     await t.test('team writes atomically replace memberships and team reads return active members', async () => {
-      const created = await service.create({ ...scope, teamName: 'Integrated Members', teamLeaderId: 22, members: [24, 22] });
+      const created = await service.create({ ...scope, teamName: 'Integrated Members', teamLeaderId: 21, members: [24, 22] });
       assert.deepEqual(created.team.members.map((member) => Number(member.userId)), [22, 24]);
       assert.equal(created.team.members[0].name, 'Local');
       const id = created.team.id;
-      const updated = await service.update({ ...scope, teamId: id, teamName: 'Integrated Members', teamLeaderId: 22, members: [24] });
+      await assert.rejects(service.create({ ...scope, teamName: 'Leader As Member', teamLeaderId: 21, members: [21, 24] }), { code: 'VALIDATION_ERROR', statusCode: 400 });
+      await assert.rejects(service.update({ ...scope, teamId: id, teamName: 'Rejected', teamLeaderId: 21, members: ['21', 24] }), { code: 'VALIDATION_ERROR', statusCode: 400 });
+      assert.equal((await service.detail({ ...scope, teamId: id })).team.teamName, 'Integrated Members');
+      const updated = await service.update({ ...scope, teamId: id, teamName: 'Integrated Members', teamLeaderId: 21, members: [24] });
       assert.deepEqual(updated.team.members.map((member) => Number(member.userId)), [24]);
       const memberList = await service.listMembers({ ...scope, teamId: id });
       assert.equal(memberList.members.length, 2);
@@ -287,19 +290,19 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
           assert.equal(typeof member.name, 'string');
         }
       }
-      await assert.rejects(service.update({ ...scope, teamId: id, teamName: 'Failed Rename', teamLeaderId: 22, members: [22, 23] }), { code: 'TEAM_USER_NOT_FOUND' });
+      await assert.rejects(service.update({ ...scope, teamId: id, teamName: 'Failed Rename', teamLeaderId: 21, members: [22, 23] }), { code: 'TEAM_USER_NOT_FOUND' });
       assert.equal((await service.detail({ ...scope, teamId: id })).team.teamName, 'Integrated Members');
       assert.deepEqual((await service.detail({ ...scope, teamId: id })).team.members.map((member) => Number(member.userId)), [24]);
-      await assert.rejects(service.create({ ...scope, teamName: 'Failed Create', teamLeaderId: 22, members: [22, 23] }), { code: 'TEAM_USER_NOT_FOUND' });
+      await assert.rejects(service.create({ ...scope, teamName: 'Failed Create', teamLeaderId: 21, members: [22, 23] }), { code: 'TEAM_USER_NOT_FOUND' });
       assert.equal((await service.list({ ...scope, search: 'Failed Create' })).pagination.total, 0);
     });
 
     await t.test('team user filter applies before pagination and excludes inactive and foreign memberships', async () => {
-      const alpha = (await service.create({ ...scope, teamName: 'Filter Alpha', teamLeaderId: 22, members: [22, 24] })).team;
-      const beta = (await service.create({ ...scope, teamName: 'Filter Beta', teamLeaderId: 22, members: [22] })).team;
-      const gamma = (await service.create({ ...scope, teamName: 'Filter Gamma', teamLeaderId: 22, members: [22] })).team;
+      const alpha = (await service.create({ ...scope, teamName: 'Filter Alpha', teamLeaderId: 21, members: [22, 24] })).team;
+      const beta = (await service.create({ ...scope, teamName: 'Filter Beta', teamLeaderId: 21, members: [22] })).team;
+      const gamma = (await service.create({ ...scope, teamName: 'Filter Gamma', teamLeaderId: 21, members: [22] })).team;
       await service.removeMember({ ...scope, teamId: gamma.id, userId: 22 });
-      await service.create({ ...scope, hostId: 8, teamName: 'Filter Foreign', teamLeaderId: 23, members: [23] });
+      await service.create({ ...scope, hostId: 8, teamName: 'Filter Foreign', teamLeaderId: 20, members: [23] });
       const first = await service.list({ ...scope, search: 'Filter', filters: { userId: 22 }, limit: 1 });
       assert.deepEqual(first.teams.map((team) => team.teamName), ['Filter Alpha']);
       assert.deepEqual(first.teams[0].members.map((member) => member.userId), [22, 24]);
@@ -338,7 +341,7 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       assert.equal(selectorTeams[0].teamName, 'Selector 000');
       assert.equal(selectorTeams.at(-1).teamName, 'Selector 101');
       assert.ok(selectorTeams.every((team) => Object.keys(team).sort().join(',') === 'teamId,teamName'));
-      const scoped = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [22] } });
+      const scoped = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [21] } });
       assert.ok(scoped.length > 0);
       assert.ok(!scoped.some((team) => team.teamName.startsWith('Selector ')));
       assert.deepEqual(await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [] } }), []);

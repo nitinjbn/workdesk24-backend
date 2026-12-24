@@ -6,9 +6,10 @@ class UserDirectoryService {
     hostId: number,
     userAccess: UserAccessScope,
     excludedUserIds: number[] = [],
-    reportingManagerId?: number | null
+    reportingManagerId?: number | null,
+    teamLeaderFilter?: { exceptUserId?: number }
   ): Promise<Array<{ userId: number; name: string }>> {
-    return userRepository.getFieldUsers(hostId, userAccess, excludedUserIds, reportingManagerId);
+    return userRepository.getFieldUsers(hostId, userAccess, excludedUserIds, reportingManagerId, teamLeaderFilter);
   }
 }
 

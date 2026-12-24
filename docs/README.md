@@ -43,9 +43,14 @@ tags and categories remain host-wide, but category task counts are scoped.
 `/users/getAllUsers` accepts an optional `filter` object. Its `excludeUserId` is
 a positive integer or an array of positive integers; an empty array excludes
 nobody. Set `filter.excludeOtherTeamMembers` to true to return users without a
-reporting manager, or provide a positive `filter.teamLeaderId` to return only
-users reporting to that leader. When false or omitted, the reporting-manager
-filter is not applied. Filters do not expand the server-generated access scope.
+reporting manager, or provide a positive `filter.teamLeaderId` to return users
+reporting to that leader. When false or omitted, the reporting-manager filter is
+not applied. Set `filter.excludeOtherTeamLeaders` to true to exclude leaders of
+non-deleted teams, including disabled teams, except the specified `teamLeaderId`.
+When both flags are true, the selected leader is included alongside their
+reports. The selected leader must still satisfy field-user, host, access-scope
+and explicit `excludeUserId` filters. When the flag is false or omitted, team
+leaders are not excluded by it. Filters do not expand the server-generated access scope.
 The admin `/teams/getAllTeams` endpoint restricts non-admin team leaders to teams
 they lead. Other endpoints do not yet use this scope.
 Admin portal access is granted to admins and team leaders. Team leaders can

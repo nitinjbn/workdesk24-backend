@@ -78,5 +78,6 @@ test('Postman team endpoints include admin/CSRF headers and valid scoped request
     assert.ok(body.teamName);
     assert.ok(body.teamLeaderId > 0);
     assert.ok(Array.isArray(body.members) && body.members.length > 0);
+    assert.ok(!body.members.includes(body.teamLeaderId));
   }
 });

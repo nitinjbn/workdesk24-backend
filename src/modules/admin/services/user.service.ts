@@ -11,6 +11,7 @@ export class UserService {
     }
     const excludeUserId = 'excludeUserId' in filter ? filter.excludeUserId : undefined;
     const excludeOtherTeamMembers = 'excludeOtherTeamMembers' in filter ? filter.excludeOtherTeamMembers : undefined;
+    const excludeOtherTeamLeaders = 'excludeOtherTeamLeaders' in filter ? filter.excludeOtherTeamLeaders : undefined;
     const teamLeaderId = 'teamLeaderId' in filter ? filter.teamLeaderId : undefined;
     const ids: unknown[] = excludeUserId === undefined
       ? []
@@ -23,18 +24,25 @@ export class UserService {
     if (excludeOtherTeamMembers !== undefined && typeof excludeOtherTeamMembers !== 'boolean') {
       throw createConfiguredError('VALIDATION_ERROR', 'excludeOtherTeamMembers must be a boolean');
     }
-    let reportingManagerId: number | null | undefined;
-    if (excludeOtherTeamMembers) {
-      if (teamLeaderId == null) {
-        reportingManagerId = null;
-      } else if (typeof teamLeaderId === 'number' && Number.isSafeInteger(teamLeaderId) && teamLeaderId > 0) {
-        reportingManagerId = teamLeaderId;
-      } else {
+    if (excludeOtherTeamLeaders !== undefined && typeof excludeOtherTeamLeaders !== 'boolean') {
+      throw createConfiguredError('VALIDATION_ERROR', 'excludeOtherTeamLeaders must be a boolean');
+    }
+    let selectedTeamLeaderId: number | undefined;
+    if ((excludeOtherTeamMembers || excludeOtherTeamLeaders) && teamLeaderId != null) {
+      if (typeof teamLeaderId !== 'number' || !Number.isSafeInteger(teamLeaderId) || teamLeaderId <= 0) {
         throw createConfiguredError('VALIDATION_ERROR', 'teamLeaderId must be a positive integer');
       }
+      selectedTeamLeaderId = teamLeaderId;
+    }
+    let reportingManagerId: number | null | undefined;
+    if (excludeOtherTeamMembers) {
+      reportingManagerId = selectedTeamLeaderId ?? null;
     }
     return {
-      users: await userDirectoryService.getFieldUsers(hostId, userAccess, [...new Set(ids)], reportingManagerId),
+      users: await userDirectoryService.getFieldUsers(
+        hostId, userAccess, [...new Set(ids)], reportingManagerId,
+        excludeOtherTeamLeaders ? { exceptUserId: selectedTeamLeaderId } : undefined
+      ),
     };
   }
 

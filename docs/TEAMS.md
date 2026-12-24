@@ -79,7 +79,8 @@ select any user in the host. A missing/deleted team, missing leader, or
 unavailable/out-of-scope user returns 404; invalid or conflicting IDs return 400.
 
 Create and update require a non-deleted same-host leader and at least one
-member ID. The leader need not be a member. Update replaces the active member
+member ID. The selected leader must not appear in the `members` array; otherwise
+the request returns 400 `VALIDATION_ERROR`. Update replaces the active member
 set; it does not support partial team fields or clearing the leader. These
 requirements apply to the team create/update endpoints; separate member
 mutations can still disable or remove the last member.

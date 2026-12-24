@@ -148,13 +148,17 @@ export class TeamService {
     return value.trim();
   }
 
-  private memberIds(value: unknown): number[] {
+  private memberIds(value: unknown, teamLeaderId: number): number[] {
     if (!Array.isArray(value) || value.length === 0) {
       throw teamError('VALIDATION_ERROR', 'At least one member is required in team');
     }
-    return [...new Set(value.map((id) => this.positiveInteger(id, 'members')))].sort(
+    const members = [...new Set(value.map((id) => this.positiveInteger(id, 'members')))].sort(
       (a, b) => a - b
     );
+    if (members.includes(teamLeaderId)) {
+      throw teamError('VALIDATION_ERROR', 'Team leader is not allowed as a member of their own team');
+    }
+    return members;
   }
 
   private async validateLeader(
@@ -262,7 +266,7 @@ export class TeamService {
     const teamName = this.name(payload.teamName);
     const teamLeaderId = this.positiveInteger(payload.teamLeaderId, 'teamLeaderId');
     const isEnabled = payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled);
-    const memberIds = this.memberIds(payload.members);
+    const memberIds = this.memberIds(payload.members, teamLeaderId);
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
     const transaction = await this.transactionFactory();
     try {
@@ -553,7 +557,7 @@ export class TeamService {
       teamLeaderId: this.positiveInteger(payload.teamLeaderId, 'teamLeaderId'),
     };
     if (payload.isEnabled !== undefined) data.isEnabled = this.enabled(payload.isEnabled);
-    const memberIds = this.memberIds(payload.members);
+    const memberIds = this.memberIds(payload.members, data.teamLeaderId);
     this.positiveInteger(payload.teamId, 'teamId');
     const dateTimeSettings = await getHostDateTimeSettings(payload.hostId);
     return this.mutateTeam(payload, data, memberIds, true, dateTimeSettings);
