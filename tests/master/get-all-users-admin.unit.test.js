@@ -141,14 +141,17 @@ test('filter lookup excludes single or multiple user IDs within the authenticate
   const database = new DatabaseSync(':memory:');
   t.after(() => database.close());
   database.exec(`
-    CREATE TABLE wd_users (id INTEGER, hostId INTEGER, name TEXT, isDeleted INTEGER, isFieldAppUser INTEGER);
+    CREATE TABLE wd_users (
+      id INTEGER, hostId INTEGER, name TEXT, isDeleted INTEGER,
+      isFieldAppUser INTEGER, reportingManagerId INTEGER
+    );
     INSERT INTO wd_users VALUES
-      (1, 3, 'Alice', 0, 1),
-      (2, 3, 'Bob', 0, 1),
-      (3, 3, 'Charlie', 0, 1),
-      (4, 4, 'Foreign', 0, 1),
-      (5, 3, 'Deleted', 1, 1),
-      (6, 3, 'Not field user', 0, 0);
+      (1, 3, 'Alice', 0, 1, NULL),
+      (2, 3, 'Bob', 0, 1, 1),
+      (3, 3, 'Charlie', 0, 1, NULL),
+      (4, 4, 'Foreign', 0, 1, NULL),
+      (5, 3, 'Deleted', 1, 1, NULL),
+      (6, 3, 'Not field user', 0, 0, NULL);
   `);
   t.mock.method(User.sequelize, 'query', async (sql) =>
     database.prepare(sql).all().map((row) => User.build({ ...row })));
@@ -160,7 +163,7 @@ test('filter lookup excludes single or multiple user IDs within the authenticate
     return res.body.data.users;
   };
   assert.deepEqual(await getUsers(2), [
-    { userId: 1, name: 'Alice' }, { userId: 3, name: 'Charlie' },
+    { userId: 3, name: 'Charlie' },
   ]);
   assert.deepEqual(await getUsers([1, 3, 3, 999]), [{ userId: 2, name: 'Bob' }]);
   assert.deepEqual(await getUsers([]), [

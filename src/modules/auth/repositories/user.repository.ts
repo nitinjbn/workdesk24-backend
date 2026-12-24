@@ -44,6 +44,23 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     teamLeaderFilter?: { exceptUserId?: number }
   ): Promise<Array<{ userId: number; name: string }>> {
     const excludedIds = new Set(excludedUserIds);
+    if (excludedIds.size) {
+      const excludedUsers = await User.findAll({
+        attributes: ['reportingManagerId'],
+        where: {
+          hostId,
+          id: { [Op.in]: [...excludedIds] },
+          isDeleted: 0,
+        },
+        raw: true,
+      });
+      for (const excludedUser of excludedUsers as Array<{ reportingManagerId?: number | null }>) {
+        const teamLeaderId = Number(excludedUser.reportingManagerId);
+        if (Number.isSafeInteger(teamLeaderId) && teamLeaderId > 0) {
+          excludedIds.add(teamLeaderId);
+        }
+      }
+    }
     if (teamLeaderFilter) {
       const teams = await Team.findAll({
         attributes: ['teamLeaderId'],
