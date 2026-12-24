@@ -7,6 +7,7 @@ const router = Router();
 router.post('/create', teamController.create);
 router.post('/list', teamController.list);
 router.post('/getAllTeams', teamController.getAllTeams);
+router.post('/hierarchy', teamController.hierarchy);
 router.post('/detail', teamController.detail);
 router.post('/update', teamController.update);
 router.post('/delete', teamController.remove);

@@ -5,7 +5,7 @@ process.env.DB_HOST = '127.0.0.1';
 process.env.DB_PORT = '3306';
 process.env.DB_NAME_TEST = 'wd_team_unit_test';
 const { Op, UniqueConstraintError } = require('sequelize');
-const { Team, TeamMember, User, sequelize } = require('../../src/models');
+const { Designation, Team, TeamMember, User, sequelize } = require('../../src/models');
 const { TeamService } = require('../../src/modules/auth/services/team.service');
 const teamService = require('../../src/modules/auth/services/team.service').default;
 const { TeamRepository } = require('../../src/modules/auth/repositories/team.repository');
@@ -81,8 +81,10 @@ function harness() {
       const row = teams.get(teamId);
       return row && row.hostId === hostId && !row.isDeleted ? buildTeam(row) : null;
     },
-    async getAllTeams(hostId) {
-      return [...teams.values()].filter((row) => row.hostId === hostId && row.isEnabled === 1 && !row.isDeleted)
+    async getAllTeams(hostId, userAccess) {
+      return [...teams.values()].filter((row) =>
+        row.hostId === hostId && row.isEnabled === 1 && !row.isDeleted &&
+        (userAccess.allowedUserIds === null || userAccess.allowedUserIds.includes(row.teamLeaderId)))
         .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.id - b.id);
     },
     async list(hostId, page, limit, search, userId) {
@@ -493,14 +495,230 @@ test('getAllTeams returns every enabled, non-deleted host team in name order wit
   h.teams.set(106, { id: 106, hostId: 7, teamName: 'Deleted', isEnabled: 1, isDeleted: 1 });
   h.teams.set(107, { id: 107, hostId: 8, teamName: 'Foreign', isEnabled: 1, isDeleted: 0 });
   const result = await h.service.getAllTeams({
-    ...admin, page: 1, limit: 1, search: 'missing', filters: { userId: 999 },
+    ...admin, userAccess: { allowedUserIds: null }, page: 1, limit: 1, search: 'missing', filters: { userId: 999 },
   });
   assert.equal(result.length, 104);
   assert.deepEqual(result[0], { teamId: 105, teamName: 'Team 001' });
   assert.deepEqual(result.at(-1), { teamId: 2, teamName: 'Team 104' });
-  assert.deepEqual(await h.service.getAllTeams({ ...admin, hostId: 9 }), []);
-  await assert.rejects(h.service.getAllTeams({ ...admin, isAdmin: false }), { statusCode: 403 });
-  await assert.rejects(h.service.getAllTeams({ ...admin, hostId: 0 }), { statusCode: 401 });
+  assert.deepEqual(await h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, hostId: 9 }), []);
+  await assert.rejects(h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, isAdmin: false }), { statusCode: 403 });
+  await assert.rejects(h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, hostId: 0 }), { statusCode: 401 });
+});
+
+test('getAllTeams limits results to the supplied leader ID', async () => {
+  const h = harness();
+  for (const [id, hostId, teamLeaderId, isEnabled, isDeleted] of [
+    [1, 7, 22, 1, 0], [2, 7, 25, 1, 0], [3, 7, 26, 1, 0],
+    [4, 7, null, 1, 0], [5, 7, 25, 0, 0], [6, 7, 25, 1, 1], [7, 8, 25, 1, 0],
+  ]) {
+    h.teams.set(id, { id, hostId, teamLeaderId, isEnabled, isDeleted, teamName: `Team ${id}` });
+  }
+  assert.deepEqual(await h.service.getAllTeams({
+    ...admin, userAccess: { allowedUserIds: [25] },
+  }), [{ teamId: 2, teamName: 'Team 2' }]);
+  assert.deepEqual(await h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: [99] } }), []);
+});
+
+test('getAllTeams controller scopes leaders to their own authenticated ID', async (t) => {
+  const controller = new TeamController();
+  t.mock.method(teamService, 'getAllTeams', async (payload) => payload);
+  const response = { json(body) { this.body = body; } };
+  const request = {
+    user: { id: 22, hostId: 7, isAdminUser: 0, isTeamLeader: 1 },
+    context: { allowedUsers: [25, 26], isAdminUser: false, isTeamLeader: true },
+    body: { userId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true },
+  };
+  await controller.getAllTeams(request, response, (error) => assert.ifError(error));
+  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+
+  request.context.allowedUsers = [];
+  await controller.getAllTeams(request, response, (error) => assert.ifError(error));
+  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+
+  request.user.id = '22';
+  await controller.getAllTeams(request, response, (error) => assert.ifError(error));
+  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+
+  for (const id of [undefined, 0, '9007199254740993']) {
+    request.user.id = id;
+    let error;
+    await controller.getAllTeams(request, response, (value) => { error = value; });
+    assert.equal(error.statusCode, 401);
+  }
+
+  request.user.id = 22;
+  request.user.isAdminUser = 1;
+  request.context.isAdminUser = true;
+  await controller.getAllTeams(request, response, (error) => assert.ifError(error));
+  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: null });
+
+  request.user.isAdminUser = 0;
+  request.user.isSuperAdmin = 1;
+  request.context.isAdminUser = false;
+  request.authContext = { isSupportSession: true };
+  await controller.getAllTeams(request, response, (error) => assert.ifError(error));
+  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: null });
+});
+
+test('hierarchy returns nested reporting users with host, access, and cycle boundaries', async () => {
+  const h = harness();
+  const users = [
+    { id: 22, hostId: 7, name: 'ZSM', profileImageUrl: 'zsm.png', designationId: 1, reportingManagerId: 26, isDeleted: 0 },
+    { id: 25, hostId: 7, name: 'ASM', designationId: 2, reportingManagerId: 22, isDeleted: 0 },
+    { id: 26, hostId: 7, name: 'Executive', reportingManagerId: 25, isDeleted: 0 },
+    { id: 27, hostId: 7, name: 'Other ASM', designationId: 3, reportingManagerId: 22, isDeleted: 0 },
+    { id: 28, hostId: 7, name: 'Deleted', reportingManagerId: 25, isDeleted: 1 },
+    { id: 29, hostId: 7, name: 'Behind Deleted', reportingManagerId: 28, isDeleted: 0 },
+    { id: 30, hostId: 8, name: 'Foreign', reportingManagerId: 25, isDeleted: 0 },
+    { id: 99, hostId: 7, name: 'Outside scope', reportingManagerId: null, isDeleted: 0 },
+  ];
+  const batches = [];
+  h.repository.findHierarchyUsers = async (hostId, ids, column, userAccess) => {
+    batches.push([column, ids]);
+    return users.filter((user) => user.hostId === hostId && user.isDeleted === 0 &&
+      ids.includes(user[column]) &&
+      (userAccess.allowedUserIds === null || userAccess.allowedUserIds.includes(user.id)))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+  };
+  h.repository.findHierarchyDesignations = async (hostId, ids) => {
+    assert.equal(hostId, 7);
+    assert.deepEqual(ids, [1, 2, 3]);
+    return [{ id: '1', name: 'Zonal Manager' }, { id: 2, name: 'Area Manager' }];
+  };
+  h.teams.set(10, { id: 10, hostId: 7, teamName: 'Sales', teamLeaderId: 22, isDeleted: 0 });
+  const scope = { ...admin, userAccess: { allowedUserIds: [22, 25, 26, 27, 28, 29] } };
+  const result = await h.service.hierarchy({ ...scope, teamId: 10 });
+  assert.deepEqual(result, { hierarchy: {
+    userId: 22, name: 'ZSM', profileImageUrl: 'zsm.png', designation: 'Zonal Manager', members: [
+      { userId: 25, name: 'ASM', profileImageUrl: null, designation: 'Area Manager', members: [
+        { userId: 26, name: 'Executive', profileImageUrl: null, designation: null, members: [] },
+      ] },
+      { userId: 27, name: 'Other ASM', profileImageUrl: null, designation: null, members: [] },
+    ],
+  } });
+  assert.deepEqual(batches, [['id', [22]], ['reportingManagerId', [22]],
+    ['reportingManagerId', [25, 27]], ['reportingManagerId', [26]]]);
+
+  h.repository.findHierarchyDesignations = async () => [{ id: 2, name: 'Area Manager' }];
+  const subtree = await h.service.hierarchy({ ...scope, teamLeaderId: 25 });
+  assert.equal(subtree.hierarchy.userId, 25);
+  assert.deepEqual(subtree.hierarchy.members.map((user) => user.userId), [26]);
+  await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 99 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 30 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
+  await assert.rejects(h.service.hierarchy({ ...scope, userAccess: { allowedUserIds: null }, teamLeaderId: 30 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 28 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 22, teamId: 10 }), { code: 'VALIDATION_ERROR', statusCode: 400 });
+  await assert.rejects(h.service.hierarchy(scope), { code: 'VALIDATION_ERROR', statusCode: 400 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamId: 0 }), { code: 'VALIDATION_ERROR', statusCode: 400 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamId: 99 }), { code: 'TEAM_NOT_FOUND', statusCode: 404 });
+  h.teams.set(11, { id: 11, hostId: 7, teamName: 'No leader', teamLeaderId: null, isDeleted: 0 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamId: 11 }), { code: 'TEAM_LEADER_NOT_FOUND', statusCode: 404 });
+  h.teams.set(12, { id: 12, hostId: 7, teamName: 'Other', teamLeaderId: 99, isDeleted: 0 });
+  await assert.rejects(h.service.hierarchy({ ...scope, teamId: 12 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
+  h.repository.findHierarchyUsers = async () => { throw new Error('Database unavailable'); };
+  await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 22 }), /Database unavailable/);
+});
+
+test('hierarchy repository applies host and user scope to every level and designation lookup', async (t) => {
+  const repository = new TeamRepository();
+  t.mock.method(User, 'findAll', async (options) => {
+    assert.deepEqual(options.where, { [Op.and]: [
+      { hostId: 7, isDeleted: 0, reportingManagerId: { [Op.in]: [22, 25] } },
+      { id: { [Op.in]: [22, 25, 26] } },
+    ] });
+    assert.deepEqual(options.attributes, ['id', 'name', 'profileImageUrl', 'designationId', 'reportingManagerId']);
+    return [];
+  });
+  t.mock.method(Designation, 'findAll', async (options) => {
+    assert.deepEqual(options.where, { hostId: 7, isDeleted: 0, id: { [Op.in]: [1, 2] } });
+    return [];
+  });
+  await repository.findHierarchyUsers(7, [22, 25], 'reportingManagerId', { allowedUserIds: [22, 25, 26] });
+  await repository.findHierarchyDesignations(7, [1, 2]);
+});
+
+test('hierarchy route uses trusted access context and permits read-only support', async (t) => {
+  const express = require('express');
+  const cookieParser = require('cookie-parser');
+  const { once } = require('node:events');
+  const { requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
+  const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
+  const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+  const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
+  const users = [
+    { id: 22, hostId: 7, name: 'Leader', reportingManagerId: null, designationId: 1, isDeleted: 0 },
+    { id: 25, hostId: 7, name: 'Manager', reportingManagerId: 22, isDeleted: 0 },
+    { id: 26, hostId: 7, name: 'Employee', reportingManagerId: 25, isDeleted: 0 },
+    { id: 27, hostId: 8, name: 'Foreign', reportingManagerId: 25, isDeleted: 0 },
+    { id: 99, hostId: 7, name: 'Other', reportingManagerId: null, isDeleted: 0 },
+  ];
+  t.mock.method(User, 'findAll', async ({ where }) => {
+    const [filter, scope] = where[Op.and] || [where, null];
+    const column = filter.reportingManagerId ? 'reportingManagerId' : 'id';
+    const ids = filter[column][Op.in];
+    return users.filter((user) => user.hostId === filter.hostId && user.isDeleted === filter.isDeleted &&
+      ids.includes(user[column]) && (!scope || scope.id[Op.in].includes(user.id)));
+  });
+  t.mock.method(Team, 'findOne', async ({ where }) =>
+    where.hostId === 7 && where.id === 10 ? { teamLeaderId: 22 } : null);
+  t.mock.method(Designation, 'findAll', async () => [{ id: 1, name: 'ZSM' }]);
+  const app = express();
+  app.use(express.json(), cookieParser());
+  app.use((req, _res, next) => {
+    if (req.headers.authorization) {
+      const support = req.headers.authorization === 'support';
+      req.user = { id: 22, hostId: 7, isAdminUser: 0, isTeamLeader: 1, isSuperAdmin: support ? 1 : 0 };
+      req.context = { isAdminUser: false, isTeamLeader: true, allowedUsers: [25, 26] };
+      if (support) req.authContext = { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' };
+    }
+    next();
+  });
+  app.use('/api/v1/admin', requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy);
+  app.use('/api/v1/admin/teams', require('../../src/routes/v1/admin/teams.routes').default);
+  app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ code: error.code }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/api/v1/admin/teams/hierarchy`;
+  const headers = {
+    authorization: 'leader', 'content-type': 'application/json', 'x-csrf-token': 'test-csrf',
+    cookie: `${getAdminCsrfCookieName()}=test-csrf`,
+  };
+  const response = await fetch(url, {
+    method: 'POST', headers,
+    body: JSON.stringify({ teamLeaderId: 25, hostId: 8, allowedUsers: [99], isAdmin: true }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    success: true, message: 'Team hierarchy retrieved successfully',
+    data: { hierarchy: { userId: 25, name: 'Manager', profileImageUrl: null, designation: null, members: [
+      { userId: 26, name: 'Employee', profileImageUrl: null, designation: null, members: [] },
+    ] } },
+  });
+
+  const supportResponse = await fetch(url, {
+    method: 'POST', headers: { ...headers, authorization: 'support' }, body: JSON.stringify({ teamId: 10 }),
+  });
+  assert.equal(supportResponse.status, 200);
+  const supportBody = await supportResponse.json();
+  assert.equal(supportBody.data.hierarchy.userId, 22);
+  assert.equal(supportBody.data.hierarchy.designation, 'ZSM');
+  const outOfScope = await fetch(url, {
+    method: 'POST', headers, body: JSON.stringify({ teamLeaderId: 99 }),
+  });
+  assert.equal(outOfScope.status, 404);
+  const invalid = await fetch(url, {
+    method: 'POST', headers, body: JSON.stringify({ teamId: 10, teamLeaderId: 22 }),
+  });
+  assert.equal(invalid.status, 400);
+  const unauthenticated = await fetch(url, {
+    method: 'POST', headers: { ...headers, authorization: '' }, body: '{}',
+  });
+  assert.equal(unauthenticated.status, 401);
+  const noCsrf = await fetch(url, {
+    method: 'POST', headers: { ...headers, 'x-csrf-token': '' }, body: '{}',
+  });
+  assert.equal(noCsrf.status, 401);
 });
 
 test('team endpoints create, replace and return active members while member list retains disabled rows', async () => {
@@ -940,7 +1158,15 @@ test('repository lookups and joins enforce host scope and mutations take transac
     });
     return [];
   });
-  await repository.getAllTeams(7);
+  await repository.getAllTeams(7, { allowedUserIds: null });
+  Team.findAll.mock.restore();
+  t.mock.method(Team, 'findAll', async (options) => {
+    assert.deepEqual(options.where, {
+      [Op.and]: [{ hostId: 7, isEnabled: 1, isDeleted: 0 }, { teamLeaderId: { [Op.in]: [25, 26] } }],
+    });
+    return [];
+  });
+  await repository.getAllTeams(7, { allowedUserIds: [25, 26] });
   t.mock.method(Team, 'findOne', async (options) => {
     assert.deepEqual(options.where, { id: 12, hostId: 7, isDeleted: 0 });
     assert.equal(options.lock, 'UPDATE');
@@ -1088,7 +1314,18 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
   const app = express();
   app.use(express.json(), cookieParser());
   app.use((req, _res, next) => {
-    if (req.headers.authorization) req.user = { hostId: 7, isAdminUser: req.headers.authorization === 'admin' ? 1 : 0 };
+    if (req.headers.authorization) {
+      const isAdminUser = ['admin', 'leader-admin'].includes(req.headers.authorization) ? 1 : 0;
+      const isTeamLeader = ['leader', 'leader-admin', 'empty-leader', 'no-context'].includes(req.headers.authorization) ? 1 : 0;
+      req.user = { id: req.headers.authorization === 'empty-leader' ? 27 : 22, hostId: 7, isAdminUser, isTeamLeader };
+      if (req.headers.authorization !== 'no-context') {
+        req.context = {
+          isAdminUser: Boolean(isAdminUser),
+          isTeamLeader: Boolean(isTeamLeader),
+          allowedUsers: req.headers.authorization === 'leader' ? [25] : [],
+        };
+      }
+    }
     next();
   });
   app.use('/api/v1/admin/teams', requireAdminRole, requireAdminCsrfToken, router);
@@ -1103,6 +1340,7 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
       headers: { authorization: 'admin', 'content-type': 'application/json', 'x-csrf-token': 'team-test-csrf', cookie: `${getAdminCsrfCookieName()}=team-test-csrf`, ...headers },
       body: JSON.stringify(body),
     });
+    assert.match(response.headers.get('content-type') || '', /application\/json/, `${path}: HTTP ${response.status}`);
     return { status: response.status, body: await response.json() };
   }
   assert.equal((await post('list', {}, { authorization: '' })).status, 401);
@@ -1130,6 +1368,24 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
     { teamId: withMembers.body.data.team.id, teamName: 'Another' },
     { teamId, teamName: 'Callers' },
   ]);
+  await t.test('getAllTeams uses trusted leader scope and preserves unrestricted admin access', async () => {
+    h.teams.get(teamId).teamLeaderId = 25;
+    try {
+      const leaderTeams = await post('getAllTeams', {
+        hostId: 999, userId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true,
+      }, { authorization: 'leader' });
+      assert.equal(leaderTeams.status, 200);
+      assert.deepEqual(leaderTeams.body.data, [{ teamId: withMembers.body.data.team.id, teamName: 'Another' }]);
+      assert.deepEqual((await post('getAllTeams', {}, { authorization: 'empty-leader' })).body.data, []);
+      assert.equal((await post('getAllTeams', {}, { authorization: 'no-context' })).status, 500);
+      assert.deepEqual((await post('getAllTeams', {}, { authorization: 'leader-admin' })).body.data, [
+        { teamId: withMembers.body.data.team.id, teamName: 'Another' },
+        { teamId, teamName: 'Callers' },
+      ]);
+    } finally {
+      h.teams.get(teamId).teamLeaderId = 22;
+    }
+  });
   assert.equal((await post('getAllTeams', {}, { authorization: '' })).status, 401);
   assert.equal((await post('getAllTeams', {}, { authorization: 'employee' })).status, 403);
   assert.equal((await post('getAllTeams', {}, { 'x-csrf-token': '' })).status, 401);

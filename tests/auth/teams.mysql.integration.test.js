@@ -332,12 +332,16 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
         { hostId: 7, teamName: 'Selector Deleted', isEnabled: 1, isDeleted: 1, createdAt },
         { hostId: 8, teamName: 'Selector Foreign', isEnabled: 1, isDeleted: 0, createdAt },
       ]);
-      const teams = await service.getAllTeams({ ...scope, page: 1, limit: 1 });
+      const teams = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: null }, page: 1, limit: 1 });
       const selectorTeams = teams.filter((team) => team.teamName.startsWith('Selector '));
       assert.equal(selectorTeams.length, 102);
       assert.equal(selectorTeams[0].teamName, 'Selector 000');
       assert.equal(selectorTeams.at(-1).teamName, 'Selector 101');
       assert.ok(selectorTeams.every((team) => Object.keys(team).sort().join(',') === 'teamId,teamName'));
+      const scoped = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [22] } });
+      assert.ok(scoped.length > 0);
+      assert.ok(!scoped.some((team) => team.teamName.startsWith('Selector ')));
+      assert.deepEqual(await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [] } }), []);
     });
   } finally {
     if (db) await db.close();

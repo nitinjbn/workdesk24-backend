@@ -63,7 +63,7 @@ test('Postman team endpoints include admin/CSRF headers and valid scoped request
   const collection = JSON.parse(fs.readFileSync(path.join(__dirname, '../../Workdesk24_API_v3.postman_collection.json'), 'utf8'));
   const endpoints = collection.item.find((folder) => folder.name === 'Admin').item.find((folder) => folder.name === 'Teams').item;
   assert.deepEqual(endpoints.map((item) => item.request.url.path.slice(4).join('/')), [
-    'create', 'list', 'getAllTeams', 'detail', 'update', 'delete', 'members/list', 'members/add', 'members/update', 'members/remove',
+    'create', 'list', 'getAllTeams', 'hierarchy', 'detail', 'update', 'delete', 'members/list', 'members/add', 'members/update', 'members/remove',
   ]);
   for (const { request } of endpoints) {
     assert.equal(request.method, 'POST');

@@ -48,6 +48,7 @@ can list/detail teams, get all teams and list members, but cannot mutate them.
 | `/create` | `teamName`, `teamLeaderId`, non-empty `members`, optional `isEnabled` (default 1) | `{ team }` |
 | `/list` | optional `search`, `page` (default 1), `limit` (default 10, maximum 100) | `{ teams, pagination }` |
 | `/getAllTeams` | none | `[{ teamId, teamName }]` |
+| `/hierarchy` | exactly one of `teamId` or `teamLeaderId` | `{ hierarchy }` |
 | `/detail` | `teamId` | `{ team, members }` |
 | `/update` | `teamId`, `teamName`, `teamLeaderId`, non-empty `members`, optional `isEnabled` | `{ team }` |
 | `/delete` | `teamId` | `{ teamId }` |
@@ -64,6 +65,18 @@ minimal host-scoped `user` summary. Team lists exclude deleted teams and use
 stable name/ID ordering.
 `/getAllTeams` returns enabled, non-deleted teams for the
 authenticated host in team-name ascending order without pagination or filters.
+Administrators and switched support administrators see all such teams; non-admin
+team leaders see only teams whose `teamLeaderId` is their own authenticated user ID.
+
+`/hierarchy` resolves `teamId` to its leader, or uses `teamLeaderId` directly.
+It returns that user as the root, with nested `members` following
+`reportingManagerId` across teams. Each node has `userId`, `name`,
+`profileImageUrl`, `designation` (name), and `members`; missing profile images
+and designations are `null`. Only non-deleted users in the authenticated host
+are included. Non-admin team leaders can select themselves or someone in their
+reporting hierarchy. Administrators and switched support administrators can
+select any user in the host. A missing/deleted team, missing leader, or
+unavailable/out-of-scope user returns 404; invalid or conflicting IDs return 400.
 
 Create and update require a non-deleted same-host leader and at least one
 member ID. The leader need not be a member. Update replaces the active member

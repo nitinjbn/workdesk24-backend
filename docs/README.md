@@ -46,7 +46,8 @@ nobody. Set `filter.excludeOtherTeamMembers` to true to return users without a
 reporting manager, or provide a positive `filter.teamLeaderId` to return only
 users reporting to that leader. When false or omitted, the reporting-manager
 filter is not applied. Filters do not expand the server-generated access scope.
-Other endpoints do not yet use this scope.
+The admin `/teams/getAllTeams` endpoint restricts non-admin team leaders to teams
+they lead. Other endpoints do not yet use this scope.
 Admin portal access is granted to admins and team leaders. Team leaders can
 access admin routes before the remaining endpoints have user-scope filtering;
 route-specific business rules still apply.

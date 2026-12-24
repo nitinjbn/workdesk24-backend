@@ -2143,7 +2143,23 @@
                 ],
                 "body": { "mode": "raw", "raw": "{}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/getAllTeams", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "getAllTeams"] },
-                "description": "Returns { success, message, data: [{ teamId, teamName }] } for all enabled, non-deleted teams of the authenticated host, ordered by teamName ascending (then teamId). No pagination or filters."
+                "description": "Returns { success, message, data: [{ teamId, teamName }] } for enabled, non-deleted teams of the authenticated host, ordered by teamName ascending (then teamId). Administrators and switched support administrators see all such teams; non-admin team leaders see only teams whose teamLeaderId is their authenticated user ID. No pagination or request filters."
+              },
+              "response": []
+            },
+            {
+              "name": "Team Hierarchy",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/hierarchy", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "hierarchy"] },
+                "description": "Supply exactly one of teamId or teamLeaderId. Returns { success, message, data: { hierarchy: { userId, name, profileImageUrl, designation, members: [...] } } }. The root is the selected leader; members recursively follow reportingManagerId. Non-admin leaders may select themselves or a user in their reporting hierarchy. Only non-deleted users from the authenticated host are included."
               },
               "response": []
             },

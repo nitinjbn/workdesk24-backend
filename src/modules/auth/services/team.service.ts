@@ -3,6 +3,7 @@ import { sequelize } from '../../../models';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
+import { assertUserInAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import teamRepository, { TeamRepository } from '../repositories/team.repository';
 import type TeamMember from '../../../models/schemas/TeamMember';
 import type { TeamMemberAttributes } from '../../../models/schemas/TeamMember';
@@ -13,6 +14,13 @@ import type User from '../../../models/schemas/User';
 interface TeamScope {
   hostId: number;
   isAdmin: boolean;
+}
+interface HierarchyNode {
+  userId: number;
+  name: string | null;
+  profileImageUrl: string | null;
+  designation: string | null;
+  members: HierarchyNode[];
 }
 interface TeamFields {
   teamName?: unknown;
@@ -73,14 +81,14 @@ function serializeMember(member: TeamMember): TeamMemberAttributes {
   return { ...details, teamId: Number(value) };
 }
 
-function memberNumber(value: unknown, field: string, minimum: number): number {
+function memberNumber(value: unknown, field: string, minimum: number, source = 'membership'): number {
   if (
     (typeof value !== 'number' && typeof value !== 'string') ||
     (typeof value === 'string' && !/^(0|[1-9]\d*)$/.test(value)) ||
     !Number.isSafeInteger(Number(value)) ||
     Number(value) < minimum
   ) {
-    throw teamError('TEAM_DATA_ERROR', `Stored membership has an invalid ${field}`, 500);
+    throw teamError('TEAM_DATA_ERROR', `Stored ${source} has an invalid ${field}`, 500);
   }
   return Number(value);
 }
@@ -303,10 +311,85 @@ export class TeamService {
     }
   }
 
-  async getAllTeams(payload: TeamScope) {
+  async getAllTeams(payload: TeamScope & { userAccess: UserAccessScope }) {
     this.requireScope(payload);
-    const teams = await this.repository.getAllTeams(payload.hostId);
+    const teams = await this.repository.getAllTeams(payload.hostId, payload.userAccess);
     return teams.map(({ id, teamName }) => ({ teamId: id, teamName }));
+  }
+
+  async hierarchy(
+    payload: TeamScope & { teamId?: unknown; teamLeaderId?: unknown; userAccess: UserAccessScope }
+  ): Promise<{ hierarchy: HierarchyNode }> {
+    this.requireScope(payload);
+    if ((payload.teamId === undefined) === (payload.teamLeaderId === undefined)) {
+      throw teamError('VALIDATION_ERROR', 'Provide either teamId or teamLeaderId');
+    }
+
+    let leaderId: number;
+    if (payload.teamId !== undefined) {
+      const team = await this.repository.find(
+        payload.hostId,
+        this.positiveInteger(payload.teamId, 'teamId')
+      );
+      if (!team) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
+      if (team.teamLeaderId == null) {
+        throw teamError('TEAM_LEADER_NOT_FOUND', 'Team leader not found', 404);
+      }
+      leaderId = memberNumber(team.teamLeaderId, 'team leader ID', 1, 'hierarchy');
+    } else {
+      leaderId = this.positiveInteger(payload.teamLeaderId, 'teamLeaderId');
+    }
+
+    assertUserInAccessScope(payload.userAccess, leaderId);
+    const [leader] = await this.repository.findHierarchyUsers(
+      payload.hostId, [leaderId], 'id', payload.userAccess
+    );
+    if (!leader) throw teamError('USER_NOT_FOUND', 'User not found', 404);
+
+    const nodes = new Map<number, HierarchyNode>();
+    const designations = new Map<HierarchyNode, number>();
+    const addNode = (user: User): HierarchyNode => {
+      const userId = memberNumber(user.id, 'user ID', 1, 'hierarchy');
+      const node: HierarchyNode = {
+        userId,
+        name: user.name ?? null,
+        profileImageUrl: user.profileImageUrl ?? null,
+        designation: null,
+        members: [],
+      };
+      nodes.set(userId, node);
+      if (user.designationId != null) {
+        designations.set(node, memberNumber(user.designationId, 'designation ID', 1, 'hierarchy'));
+      }
+      return node;
+    };
+
+    const root = addNode(leader);
+    let managerIds = [root.userId];
+    while (managerIds.length) {
+      const reports = await this.repository.findHierarchyUsers(
+        payload.hostId, managerIds, 'reportingManagerId', payload.userAccess
+      );
+      const nextManagerIds: number[] = [];
+      for (const report of reports) {
+        const id = memberNumber(report.id, 'user ID', 1, 'hierarchy');
+        const managerId = memberNumber(report.reportingManagerId, 'reporting manager ID', 1, 'hierarchy');
+        const manager = nodes.get(managerId);
+        if (manager && !nodes.has(id)) {
+          manager.members.push(addNode(report));
+          nextManagerIds.push(id);
+        }
+      }
+      managerIds = nextManagerIds;
+    }
+
+    const designationIds = [...new Set(designations.values())];
+    if (designationIds.length) {
+      const rows = await this.repository.findHierarchyDesignations(payload.hostId, designationIds);
+      const names = new Map(rows.map((row) => [memberNumber(row.id, 'designation ID', 1, 'hierarchy'), row.name]));
+      for (const [node, id] of designations) node.designation = names.get(id) ?? null;
+    }
+    return { hierarchy: root };
   }
 
   async list(

@@ -1,13 +1,40 @@
 import { Op, Transaction } from 'sequelize';
-import { Team, TeamMember, User } from '../../../models';
+import { Designation, Team, TeamMember, User } from '../../../models';
 import type { TeamAttributes } from '../../../models/schemas/Team';
+import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class TeamRepository {
-  getAllTeams(hostId: number) {
+  getAllTeams(hostId: number, userAccess: UserAccessScope) {
     return Team.findAll({
       attributes: ['id', 'teamName'],
-      where: { hostId, isEnabled: 1, isDeleted: 0 },
+      where: applyUserAccessScope({ hostId, isEnabled: 1, isDeleted: 0 }, userAccess, 'teamLeaderId'),
       order: [['teamName', 'ASC'], ['id', 'ASC']],
+      raw: true,
+    });
+  }
+
+  findHierarchyUsers(
+    hostId: number,
+    ids: number[],
+    column: 'id' | 'reportingManagerId',
+    userAccess: UserAccessScope
+  ) {
+    return User.findAll({
+      attributes: ['id', 'name', 'profileImageUrl', 'designationId', 'reportingManagerId'],
+      where: applyUserAccessScope(
+        { hostId, isDeleted: 0, [column]: { [Op.in]: ids } },
+        userAccess,
+        'id'
+      ),
+      order: [['name', 'ASC'], ['id', 'ASC']],
+      raw: true,
+    });
+  }
+
+  findHierarchyDesignations(hostId: number, ids: number[]) {
+    return Designation.findAll({
+      attributes: ['id', 'name'],
+      where: { hostId, isDeleted: 0, id: { [Op.in]: ids } },
       raw: true,
     });
   }
