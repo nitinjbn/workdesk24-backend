@@ -24,6 +24,7 @@ export const loadAdminAccessContext = async (
       isTeamLeader,
       isAdminUser: Number(req.user.isAdminUser) === 1,
     };
+    console.log('Admin access context loaded:', req.context);
     next();
   } catch (error) {
     next(error);
