@@ -43,7 +43,9 @@ export class TeamController {
         }
         const allowedUserIds = userAccess.allowedUserIds === null || isSupportAdmin
           ? null
-          : action === 'hierarchy' ? [userId, ...userAccess.allowedUserIds] : [userId];
+          : action === 'hierarchy'
+            ? [...new Set([userId, ...userAccess.allowedUserIds])]
+            : [userId];
         data = action === 'hierarchy'
           ? await teamService.hierarchy({ ...payload, userAccess: { allowedUserIds } })
           : await teamService.getAllTeams({ ...payload, userAccess: { allowedUserIds } });

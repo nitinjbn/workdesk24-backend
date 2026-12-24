@@ -195,7 +195,7 @@ export class AuthService {
 
   async getReportHierarchyIds(hostId: number, userId: number): Promise<number[]> {
     const visited = new Set<number>([userId]);
-    const allowedUsers: number[] = [];
+    const allowedUsers: number[] = [userId];
     let managerIds = [userId];
 
     while (managerIds.length > 0) {

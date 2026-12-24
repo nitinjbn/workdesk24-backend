@@ -82,7 +82,7 @@ test('leader scope includes the complete same-host hierarchy and terminates on c
   const req = { user: { hostId: 7, id: 11, isTeamLeader: 1, isAdminUser: 0 } };
   await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
   assert.deepEqual(req.context, {
-    allowedUsers: [12, 13, 14, 15, 16], isTeamLeader: true, isAdminUser: false,
+    allowedUsers: [11, 12, 13, 14, 15, 16], isTeamLeader: true, isAdminUser: false,
   });
   assert.deepEqual(batches, [[11], [12, 13], [14], [15], [16]]);
 });
@@ -104,7 +104,7 @@ test('a leader receives trusted context without changing client-supplied body fi
   t.mock.method(authService, 'getReportHierarchyIds', async (hostId, userId) => {
     assert.equal(hostId, 7);
     assert.equal(userId, 11);
-    return [12, 13];
+    return [11, 12, 13];
   });
   const body = Object.freeze({ allowedUsers: [99], isTeamLeader: false, isAdminUser: false, name: 'test' });
   const req = {
@@ -117,7 +117,7 @@ test('a leader receives trusted context without changing client-supplied body fi
   assert.equal(error, undefined);
   assert.equal(req.body, body);
   assert.deepEqual(req.body, { allowedUsers: [99], isTeamLeader: false, isAdminUser: false, name: 'test' });
-  assert.deepEqual(req.context, { traceId: 'existing', allowedUsers: [12, 13], isTeamLeader: true, isAdminUser: true });
+  assert.deepEqual(req.context, { traceId: 'existing', allowedUsers: [11, 12, 13], isTeamLeader: true, isAdminUser: true });
 });
 
 test('a non-leader receives an empty array without a database lookup', async (t) => {
@@ -131,11 +131,11 @@ test('a non-leader receives an empty array without a database lookup', async (t)
   assert.deepEqual(req.context, { allowedUsers: [], isTeamLeader: false, isAdminUser: false });
 });
 
-test('a leader with no direct reports receives an empty array', async (t) => {
-  t.mock.method(authService, 'getReportHierarchyIds', async () => []);
+test('a leader with no direct reports receives their own ID', async (t) => {
+  t.mock.method(authService, 'getReportHierarchyIds', async () => [11]);
   const req = { user: { hostId: 7, id: 11, isTeamLeader: 1, isAdminUser: 0 }, body: {} };
   await loadAdminAccessContext(req, {}, (error) => assert.ifError(error));
-  assert.deepEqual(req.context, { allowedUsers: [], isTeamLeader: true, isAdminUser: false });
+  assert.deepEqual(req.context, { allowedUsers: [11], isTeamLeader: true, isAdminUser: false });
   assert.deepEqual(req.body, {});
 });
 
@@ -193,7 +193,7 @@ test('the protected admin router preserves JSON and multipart bodies while setti
   t.mock.method(authService, 'getReportHierarchyIds', async (hostId, userId) => {
     assert.equal(hostId, 7);
     assert.equal(userId, 11);
-    return [12, 13];
+    return [11, 12, 13];
   });
   const dashboardController = require('../../src/modules/dashboard/controllers/dashboard.controller').default;
   const productController = require('../../src/modules/master/controllers/product.controller').default;
@@ -224,7 +224,7 @@ test('the protected admin router preserves JSON and multipart bodies while setti
     assert.equal(jsonResponse.status, 200);
     assert.deepEqual(await jsonResponse.json(), {
       body: { allowedUsers: [99], isTeamLeader: false, isAdminUser: false, filter: 'active' },
-      context: { allowedUsers: [12, 13], isTeamLeader: true, isAdminUser: false },
+      context: { allowedUsers: [11, 12, 13], isTeamLeader: true, isAdminUser: false },
     });
 
     const data = new FormData();
@@ -238,7 +238,7 @@ test('the protected admin router preserves JSON and multipart bodies while setti
     assert.equal(uploadResponse.status, 200);
     assert.deepEqual(await uploadResponse.json(), {
       body: { name: 'example', allowedUsers: '99', isTeamLeader: 'false', isAdminUser: 'false' },
-      context: { allowedUsers: [12, 13], isTeamLeader: true, isAdminUser: false },
+      context: { allowedUsers: [11, 12, 13], isTeamLeader: true, isAdminUser: false },
     });
 
     const targetResponse = await fetch(`${root}/targets/update`, {
