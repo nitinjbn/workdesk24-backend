@@ -20,7 +20,7 @@ test.before(() => {
 });
 test.after(() => sequelize.close());
 
-const admin = { hostId: 7, isAdmin: true };
+const admin = { hostId: 7, isAdmin: true, createdByUserId: 21 };
 
 function harness() {
   const teams = new Map();
@@ -89,10 +89,11 @@ function harness() {
         (userAccess.allowedUserIds === null || userAccess.allowedUserIds.includes(row.teamLeaderId)))
         .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.id - b.id);
     },
-    async list(hostId, page, limit, search, userId) {
+    async list(hostId, page, limit, search, userId, createdByUserId) {
       const rows = [...teams.values()].filter((row) =>
         row.hostId === hostId && !row.isDeleted &&
         (!search || row.teamName.toLowerCase().includes(search.toLowerCase())) &&
+        (createdByUserId === undefined || row.createdByUserId === createdByUserId) &&
         (userId === undefined || [...members.values()].some((member) =>
           member.hostId === hostId && member.teamId === row.id && member.userId === userId && member.isEnabled === 1)))
         .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.id - b.id);
@@ -185,7 +186,8 @@ function harness() {
   const service = new TeamService(repository, transactionFactory);
   const create = (teamName = 'Telecallers', scope = admin) => {
     const teamLeaderId = scope.hostId === 8 ? 20 : 21;
-    return service.create({ ...scope, teamName, teamLeaderId, members: [scope.hostId === 8 ? 23 : 22] });
+    const createdByUserId = scope.hostId === 8 ? 20 : 21;
+    return service.create({ ...scope, createdByUserId, teamName, teamLeaderId, members: [scope.hostId === 8 ? 23 : 22] });
   };
   const seedEmptyTeam = async (teamName = 'Telecallers', scope = admin) => {
     const transaction = await transactionFactory();
@@ -202,10 +204,14 @@ function harness() {
   };
   const createTeam = (payload) => {
     const teamLeaderId = payload.teamLeaderId ?? (payload.hostId === 8 ? 20 : 21);
+    const createdByUserId = payload.hostId === 8
+      ? 20
+      : (payload.createdByUserId ?? 21);
     const memberId = payload.hostId === 8
       ? (Number(teamLeaderId) === 23 ? 20 : 23)
       : (Number(teamLeaderId) === 22 ? 21 : 22);
-    return service.create({ teamLeaderId, members: [memberId], ...payload });
+    const members = Object.hasOwn(payload, 'members') ? payload.members : [memberId];
+    return service.create({ ...payload, teamLeaderId, createdByUserId, members });
   };
   const updateTeam = (payload) => {
     const team = teams.get(payload.teamId);
@@ -239,6 +245,16 @@ test('team creation trims names, defaults status, and lists searched/paginated h
   assert.deepEqual(list.pagination, { total: 2, page: 2, limit: 1, totalPages: 2 });
   assert.equal((await h.service.list({ ...admin, search: ' call ' })).teams.length, 1);
   assert.deepEqual((await h.service.list({ ...admin, search: 'missing' })).teams, []);
+});
+
+test('team list returns only teams created by the authenticated user', async () => {
+  const h = harness();
+  await h.createTeam({ ...admin, teamName: 'Created by 21', members: [22] });
+  await h.createTeam({ ...admin, teamName: 'Created by 22', teamLeaderId: 22, createdByUserId: 22, members: [21] });
+  const createdBy21 = await h.service.list({ ...admin, createdByUserId: 21 });
+  const createdBy22 = await h.service.list({ ...admin, createdByUserId: 22 });
+  assert.deepEqual(createdBy21.teams.map((team) => team.teamName), ['Created by 21']);
+  assert.deepEqual(createdBy22.teams.map((team) => team.teamName), ['Created by 22']);
 });
 
 test('team leader is validated, returned by team reads, and synchronizes current member managers', async () => {
@@ -438,6 +454,7 @@ test('create and update require teamName, teamLeaderId and at least one member',
   const h = harness();
   const valid = { ...admin, teamName: 'Required Fields', teamLeaderId: 22, members: [21] };
   const { team } = await h.service.create(valid);
+  assert.equal(team.createdByUserId, 21);
   const transactionsBefore = h.transactions.length;
   for (const field of ['teamName', 'teamLeaderId', 'members']) {
     for (const value of [undefined, null]) {
@@ -501,7 +518,7 @@ test('create and update routes return a validation error when the leader is a me
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    req.user = { hostId: 7, isAdminUser: 1 };
+    req.user = { id: 21, hostId: 7, isAdminUser: 1 };
     next();
   });
   app.use('/api/v1/admin/teams', requireAdminRole, require('../../src/routes/v1/admin/teams.routes').default);
@@ -927,7 +944,7 @@ test('team and membership responses use the authenticated host timezone and date
   assert.equal(created.team.updatedAt, null);
   assert.equal(created.team.members[0].createdAt, '31/12/2023 19:00');
   assert.equal(Object.hasOwn(created.team.members[0], 'updatedAt'), false);
-  const otherHost = await h.createTeam({ ...admin, hostId: 8, teamName: 'Foreign' });
+  const otherHost = await h.createTeam({ ...admin, hostId: 8, teamName: 'Foreign', members: [23] });
   assert.equal(otherHost.team.createdAt, '2024-01-01 05:30');
   const updated = await h.updateTeam({ ...admin, teamId, teamName: 'Updated' });
   assert.equal(updated.team.updatedAt, '31/12/2023 19:00');

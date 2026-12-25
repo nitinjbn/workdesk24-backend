@@ -17,6 +17,7 @@ export class TeamController {
       }
       const payload = {
         hostId: Number(req.user?.hostId),
+        createdByUserId: Number(req.user?.id),
         isAdmin: Number(req.user?.isAdminUser) === 1 ||
           req.context?.isTeamLeader === true ||
           (req.authContext?.isSupportSession === true && Number(req.user?.isSuperAdmin) === 1),

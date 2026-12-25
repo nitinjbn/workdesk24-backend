@@ -14,6 +14,7 @@ import type User from '../../../models/schemas/User';
 interface TeamScope {
   hostId: number;
   isAdmin: boolean;
+  createdByUserId?: unknown;
 }
 interface HierarchyNode {
   userId: number;
@@ -263,6 +264,7 @@ export class TeamService {
 
   async create(payload: TeamScope & TeamFields) {
     this.requireScope(payload);
+    const createdByUserId = this.positiveInteger(payload.createdByUserId, 'createdByUserId');
     const teamName = this.name(payload.teamName);
     const teamLeaderId = this.positiveInteger(payload.teamLeaderId, 'teamLeaderId');
     const isEnabled = payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled);
@@ -271,11 +273,16 @@ export class TeamService {
     const transaction = await this.transactionFactory();
     try {
       await this.validateLeader(payload.hostId, teamLeaderId, transaction);
+      const creator = await this.repository.findUser(payload.hostId, createdByUserId, transaction);
+      if (!creator || Number(creator.isDeleted) !== 0) {
+        throw teamError('USER_NOT_FOUND', 'Team creator is unavailable in this host', 404);
+      }
       const team = await this.repository.create(
         {
           hostId: payload.hostId,
           teamName,
           teamLeaderId,
+          createdByUserId,
           isEnabled,
           createdAt: Math.floor(Date.now() / 1000),
         },
@@ -400,6 +407,9 @@ export class TeamService {
     payload: TeamScope & { search?: unknown; page?: unknown; limit?: unknown; filters?: unknown }
   ) {
     this.requireScope(payload);
+    const createdByUserId = payload.createdByUserId === undefined
+      ? undefined
+      : this.positiveInteger(payload.createdByUserId, 'createdByUserId');
     if (
       payload.search !== undefined &&
       (typeof payload.search !== 'string' || Array.from(payload.search).length > 100)
@@ -428,7 +438,14 @@ export class TeamService {
         userId = this.positiveInteger(payload.filters.userId, 'filters.userId');
       }
     }
-    const { rows, count } = await this.repository.list(payload.hostId, page, limit, search, userId);
+    const { rows, count } = await this.repository.list(
+      payload.hostId,
+      page,
+      limit,
+      search,
+      userId,
+      createdByUserId
+    );
     const members = rows.length
       ? await this.repository.listActiveMembers(
           payload.hostId,

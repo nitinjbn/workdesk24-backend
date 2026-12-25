@@ -59,6 +59,41 @@ test('team migration installs host-name and membership constraints and can resum
   await assert.rejects(migration.down(), /destructive rollback is not supported/);
 });
 
+test('team creator migration adds an indexed creator foreign key and backfills legacy leaders', async () => {
+  const migration = require('../../src/migrations/20261225095000-add-created-by-to-wd-teams');
+  const tables = new Map([['wd_teams', {
+    teamLeaderId: { type: 'BIGINT' },
+  }]]);
+  const indexes = new Map([['wd_teams', []]]);
+  const sql = [];
+  const queryInterface = {
+    async describeTable(name) { return tables.get(name); },
+    async addColumn(name, column, definition) {
+      assert.equal(name, 'wd_teams');
+      assert.equal(column, 'createdByUserId');
+      assert.equal(definition.allowNull, true);
+      assert.equal(definition.references.model, 'wd_users');
+      tables.get(name)[column] = definition;
+    },
+    async showIndex(name) { return indexes.get(name); },
+    async addIndex(name, fields, options) {
+      indexes.get(name).push({ fields, ...options });
+    },
+    sequelize: {
+      async query(statement) {
+        sql.push(statement);
+      },
+    },
+  };
+
+  await migration.up(queryInterface, Sequelize);
+  await migration.up(queryInterface, Sequelize);
+  assert.equal(indexes.get('wd_teams').length, 1);
+  assert.deepEqual(indexes.get('wd_teams')[0].fields, ['hostId', 'createdByUserId']);
+  assert.match(sql.join('\n'), /SET createdByUserId = teamLeaderId/);
+  await assert.rejects(migration.down(), /creator audit data/);
+});
+
 test('Postman team endpoints include admin/CSRF headers and valid scoped request contracts', () => {
   const collection = JSON.parse(fs.readFileSync(path.join(__dirname, '../../Workdesk24_API_v3.postman_collection.json'), 'utf8'));
   const endpoints = collection.item.find((folder) => folder.name === 'Admin').item.find((folder) => folder.name === 'Teams').item;

@@ -39,11 +39,12 @@ export class TeamRepository {
     });
   }
 
-  list(hostId: number, page: number, limit: number, search?: string, userId?: number) {
+  list(hostId: number, page: number, limit: number, search?: string, userId?: number, createdByUserId?: number) {
     return Team.findAndCountAll({
       where: {
         hostId, isDeleted: 0,
         ...(search ? { teamName: { [Op.like]: `%${search}%` } } : {}),
+        ...(createdByUserId === undefined ? {} : { createdByUserId }),
       },
       include: [
         ...(userId === undefined ? [] : [{
