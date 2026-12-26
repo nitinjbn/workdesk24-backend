@@ -3,13 +3,7 @@ import { createConfiguredError } from '../../../shared/utils/error.util';
 import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import type { Transaction } from 'sequelize';
 
-export async function resolveTeamFilter(
-  hostId: number,
-  teamId: unknown,
-  userAccess?: UserAccessScope,
-  transaction?: Transaction
-): Promise<UserAccessScope | undefined> {
-  if (teamId === undefined || teamId === null || teamId === '' || teamId === 0) return userAccess;
+export function parseTeamId(teamId: unknown): number {
   if (
     (typeof teamId !== 'number' && typeof teamId !== 'string') ||
     (typeof teamId === 'string' && !/^\d+$/.test(teamId)) ||
@@ -24,7 +18,17 @@ export async function resolveTeamFilter(
     );
   }
 
-  const id = Number(teamId);
+  return Number(teamId);
+}
+
+export async function resolveTeamFilter(
+  hostId: number,
+  teamId: unknown,
+  userAccess?: UserAccessScope,
+  transaction?: Transaction
+): Promise<UserAccessScope | undefined> {
+  if (teamId === undefined || teamId === null || teamId === '' || teamId === 0) return userAccess;
+  const id = parseTeamId(teamId);
   const team = await teamRepository.findEnabledTeam(hostId, id, transaction);
   if (!team) {
     throw createConfiguredError('TEAM_NOT_FOUND', 'Team not found', 404, 'TEAM_NOT_FOUND');

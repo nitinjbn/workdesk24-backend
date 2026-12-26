@@ -10,6 +10,7 @@ import {
   type UserAccessScope,
 } from '../../../shared/utils/user-access-scope.util';
 import type { HostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import { parseTeamId } from '../../auth/services/team-filter.service';
 import targetRepository, { TargetRepository } from '../repositories/target.repository';
 import type EmployeeTarget from '../../../models/schemas/EmployeeTarget';
 import type { EmployeeTargetAttributes } from '../../../models/schemas/EmployeeTarget';
@@ -1410,10 +1411,7 @@ export class TargetService {
     if (!reportMoment.isValid() || reportMoment.format('YYYY-MM-DD') !== reportDateText)
       throw fail('Invalid reportDate');
     const reportDate = reportMoment.startOf('day').unix();
-    const teamId =
-      filters.teamId === undefined || filters.teamId === null
-        ? undefined
-        : this.positiveReportId(filters.teamId, 'teamId');
+    const teamId = filters.teamId == null ? undefined : parseTeamId(filters.teamId);
     const userIds = this.reportUserIds(filters.userId)?.filter((id) =>
       isUserInAccessScope(userAccess, id)
     );
@@ -1488,10 +1486,7 @@ export class TargetService {
     const settings = await this.settings(actor.hostId);
     const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
-    const teamId =
-      filters.teamId === undefined || filters.teamId === null
-        ? undefined
-        : this.positiveReportId(filters.teamId, 'teamId');
+    const teamId = filters.teamId == null ? undefined : parseTeamId(filters.teamId);
     if (typeof filters.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filters.startDate)) {
       throw fail('startDate must be YYYY-MM-DD');
     }
@@ -1628,10 +1623,7 @@ export class TargetService {
     if (!reportMonthMoment.isValid() || reportMonthMoment.format('YYYY-MM') !== filters.reportMonth)
       throw fail('Invalid reportMonth');
     const reportMonth = reportMonthMoment.startOf('month').unix();
-    const teamId =
-      filters.teamId === undefined || filters.teamId === null
-        ? undefined
-        : this.positiveReportId(filters.teamId, 'teamId');
+    const teamId = filters.teamId == null ? undefined : parseTeamId(filters.teamId);
     const userIds = this.reportUserIds(filters.userId)?.filter((id) =>
       isUserInAccessScope(userAccess, id)
     );
@@ -1726,10 +1718,7 @@ export class TargetService {
     const settings = await this.settings(actor.hostId);
     const reportSettings = { ...settings, timeZone: CONFIG.REPORTING.TIMEZONE };
     const userId = this.positiveReportId(filters.userId, 'userId');
-    const teamId =
-      filters.teamId === undefined || filters.teamId === null
-        ? undefined
-        : this.positiveReportId(filters.teamId, 'teamId');
+    const teamId = filters.teamId == null ? undefined : parseTeamId(filters.teamId);
     if (typeof filters.startMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.startMonth))
       throw fail('startMonth must be YYYY-MM');
     if (typeof filters.endMonth !== 'string' || !/^\d{4}-\d{2}$/.test(filters.endMonth))

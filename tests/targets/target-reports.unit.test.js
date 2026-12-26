@@ -141,6 +141,39 @@ test('all four report controllers use the authenticated creator, not body IDs', 
   }
 });
 
+test('all target reports parse and validate team IDs before filtering users', async (t) => {
+  const scope = { allowedUserIds: [47] };
+  for (const [method, filters, userIds] of [
+    ['dailyReport', { userId: null, reportDate: '2026-12-26' }, undefined],
+    ['dailyHistory', { userId: 47, startDate: '2026-12-26', endDate: '2026-12-26' }, [47]],
+    ['monthlyReport', { userId: null, reportMonth: '2026-12' }, undefined],
+    ['monthlyHistory', { userId: 47, startMonth: '2026-12', endMonth: '2026-12' }, [47]],
+  ]) {
+    const service = fixture();
+    const findTeam = t.mock.method(service.repo, 'findReportTeam', async () => ({ id: 8 }));
+    const findUsers = t.mock.method(service.repo, 'findReportUsers', async () => [{ id: 47, name: 'Rahul' }]);
+    for (const teamId of ['8', 8]) {
+      await service[method](actor, {
+        page: 1, limit: 10, hostId: 1, filters: { ...filters, teamId }, download: false,
+      }, scope);
+      assert.deepEqual(findTeam.mock.calls.at(-1).arguments, [7, 8, { marker: 'read' }], method);
+      assert.deepEqual(findUsers.mock.calls.at(-1).arguments, [7, userIds, 8, { marker: 'read' }, scope], method);
+    }
+    for (const teamId of [null, undefined]) {
+      await service[method](actor, { filters: { ...filters, teamId } }, scope);
+      assert.equal(findUsers.mock.calls.at(-1).arguments[2], undefined, method);
+    }
+    for (const teamId of ['', ' ', '0', '-1', '1.5', '8x', '1e2', '9007199254740992', 0, true, {}]) {
+      await assert.rejects(
+        service[method](actor, { filters: { ...filters, teamId } }, scope),
+        (error) => error.code === 'VALIDATION_ERROR' && error.message === 'teamId must be a positive integer',
+        `${method}: teamId ${JSON.stringify(teamId)}`
+      );
+    }
+    assert.equal(findTeam.mock.callCount(), 2, method);
+  }
+});
+
 test('all four target reports include an eligible team leader within the user access scope', async (t) => {
   const date = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
   const targets = ['DAILY', 'MONTHLY'].map((targetPeriod, index) => ({

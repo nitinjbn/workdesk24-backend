@@ -6,7 +6,7 @@ const { Op } = require('sequelize');
 const { DatabaseSync } = require('node:sqlite');
 const db = require('../../src/models').default;
 const teamRepository = require('../../src/modules/auth/repositories/team.repository').default;
-const { resolveTeamFilter } = require('../../src/modules/auth/services/team-filter.service');
+const { parseTeamId, resolveTeamFilter } = require('../../src/modules/auth/services/team-filter.service');
 const reportService = require('../../src/modules/reporting/services/report.service').default;
 const hostSettings = require('../../src/shared/utils/host-settings.util');
 const taskService = require('../../src/modules/task/services/task.service').default;
@@ -24,13 +24,25 @@ function stubTeam(t, members = [42, 43], teamLeaderId = null) {
 test('team scope validates IDs and intersects enabled host members with access scope', async (t) => {
   const { team, lookup } = stubTeam(t);
   const access = { allowedUserIds: [42, 99] };
-  assert.equal(await resolveTeamFilter(7, undefined, access), access);
+  for (const id of [undefined, null, '', 0]) {
+    assert.equal(await resolveTeamFilter(7, id, access), access);
+  }
   assert.deepEqual(await resolveTeamFilter(7, '9', access), { allowedUserIds: [42] });
   assert.deepEqual(team.mock.calls[0].arguments, [7, 9, undefined]);
   assert.deepEqual(lookup.mock.calls[0].arguments, [7, 9, undefined]);
   assert.deepEqual(await resolveTeamFilter(7, 9, { allowedUserIds: [] }), { allowedUserIds: [] });
-  for (const id of [0, -1, 1.5, '', '1e2', {}, [], true]) {
+  for (const id of [-1, 1.5, '1e2', {}, [], true]) {
     await assert.rejects(resolveTeamFilter(7, id), (error) => error.statusCode === 400);
+  }
+});
+
+test('shared team ID parser accepts integer strings and rejects invalid IDs', () => {
+  assert.equal(parseTeamId('8'), 8);
+  assert.equal(parseTeamId(8), 8);
+  for (const id of [null, undefined, '', ' ', '0', 0, '-1', '1.5', '8x', '1e2', '9007199254740992', true, {}]) {
+    assert.throws(() => parseTeamId(id), (error) =>
+      error.statusCode === 400 && error.code === 'VALIDATION_ERROR' &&
+      error.message === 'teamId must be a positive integer');
   }
 });
 
@@ -137,7 +149,7 @@ test('report services pass team restrictions to the correct report queries', asy
     await t.test(serviceMethod, async (t) => {
       const repo = require(`../../src/modules/reporting/repositories/${module}.repository`).default;
       const call = t.mock.method(repo, method, async () => ({ data: [], pagination: {} }));
-      await reportService[serviceMethod]({ filter: { teamId: 9, userId: 44 } }, {
+      await reportService[serviceMethod]({ filter: { teamId: '9', userId: 44 } }, {
         hostId: 7, userAccess: { allowedUserIds: [42] },
       });
       const params = call.mock.calls[0].arguments[0];
