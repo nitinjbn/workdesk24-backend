@@ -215,8 +215,8 @@ export class AreaService {
             description,
             boundaryType: type,
             ...radius,
-            createdBy: actor.id,
             createdAt: now,
+            createdByUserId: actor.id,
           },
           transaction
         );

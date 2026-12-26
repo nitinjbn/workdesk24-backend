@@ -11,10 +11,10 @@ export interface AreaAttributes {
   latitude: number | null;
   longitude: number | null;
   radiusMeters: number | null;
-  createdBy: number;
   isEnabled: number;
   isDeleted: number;
   createdAt: number;
+  createdByUserId: number;
   updatedAt: number | null;
   deletedAt: number | null;
 }
@@ -33,16 +33,24 @@ class Area extends Model<AreaAttributes, AreaCreationAttributes> implements Area
   public latitude!: number | null;
   public longitude!: number | null;
   public radiusMeters!: number | null;
-  public createdBy!: number;
   public isEnabled!: number;
   public isDeleted!: number;
   public createdAt!: number;
+  public createdByUserId!: number;
   public updatedAt!: number | null;
   public deletedAt!: number | null;
 
+  public toJSON<T extends AreaAttributes>(): T {
+    const result = super.toJSON<T>();
+    if (Object.prototype.hasOwnProperty.call(result, 'createdByUserId')) {
+      Object.assign(result, { createdBy: result.createdByUserId });
+    }
+    return result;
+  }
+
   public static associate(models: Record<string, ModelStatic<Model>>): void {
     Area.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host' });
-    Area.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator' });
+    Area.belongsTo(models.User, { foreignKey: 'createdByUserId', as: 'creator' });
     Area.hasMany(models.AreaPolygon, {
       foreignKey: 'areaId',
       as: 'polygons',
@@ -63,10 +71,10 @@ export function initArea(sequelize: Sequelize): typeof Area {
       latitude: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
       longitude: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
       radiusMeters: { type: DataTypes.DOUBLE, allowNull: true, defaultValue: null },
-      createdBy: { type: DataTypes.BIGINT, allowNull: false },
       isEnabled: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 1 },
       isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
       createdAt: { type: DataTypes.BIGINT, allowNull: false },
+      createdByUserId: { type: DataTypes.BIGINT, allowNull: false },
       updatedAt: { type: DataTypes.BIGINT, allowNull: true },
       deletedAt: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
     },

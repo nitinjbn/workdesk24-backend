@@ -15,6 +15,7 @@ const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope
 const areaStartDateMigration = require('../../src/migrations/20261210180000-allow-area-beat-plan-start-date-updates');
 const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
+const areaCreatorMigration = require('../../src/migrations/20261226170000-rename-area-creator');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -59,6 +60,13 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await creatorMigration.up(qi);
     await creatorMigration.up(qi);
     await visitCreatorMigration.up(qi);
+    await fixture.query("INSERT INTO wd_areas (id, hostId, name, createdBy, createdAt) VALUES (999, 7, 'Legacy area', 1, 1)");
+    await areaCreatorMigration.up(qi);
+    await areaCreatorMigration.up(qi);
+    const [legacyAreas] = await fixture.query('SELECT createdByUserId FROM wd_areas WHERE id = 999');
+    assert.equal(Number(legacyAreas[0].createdByUserId), 1);
+    await assert.rejects(fixture.query('UPDATE wd_areas SET createdByUserId = 999 WHERE id = 999'));
+    await fixture.query('DELETE FROM wd_areas WHERE id = 999');
     const [legacyPlans] = await fixture.query('SELECT id, createdByUserId FROM wd_beat_plans');
     assert.equal(Number(legacyPlans[0].createdByUserId), 1);
     await assert.rejects(fixture.query('UPDATE wd_beat_plans SET createdByUserId = 999 WHERE id = ?', { replacements: [legacyPlans[0].id] }));
@@ -448,7 +456,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       schedules: [weekly(1, { endDate: endBeforeNext }), weekly(1, { startDate: startsLater })],
     });
 
-    await fixture.query(`INSERT INTO wd_areas (id, hostId, name, createdBy, isEnabled, isDeleted, createdAt) VALUES
+    await fixture.query(`INSERT INTO wd_areas (id, hostId, name, createdByUserId, isEnabled, isDeleted, createdAt) VALUES
       (1, 7, 'A', 1, 1, 0, 1), (2, 7, 'B', 1, 1, 0, 1), (3, 7, 'Disabled', 1, 0, 0, 1),
       (4, 7, 'Deleted', 1, 1, 1, 1), (5, 8, 'Other tenant', 4, 1, 0, 1)`);
     const areaRequest = {

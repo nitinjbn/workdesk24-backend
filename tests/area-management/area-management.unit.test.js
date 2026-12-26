@@ -12,6 +12,7 @@ const { AreaRepository } = require('../../src/modules/area-management/repositori
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const uniqueNameMigration = require('../../src/migrations/20261209110000-unique-area-names-per-host');
 const radiusMigration = require('../../src/migrations/20261215100000-add-area-boundary-type');
+const creatorMigration = require('../../src/migrations/20261226170000-rename-area-creator');
 const {
   validateGeoJSONPolygon,
   validatePolygonCollection,
@@ -45,6 +46,7 @@ function model(data) {
     ...data,
     toJSON() {
       const { toJSON, update, ...plain } = this;
+      if (Object.hasOwn(plain, 'createdByUserId')) plain.createdBy = plain.createdByUserId;
       return plain;
     },
     async update(values) {
@@ -183,6 +185,7 @@ test('creates an area and multiple polygons using only the authenticated tenant 
     boundaryType: 'POLYGON',
     hostId: 999,
     createdBy: 999,
+    createdByUserId: 999,
     name: ' North ',
     description: ' Territory ',
     polygons: [{ boundary: polygon() }, { boundary: polygon(1) }],
@@ -192,12 +195,49 @@ test('creates an area and multiple polygons using only the authenticated tenant 
   assert.equal(result.area.description, 'Territory');
   assert.equal(result.area.hostId, actor.hostId);
   assert.equal(result.area.createdBy, actor.id);
+  assert.equal(result.area.createdByUserId, actor.id);
+  assert.equal(repo.areas[0].createdByUserId, actor.id);
+  assert.equal(Object.hasOwn(repo.areas[0], 'createdBy'), false);
   assert.deepEqual(result.area.polygons.map((item) => item.sequence), [1, 2]);
   assert.deepEqual(result.area.polygons.map((item) => item.boundary), [polygon(), polygon(1)]);
   assert.ok(result.area.polygons.every((item) => !Object.hasOwn(item, 'coordinates')));
   assert.deepEqual(repo.polygons.map((item) => item.coordinates), [polygon(), polygon(1)]);
   assert.equal(repo.areas.length, 1);
   assert.equal(repo.polygons.length, 2);
+});
+
+test('Area model uses one creator column and preserves the legacy response field', () => {
+  const area = Area.build({ createdByUserId: actor.id, createdAt: 1 });
+  assert.equal(Area.rawAttributes.createdBy, undefined);
+  assert.equal(Area.associations.creator.foreignKey, 'createdByUserId');
+  assert.equal(area.toJSON().createdBy, actor.id);
+  assert.equal(area.toJSON().createdByUserId, actor.id);
+});
+
+test('Area creator migration renames and rolls back safely, including retries', async () => {
+  const columns = { createdBy: { type: 'BIGINT(20)', allowNull: false } };
+  const statements = [];
+  const qi = {
+    describeTable: async () => columns,
+    sequelize: { query: async (sql) => {
+      statements.push(sql);
+      const [, from, to] = sql.match(/CHANGE COLUMN `([^`]+)` `([^`]+)` BIGINT NOT NULL AFTER `createdAt`/);
+      columns[to] = columns[from];
+      delete columns[from];
+    } },
+  };
+  await creatorMigration.up(qi);
+  await creatorMigration.up(qi);
+  await creatorMigration.down(qi);
+  await creatorMigration.down(qi);
+  assert.equal(statements.length, 2);
+  columns.createdByUserId = { type: 'BIGINT', allowNull: false };
+  await assert.rejects(creatorMigration.up(qi), /Both Area creator columns/);
+  delete columns.createdByUserId;
+  columns.createdBy.allowNull = true;
+  await assert.rejects(creatorMigration.up(qi), /definition/);
+  delete columns.createdBy;
+  await assert.rejects(creatorMigration.up(qi), /missing/);
 });
 
 test('creates and partially updates radius areas and switches boundary types transactionally', async () => {
@@ -489,9 +529,10 @@ test('admin area list selects and returns radius boundary fields', async (t) => 
   const query = t.mock.method(Area, 'findAndCountAll', async () => ({ rows: [], count: 0 }));
   await new AreaRepository().listAreas(actor.hostId, { page: 1, limit: 20, search: '' });
   const options = query.mock.calls[0].arguments[0];
-  for (const field of ['boundaryType', 'latitude', 'longitude', 'radiusMeters']) {
+  for (const field of ['boundaryType', 'latitude', 'longitude', 'radiusMeters', 'createdByUserId']) {
     assert.ok(options.attributes.includes(field));
   }
+  assert.equal(options.attributes.includes('createdBy'), false);
   assert.equal(options.where.hostId, actor.hostId);
   const radiusArea = model({
     id: 2, hostId: actor.hostId, name: 'Radius', boundaryType: 'RADIUS',

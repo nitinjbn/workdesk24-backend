@@ -14,6 +14,7 @@ const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
+const areaCreatorMigration = require('../../src/migrations/20261226170000-rename-area-creator');
 
 test('generation is atomic, retryable and idempotent on an isolated database', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -66,6 +67,7 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
       VALUES (7, 100, 101, 10, ?), (7, 100, 101, 11, ?)`, { replacements: [now, now] });
     await creatorMigration.up(qi);
     await visitCreatorMigration.up(qi);
+    await areaCreatorMigration.up(qi);
 
     process.env.NODE_ENV = 'test';
     process.env.DB_USER = 'root';

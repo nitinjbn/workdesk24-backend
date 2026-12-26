@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "WorkDesk24 Area Management APIs",
-    "description": "Set BASE_URL, ADMIN_TOKEN, ADMIN_CSRF_TOKEN, and optionally ADMIN_CSRF_COOKIE_NAME. Admin requests require the matching CSRF cookie and header. hostId and createdBy are derived from the authenticated user.",
+    "description": "Set BASE_URL, ADMIN_TOKEN, ADMIN_CSRF_TOKEN, and optionally ADMIN_CSRF_COOKIE_NAME. Admin requests require the matching CSRF cookie and header. hostId and createdByUserId are derived from the authenticated user. Responses retain createdBy as a compatibility alias; it is not a separate database column.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

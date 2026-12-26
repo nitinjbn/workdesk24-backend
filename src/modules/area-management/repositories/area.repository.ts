@@ -112,7 +112,7 @@ export class AreaRepository {
     if (query.isEnabled !== undefined) where.isEnabled = query.isEnabled;
 
     return Area.findAndCountAll({
-      attributes: ['id', 'hostId', 'name', 'description', 'boundaryType', 'latitude', 'longitude', 'radiusMeters', 'createdBy', 'isEnabled', 'createdAt', 'updatedAt'],
+      attributes: ['id', 'hostId', 'name', 'description', 'boundaryType', 'latitude', 'longitude', 'radiusMeters', 'isEnabled', 'createdAt', 'createdByUserId', 'updatedAt'],
       where,
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit: query.limit,
