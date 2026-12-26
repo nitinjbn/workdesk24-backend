@@ -852,9 +852,9 @@ test('Reschedule retains creator and records the acting user', async () => {
     'src/modules/staff/services/visit-plan.service.ts',
     'utf8'
   );
-  assert.match(source, /createdBy: user\.id/);
+  assert.match(source, /createdByUserId: user\.id/);
   assert.match(source, /performedBy: user\.id/);
-  assert.doesNotMatch(source, /createdBy:\s*plan\.assignedUserId/);
+  assert.doesNotMatch(source, /createdByUserId:\s*plan\.assignedUserId/);
 });
 
 test('Assigned field employee is used for list visibility', () => {
@@ -863,7 +863,7 @@ test('Assigned field employee is used for list visibility', () => {
     'utf8'
   );
   assert.match(source, /where\.assignedUserId = user\.id/);
-  assert.match(source, /createdBy: user\.id/);
+  assert.match(source, /createdByUserId: user\.id/);
   assert.match(source, /assignedUserId/);
 });
 
@@ -920,7 +920,7 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   t.mock.method(plans, 'create', async (payload, tx) => {
     const plan = { ...payload, id: 501 };
     tx.state.plans.push(plan);
-    return { ...plan, toJSON: () => ({ ...plan }) };
+    return { ...plan, toJSON: () => ({ ...plan, createdBy: plan.createdByUserId }) };
   });
   t.mock.method(plans, 'historyCreate', async (payload, tx) => {
     tx.state.history.push({ ...payload });
@@ -928,7 +928,7 @@ function assignmentFixture(t, initialAssignments = [42, 7, 8], hostSettings = []
   t.mock.method(plans, 'findById', async (hostId, visitId, tx) => {
     const plan = (tx ? tx.state : state).plans.find((row) => row.hostId === hostId && row.id === visitId);
     return plan && Object.defineProperty(plan, 'toJSON', {
-      value: () => ({ ...plan, toJSON: undefined }),
+      value: () => ({ ...plan, createdBy: plan.createdByUserId, toJSON: undefined }),
       configurable: true,
     });
   });
@@ -959,6 +959,69 @@ const scheduleInput = {
   assignedUserId: 43,
   scheduledDate: '2026-11-27',
 };
+
+test('Schedule stores the authenticated creator instead of request-supplied IDs', async (t) => {
+  const fixture = assignmentFixture(t);
+  for (const actor of [
+    { ...assignmentAdmin, apiScope: 'admin' },
+    { id: 42, hostId: 1, isAdminUser: 0, isFieldAppUser: 1, apiScope: 'app' },
+  ]) {
+    const result = await visitPlanService.schedule(actor, {
+      ...scheduleInput, createdBy: 99, createdByUserId: 99,
+    });
+    const plan = fixture.getState().plans.at(-1);
+    assert.equal(plan.createdByUserId, actor.id);
+    assert.equal(Object.hasOwn(plan, 'createdBy'), false);
+    assert.equal(result.createdByUserId, actor.id);
+    assert.equal(result.createdBy, actor.id);
+  }
+});
+
+test('Visit Plan creator migration renames the column and preserves guards on retries and rollback', async () => {
+  const migration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
+  const columns = { createdBy: { type: 'BIGINT(20)', allowNull: true } };
+  const body = (column) => 'BEGIN IF (NEW.beatPlanId IS NULL) <> (NEW.beatPlanOccurrenceId IS NULL) OR ' +
+    `(NEW.beatPlanId IS NULL AND NEW.${column} IS NULL) THEN ` +
+    "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid Visit Plan creator or Beat references'; END IF; END";
+  const triggers = new Map([
+    ['trg_visit_creator_insert', { EVENT_OBJECT_TABLE: 'wd_customer_visit_plans', ACTION_TIMING: 'BEFORE',
+      EVENT_MANIPULATION: 'INSERT', ACTION_STATEMENT: body('createdBy') }],
+    ['trg_visit_creator_update', { EVENT_OBJECT_TABLE: 'wd_customer_visit_plans', ACTION_TIMING: 'BEFORE',
+      EVENT_MANIPULATION: 'UPDATE', ACTION_STATEMENT: body('createdBy') }],
+  ]);
+  let renames = 0;
+  let failRename = true;
+  const qi = {
+    describeTable: async () => columns,
+    sequelize: { query: async (sql, options) => {
+      if (sql.startsWith('SELECT ')) return triggers.has(options.replacements.name) ? [triggers.get(options.replacements.name)] : [];
+      if (sql.startsWith('DROP TRIGGER')) triggers.delete(sql.match(/`([^`]+)`/)[1]);
+      else if (sql.startsWith('CREATE TRIGGER')) {
+        const [, name, event, statement] = sql.match(/CREATE TRIGGER `([^`]+)` BEFORE (INSERT|UPDATE) ON `wd_customer_visit_plans` FOR EACH ROW (.*)/);
+        triggers.set(name, { EVENT_OBJECT_TABLE: 'wd_customer_visit_plans', ACTION_TIMING: 'BEFORE',
+          EVENT_MANIPULATION: event, ACTION_STATEMENT: statement });
+      } else {
+        if (failRename) throw new Error('injected rename failure');
+        const [, from, to] = sql.match(/CHANGE COLUMN `([^`]+)` `([^`]+)` BIGINT NULL AFTER `createdAt`/);
+        columns[to] = columns[from];
+        delete columns[from];
+        renames += 1;
+      }
+    } },
+  };
+  await assert.rejects(migration.up(qi), /injected rename failure/);
+  assert.ok([...triggers.values()].every((trigger) => trigger.ACTION_STATEMENT === body('createdBy')));
+  failRename = false;
+  await migration.up(qi);
+  await migration.up(qi);
+  assert.ok([...triggers.values()].every((trigger) => trigger.ACTION_STATEMENT === body('createdByUserId')));
+  await migration.down(qi);
+  await migration.down(qi);
+  assert.equal(renames, 2);
+  assert.ok([...triggers.values()].every((trigger) => trigger.ACTION_STATEMENT === body('createdBy')));
+  columns.createdByUserId = { type: 'BIGINT', allowNull: true };
+  await assert.rejects(migration.up(qi), /Both Visit Plan creator columns/);
+});
 
 const permissionActor = { id: 42, hostId: 1, isAdminUser: 0, isFieldAppUser: 1 };
 const moveInput = { visitId: 501, scheduledDate: '2026-11-28', remarks: 'Moved', idempotencyKey: 'move-key', expectedRevision: 0 };
@@ -1250,7 +1313,9 @@ test('Schedule replay remains valid after team permission revocation without rep
   original = fixture.getState().plans[0];
   const checks = fixture.permissionChecks.mock.callCount();
   fixture.permissions.clear();
-  assert.equal((await visitPlanService.schedule(permissionActor, body)).id, original.id);
+  const replay = await visitPlanService.schedule(permissionActor, body);
+  assert.equal(replay.id, original.id);
+  assert.equal(replay.createdByUserId, permissionActor.id);
   assert.equal(fixture.permissionChecks.mock.callCount(), checks);
   assert.equal(fixture.getState().history.length, 1);
   assert.deepEqual(fixture.getState().assignments, [42, 7, 8, 43]);
@@ -1514,7 +1579,7 @@ test('Both idempotent schedule retry paths return formatted timestamps', async (
   const fixture = assignmentFixture(t, [42, 7, 8], newYorkSettings);
   const existing = {
     customerId: 125,
-    createdBy: assignmentAdmin.id,
+    createdByUserId: assignmentAdmin.id,
     isDeleted: 0,
     toJSON: () => ({ id: 501, customerId: 125, scheduledDate: '1795669200', createdAt: 1795673700 }),
   };
@@ -1708,7 +1773,7 @@ test('Open customer remains open after scheduling, reassignment, and history acc
   );
   assert.deepEqual(fixture.getState().assignments, []);
   assert.equal(fixture.getState().plans[0].assignedUserId, 42);
-  assert.equal(fixture.getState().plans[0].createdBy, 42);
+  assert.equal(fixture.getState().plans[0].createdByUserId, 42);
   assert.equal(fixture.getState().history[1].performedBy, 43);
   await visitPlanService.customerHistory(other, { customerId: 125 });
 });
@@ -1725,7 +1790,7 @@ test('A field officer assigned to the customer can reschedule another employee v
 
   const state = fixture.getState();
   assert.equal(state.plans[0].assignedUserId, 43);
-  assert.equal(state.plans[0].createdBy, 42);
+  assert.equal(state.plans[0].createdByUserId, 42);
   assert.equal(state.history[1].performedBy, 42);
   assert.deepEqual(state.assignments, [42, 7, 8, 43]);
 });
@@ -2365,7 +2430,7 @@ test('Admin visit routes manage restricted customers without assigning the admin
   }
   const state = fixture.getState();
   assert.deepEqual(state.assignments, [42, 43]);
-  assert.equal(state.plans[0].createdBy, 99);
+  assert.equal(state.plans[0].createdByUserId, 99);
   assert.equal(state.plans[0].status, 'CANCELLED');
   assert.deepEqual(state.history.map((event) => event.performedBy), [99, 99, 99]);
 });
@@ -2419,7 +2484,7 @@ test('Admin scope preserves tenant and assignee validation and requires an admin
 
 test('An idempotent schedule retry checks the caller can still access the customer', async (t) => {
   const fixture = assignmentFixture(t);
-  const plan = { id: 501, customerId: 125, createdBy: 44, isDeleted: 0,
+  const plan = { id: 501, customerId: 125, createdByUserId: 44, isDeleted: 0,
     toJSON: () => ({ id: 501, customerId: 125 }) };
   t.mock.method(fixture.plans, 'findIdempotent', async () => plan);
   const body = { idempotencyKey: 'existing-key' };
@@ -2429,7 +2494,7 @@ test('An idempotent schedule retry checks the caller can still access the custom
     visitPlanService.schedule({ id: 44, hostId: 1, isAdminUser: 1 }, body),
     { statusCode: 403 }
   );
-  plan.createdBy = assignmentAdmin.id;
+  plan.createdByUserId = assignmentAdmin.id;
   assert.deepEqual(await visitPlanService.schedule(assignmentAdmin, body), { id: 501, customerId: 125 });
   assert.deepEqual(fixture.getState().assignments, [42, 7, 8]);
 });
@@ -2474,7 +2539,7 @@ test('A unique-key collision rejects a concurrent winner with a different payloa
   const body = { ...scheduleInput, idempotencyKey: 'race-key' };
   const existing = {
     customerId: 125,
-    createdBy: assignmentAdmin.id,
+    createdByUserId: assignmentAdmin.id,
     isDeleted: 0,
     idempotencyRequestHash: visitPlanService.scheduleRequestHash({ ...body, remarks: 'other' }),
     toJSON: () => ({ id: 501 }),
@@ -2516,7 +2581,7 @@ test('Scheduling adds the assignee, retains prior assignments, and records the c
   const state = fixture.getState();
   assert.deepEqual(state.assignments, [42, 7, 8, 43]);
   assert.equal(state.plans[0].assignedUserId, 43);
-  assert.equal(state.plans[0].createdBy, 7);
+  assert.equal(state.plans[0].createdByUserId, 7);
   assert.equal(state.history[0].performedBy, 7);
   const officer = { id: 43, hostId: 1, isAdminUser: 0, isFieldAppUser: 1 };
   await visitPlanService.ensureCustomerAccessible(officer, 125, { state });
@@ -2535,7 +2600,7 @@ test('An assigned field officer can schedule for another employee', async (t) =>
   const officer = { id: 42, hostId: 1, isAdminUser: 0, isFieldAppUser: 1 };
   await visitPlanService.schedule(officer, scheduleInput);
   assert.deepEqual(fixture.getState().assignments, [42, 7, 8, 43]);
-  assert.equal(fixture.getState().plans[0].createdBy, 42);
+  assert.equal(fixture.getState().plans[0].createdByUserId, 42);
   assert.equal(fixture.getState().plans[0].assignedUserId, 43);
 });
 
@@ -2563,7 +2628,7 @@ test('Rescheduling adds a new assignee and keeps the original creator and assign
   const state = fixture.getState();
   assert.deepEqual(state.assignments, [42, 7, 8, 43]);
   assert.equal(state.plans[0].assignedUserId, 43);
-  assert.equal(state.plans[0].createdBy, 7);
+  assert.equal(state.plans[0].createdByUserId, 7);
   assert.equal(state.history[1].performedBy, 8);
 });
 

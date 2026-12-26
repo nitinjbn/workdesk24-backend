@@ -23,8 +23,14 @@ legacy or new single-column foreign-key actions.
 The creator column in `wd_beat_plans` is `createdByUserId`. Apply
 [20261226150000-rename-beat-plan-creator.ts](../src/migrations/20261226150000-rename-beat-plan-creator.ts)
 before deploying the updated model. It renames the existing column without
-backfilling or discarding creator data; schedule revision and Visit Plan
-`createdBy` columns are unchanged.
+backfilling or discarding creator data; the schedule revision `createdBy`
+column is unchanged.
+
+The Visit Plan creator column is also named `createdByUserId`. Apply
+[20261226160000-rename-visit-plan-creator.ts](../src/migrations/20261226160000-rename-visit-plan-creator.ts)
+with Visit Plan writes paused before deploying the updated model. It renames
+the existing column and updates its creator guards. API responses retain
+`createdBy` as a compatibility alias; it is not a second database column.
 
 Existing users and customers only receive composite tenant foreign keys when
 their existing schema already provides a compatible unique `(hostId, id)` index.
@@ -88,12 +94,13 @@ checks with `BEAT_TEST_FRESH_CHAIN=1` and `BEAT_TEST_MYSQL_SOCKET` set.
 
 ## Phase 2A prerequisites
 
-The separate prerequisite migration makes Visit Plan `createdBy` nullable while
+The prerequisite migration makes the original Visit Plan `createdBy` nullable while
 retaining its existing user foreign key and actions. BEFORE INSERT and UPDATE
 triggers require a creator for manual visits and require Beat references to be
 both null or both present; the existing paired-reference check and composite
 occurrence foreign key remain in place. The user foreign key requires every
-non-null creator to exist. Existing USER/SYSTEM history actor guards remain
+non-null creator to exist. The later creator rename preserves these rules using
+`createdByUserId`. Existing USER/SYSTEM history actor guards remain
 unchanged; `VISIT_BEAT_RECONCILED` is added without changing the meaning of
 `VISIT_RESCHEDULED`.
 

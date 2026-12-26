@@ -8,6 +8,8 @@ const hashMigration = require('../../src/migrations/20261126220000-add-visit-pla
 const revisionMigration = require('../../src/migrations/20261127090000-add-visit-plan-reschedule-revision');
 const phase1 = require('../../src/migrations/20261206100000-create-beat-plan-tables');
 const phase2a = require('../../src/migrations/20261206110000-add-beat-plan-prerequisites');
+const beatCreatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
+const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
 
 test('mixed Visit Plan timezones classify, format and match check-ins on MySQL', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -92,6 +94,17 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
       (hostId, visitId, customerId, eventType, newScheduledDate, actorType, performedBy, eventAt, createdAt)
       VALUES (7, 6, 10, 'VISIT_SCHEDULED', ?, 'SYSTEM', NULL, ?, ?)`,
     { replacements: [day('2026-03-07', 'America/Los_Angeles'), now, now] });
+    await beatCreatorMigration.up(qi);
+    await visitCreatorMigration.up(qi);
+    await visitCreatorMigration.up(qi);
+    const visitColumns = await qi.describeTable('wd_customer_visit_plans');
+    assert.ok(visitColumns.createdByUserId);
+    assert.equal(visitColumns.createdBy, undefined);
+    const [legacyVisits] = await fixture.query('SELECT id, createdByUserId FROM wd_customer_visit_plans WHERE id IN (1, 4) ORDER BY id');
+    assert.equal(Number(legacyVisits[0].createdByUserId), 1);
+    assert.equal(legacyVisits[1].createdByUserId, null);
+    await assert.rejects(fixture.query('UPDATE wd_customer_visit_plans SET createdByUserId = NULL WHERE id = 1'), /Invalid Visit Plan creator/);
+    await assert.rejects(fixture.query('UPDATE wd_customer_visit_plans SET createdByUserId = 999 WHERE id = 1'));
 
     process.env.NODE_ENV = 'test';
     process.env.DB_USER = 'root';
@@ -167,8 +180,8 @@ test('mixed Visit Plan timezones classify, format and match check-ins on MySQL',
     await addVisit(102, 10, '2026-03-08', '07:00', 'UTC');
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'COMPLETED' WHERE id = 101");
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'CANCELLED' WHERE id = 102");
-    await fixture.query('UPDATE wd_customer_visit_plans SET createdBy = 3 WHERE id = 101');
-    await fixture.query('UPDATE wd_customer_visit_plans SET createdBy = 2 WHERE id = 102');
+    await fixture.query('UPDATE wd_customer_visit_plans SET createdByUserId = 3 WHERE id = 101');
+    await fixture.query('UPDATE wd_customer_visit_plans SET createdByUserId = 2 WHERE id = 102');
     assert.deepEqual(ids(await list('TODAY')), [1, 2, 4, 5, 6, 8, 9, 101, 102]);
     const creators = await list('TODAY');
     assert.equal(creators.visits.find((visit) => Number(visit.id) === 101).createdBy, 'Former creator');

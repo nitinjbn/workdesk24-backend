@@ -13,6 +13,7 @@ const areaMigration = require('../../src/migrations/20261209100000-create-area-m
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
+const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
 
 test('generation is atomic, retryable and idempotent on an isolated database', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -64,6 +65,7 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
     await fixture.query(`INSERT INTO wd_beat_plan_customers (hostId, beatPlanId, scheduleId, customerId, createdAt)
       VALUES (7, 100, 101, 10, ?), (7, 100, 101, 11, ?)`, { replacements: [now, now] });
     await creatorMigration.up(qi);
+    await visitCreatorMigration.up(qi);
 
     process.env.NODE_ENV = 'test';
     process.env.DB_USER = 'root';
@@ -104,9 +106,9 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
     const [occurrences] = await fixture.query('SELECT occurrenceDate FROM wd_beat_plan_occurrences ORDER BY occurrenceDate');
     assert.deepEqual(occurrences.map((row) => Number(row.occurrenceDate)),
       [0, 7, 14, 21, 28].map((offset) => today.clone().add(offset, 'days').startOf('day').unix()));
-    const [visits] = await fixture.query('SELECT id, createdBy, beatPlanId, beatPlanOccurrenceId, remarks FROM wd_customer_visit_plans ORDER BY id');
+    const [visits] = await fixture.query('SELECT id, createdByUserId, beatPlanId, beatPlanOccurrenceId, remarks FROM wd_customer_visit_plans ORDER BY id');
     assert.equal(visits.length, 10);
-    assert.ok(visits.every((visit) => visit.createdBy === null && Number(visit.beatPlanId) === 100 && visit.beatPlanOccurrenceId));
+    assert.ok(visits.every((visit) => visit.createdByUserId === null && Number(visit.beatPlanId) === 100 && visit.beatPlanOccurrenceId));
     assert.ok(visits.every((visit) => visit.remarks === 'Original'));
     const [history] = await fixture.query('SELECT actorType, performedBy FROM wd_customer_visit_plan_history');
     assert.equal(history.length, 10);

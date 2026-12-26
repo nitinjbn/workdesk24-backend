@@ -14,6 +14,7 @@ const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 const areaStartDateMigration = require('../../src/migrations/20261210180000-allow-area-beat-plan-start-date-updates');
 const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
+const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -57,6 +58,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await fixture.query("INSERT INTO wd_beat_plans (hostId, name, assignedUserId, createdBy, timeZone, createdAt) VALUES (7, 'Legacy', 2, 1, 'UTC', 1)");
     await creatorMigration.up(qi);
     await creatorMigration.up(qi);
+    await visitCreatorMigration.up(qi);
     const [legacyPlans] = await fixture.query('SELECT id, createdByUserId FROM wd_beat_plans');
     assert.equal(Number(legacyPlans[0].createdByUserId), 1);
     await assert.rejects(fixture.query('UPDATE wd_beat_plans SET createdByUserId = 999 WHERE id = ?', { replacements: [legacyPlans[0].id] }));
@@ -158,14 +160,14 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(Number(beatPlan.createdBy), 1);
     assert.equal(Number(beatPlan.createdByUserId), 1);
     assert.equal(beatPlan.timeZone, 'Asia/Kolkata');
-    const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdBy, p.remarks
+    const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdByUserId, p.remarks
       FROM wd_beat_plan_occurrences o JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id
       WHERE o.beatPlanId = ? ORDER BY o.scheduleId, o.occurrenceDate`, { replacements: [planId] });
     const expectedDates = [0, 15].map((offset) => moment.tz(startDate, 'YYYY-MM-DD', 'Asia/Kolkata').add(offset, 'days').unix());
     assert.deepEqual(initialVisits.map((visit) => [Number(visit.scheduleId), Number(visit.customerId), Number(visit.occurrenceDate)]),
       [[scheduleId, 10, expectedDates[0]], [scheduleId, 10, expectedDates[1]],
         [secondId, 11, expectedDates[0]], [secondId, 11, expectedDates[1]]]);
-    assert.ok(initialVisits.every((visit) => visit.createdBy === null));
+    assert.ok(initialVisits.every((visit) => visit.createdByUserId === null));
     assert.deepEqual(initialVisits.map((visit) => visit.remarks),
       ['First instructions', 'First instructions', 'Second instructions', 'Second instructions']);
     assert.equal(notifications.length, 4);
@@ -374,7 +376,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
       (hostId, beatPlanId, scheduleId, occurrenceDate, generationOutcome, createdAt) VALUES (7, ?, ?, ?, 'GENERATED', ?)`,
     { replacements: [secondPlanId, otherScheduleId, past, now] });
     await fixture.query(`INSERT INTO wd_customer_visit_plans
-      (id, hostId, customerId, assignedUserId, scheduledDate, status, createdBy, createdAt, beatPlanId, beatPlanOccurrenceId)
+      (id, hostId, customerId, assignedUserId, scheduledDate, status, createdByUserId, createdAt, beatPlanId, beatPlanOccurrenceId)
       VALUES (900, 7, 13, 2, ?, 'SCHEDULED', NULL, ?, ?, ?), (901, 7, 13, 2, ?, 'SCHEDULED', 1, ?, NULL, NULL)`,
     { replacements: [future, now, secondPlanId, inserted, future, now] });
     const removal = await service.customersRemove(admin, {

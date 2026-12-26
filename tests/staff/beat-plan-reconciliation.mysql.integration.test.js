@@ -13,6 +13,7 @@ const areaMigration = require('../../src/migrations/20261209100000-create-area-m
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
+const visitCreatorMigration = require('../../src/migrations/20261226160000-rename-visit-plan-creator');
 
 test('management reconciles generated visits atomically while preserving protected visits', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -48,6 +49,7 @@ test('management reconciles generated visits atomically while preserving protect
     await beatAreaMigration.up(qi, Sequelize);
     await scheduleAreaMigration.up(qi, Sequelize);
     await creatorMigration.up(qi);
+    await visitCreatorMigration.up(qi);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7), (3, 7), (4, 8)');
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
@@ -129,7 +131,7 @@ test('management reconciles generated visits atomically while preserving protect
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'COMPLETED' WHERE id = ?", { replacements: [completedId] });
     await fixture.query("UPDATE wd_customer_visit_plans SET status = 'IN_PROGRESS' WHERE id = ?", { replacements: [inProgressId] });
     await fixture.query(`INSERT INTO wd_customer_visit_plans
-      (id, hostId, customerId, assignedUserId, scheduledDate, scheduledTime, remarks, status, createdBy, createdAt)
+      (id, hostId, customerId, assignedUserId, scheduledDate, scheduledTime, remarks, status, createdByUserId, createdAt)
       VALUES (9000, 7, 10, 2, ?, '10:30', 'Manual notes', 'SCHEDULED', 1, ?)`, { replacements: [day(7), now] });
 
     failAssignment = true;

@@ -136,7 +136,8 @@
                                                                                       {"key": "Content-Type", "value": "application/json"}
                                                                                   ],
                                                                        "body":  {"mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"customerLocalId\": \"customer_device_uuid_abc123\",\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42,\n  \"idempotencyKey\": \"schedule-501\"\n}"},
-                                                                       "url":  {"raw": "{{BASE_URL}}/api/v1/app/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api","v1","app","visits","schedule"]}
+                                                                       "url":  {"raw": "{{BASE_URL}}/api/v1/app/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api","v1","app","visits","schedule"]},
+                                                                       "description": "createdByUserId is the authenticated actor's ID; request-supplied creator fields are ignored."
                                                                    },
                                                        "response": []
                                                    },
@@ -1864,7 +1865,7 @@
                                                   ],
                                                   "body": {"mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42\n}"},
                                                   "url": {"raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"]},
-                                                  "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Idempotent retries do not send duplicates. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available."
+                                                  "description": "createdByUserId is the authenticated admin's ID; request-supplied creator fields are ignored. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Idempotent retries do not send duplicates. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available."
                                               },
                                               "response": []
                                           },

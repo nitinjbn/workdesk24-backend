@@ -40,7 +40,7 @@ test('Beat Plan models are registered with occurrence and Visit Plan association
     ['BeatPlanSchedule', 'hostId'], ['BeatPlanScheduleRevision', 'hostId'], ['BeatPlanScheduleRevision', 'createdBy'],
     ['BeatPlanCustomer', 'hostId'], ['BeatPlanCustomer', 'customerId'],
     ['BeatPlanOccurrence', 'hostId'], ['VisitPlan', 'hostId'], ['VisitPlan', 'customerId'],
-    ['VisitPlan', 'assignedUserId'], ['VisitPlan', 'checkInVisitId'], ['VisitPlanHistory', 'visitId'],
+    ['VisitPlan', 'assignedUserId'], ['VisitPlan', 'createdByUserId'], ['VisitPlan', 'checkInVisitId'], ['VisitPlanHistory', 'visitId'],
   ]) {
     const attribute = models[model].rawAttributes[field];
     assert.equal(attribute.onDelete, 'RESTRICT', `${model}.${field} onDelete`);
@@ -51,7 +51,7 @@ test('Beat Plan models are registered with occurrence and Visit Plan association
 test('manual Visit Plans and existing user history can still be constructed', async () => {
   const visit = models.VisitPlan.build({
     hostId: 7, customerId: 10, assignedUserId: 1, scheduledDate: 1000,
-    status: 'SCHEDULED', createdBy: 1, createdAt: 1000, isDeleted: 0,
+    status: 'SCHEDULED', createdByUserId: 1, createdAt: 1000, isDeleted: 0,
   });
   const history = models.VisitPlanHistory.build({
     hostId: 7, visitId: 1, customerId: 10, eventType: 'VISIT_SCHEDULED',
@@ -66,6 +66,9 @@ test('manual Visit Plans and existing user history can still be constructed', as
   visit.beatPlanOccurrenceId = null;
   assert.equal('beatPlanId' in visit.toJSON(), false);
   assert.equal('beatPlanOccurrenceId' in visit.toJSON(), false);
+  assert.equal(visit.toJSON().createdBy, 1);
+  assert.equal(visit.toJSON().createdByUserId, 1);
+  assert.equal(models.VisitPlan.rawAttributes.createdBy, undefined);
   assert.equal('actorType' in history.toJSON(), false);
   assert.equal(visit.get('beatPlanId'), null);
   assert.equal(history.get('actorType'), 'USER');
@@ -84,10 +87,10 @@ test('manual Visit Plans and existing user history can still be constructed', as
 
 test('Visit Plan creator validation distinguishes manual and generated visits', async () => {
   const data = { hostId: 7, customerId: 10, assignedUserId: 1, scheduledDate: 1000, createdAt: 1000 };
-  await assert.rejects(models.VisitPlan.build({ ...data, createdBy: null }).validate(), /Manual Visit Plans require a creator/);
-  await models.VisitPlan.build({ ...data, createdBy: null, beatPlanId: 100, beatPlanOccurrenceId: 102 }).validate();
+  await assert.rejects(models.VisitPlan.build({ ...data, createdByUserId: null }).validate(), /Manual Visit Plans require a creator/);
+  await models.VisitPlan.build({ ...data, createdByUserId: null, beatPlanId: 100, beatPlanOccurrenceId: 102 }).validate();
   await assert.rejects(
-    models.VisitPlan.build({ ...data, createdBy: null, beatPlanId: 100 }).validate(),
+    models.VisitPlan.build({ ...data, createdByUserId: null, beatPlanId: 100 }).validate(),
     /references must both be present or absent/
   );
   const history = models.VisitPlanHistory.build({

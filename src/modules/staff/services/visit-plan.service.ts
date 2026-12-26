@@ -652,11 +652,11 @@ export class VisitPlanService {
   }
 
   private assertMatchingScheduleRequest(
-    plan: { createdBy: number | null; idempotencyRequestHash?: string | null; isDeleted: number },
+    plan: { createdByUserId: number | null; idempotencyRequestHash?: string | null; isDeleted: number },
     user: AuthUser,
     requestHash: string
   ): void {
-    if (Number(plan.createdBy) !== user.id || !plan.idempotencyRequestHash ||
+    if (Number(plan.createdByUserId) !== user.id || !plan.idempotencyRequestHash ||
         plan.idempotencyRequestHash !== requestHash || Number(plan.isDeleted) !== 0) {
       throw createConfiguredError('CONFLICT', 'Schedule request cannot be retried with this key', 409, 'SCHEDULE_IDEMPOTENCY_CONFLICT');
     }
@@ -723,8 +723,8 @@ export class VisitPlanService {
             status: 'SCHEDULED',
             idempotencyKey,
             idempotencyRequestHash: requestHash,
-            createdBy: user.id,
             createdAt: now,
+            createdByUserId: user.id,
             updatedAt: now,
           },
           transaction

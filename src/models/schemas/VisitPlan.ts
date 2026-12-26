@@ -20,9 +20,9 @@ export interface VisitPlanAttributes extends BaseModel {
   idempotencyKey?: string | null;
   idempotencyRequestHash?: string | null;
   rescheduleRevision: number;
-  createdBy: number | null;
   beatPlanId?: number | null;
   beatPlanOccurrenceId?: number | null;
+  createdByUserId: number | null;
 }
 
 interface VisitPlanCreationAttributes
@@ -68,10 +68,10 @@ class VisitPlan
   public idempotencyKey?: string | null;
   public idempotencyRequestHash?: string | null;
   public rescheduleRevision!: number;
-  public createdBy!: number | null;
   public beatPlanId?: number | null;
   public beatPlanOccurrenceId?: number | null;
   public createdAt!: number;
+  public createdByUserId!: number | null;
   public updatedAt!: number;
   public isDeleted!: number;
   public deletedAt?: number | null;
@@ -81,6 +81,7 @@ class VisitPlan
     Reflect.deleteProperty(result, 'idempotencyRequestHash');
     Reflect.deleteProperty(result, 'beatPlanId');
     Reflect.deleteProperty(result, 'beatPlanOccurrenceId');
+    Object.assign(result, { createdBy: result.createdByUserId });
     return result;
   }
 
@@ -88,7 +89,7 @@ class VisitPlan
     VisitPlan.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.Customer, { foreignKey: 'customerId', as: 'customer', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.User, { foreignKey: 'assignedUserId', as: 'assignedUser', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
-    VisitPlan.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
+    VisitPlan.belongsTo(models.User, { foreignKey: 'createdByUserId', as: 'creator', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.Visit, { foreignKey: 'checkInVisitId', as: 'checkInVisit', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.hasMany(models.VisitPlanHistory, { foreignKey: 'visitId', as: 'history', onUpdate: 'CASCADE', onDelete: 'RESTRICT' });
     VisitPlan.belongsTo(models.BeatPlan, { foreignKey: 'beatPlanId', as: 'beatPlan', constraints: false });
@@ -120,10 +121,10 @@ export function initVisitPlan(sequelize: Sequelize): typeof VisitPlan {
       idempotencyKey: { type: DataTypes.STRING(100), allowNull: true },
       idempotencyRequestHash: { type: DataTypes.STRING(64), allowNull: true },
       rescheduleRevision: { type: DataTypes.BIGINT, allowNull: false, defaultValue: 0 },
-      createdBy: { type: DataTypes.BIGINT, allowNull: true },
       beatPlanId: { type: DataTypes.BIGINT, allowNull: true },
       beatPlanOccurrenceId: { type: DataTypes.BIGINT, allowNull: true },
       createdAt: { type: DataTypes.BIGINT, allowNull: false },
+      createdByUserId: { type: DataTypes.BIGINT, allowNull: true },
       updatedAt: { type: DataTypes.BIGINT, allowNull: true },
       isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
       deletedAt: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
@@ -137,7 +138,7 @@ export function initVisitPlan(sequelize: Sequelize): typeof VisitPlan {
           if ((this.beatPlanId == null) !== (this.beatPlanOccurrenceId == null)) {
             throw new Error('Beat Plan and occurrence references must both be present or absent');
           }
-          if (this.beatPlanId == null && this.createdBy == null) {
+          if (this.beatPlanId == null && this.createdByUserId == null) {
             throw new Error('Manual Visit Plans require a creator');
           }
         },

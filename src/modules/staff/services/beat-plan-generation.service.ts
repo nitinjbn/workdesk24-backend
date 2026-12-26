@@ -118,7 +118,7 @@ export class BeatPlanGenerationService {
           hostId, customerId, customerLocalId: customer.localId ? String(customer.localId) : null,
           assignedUserId: Number(plan.assignedUserId), scheduledDate: day, scheduledTime: revision.scheduledTime ?? null,
           remarks: schedule.remarks ?? null,
-          beatPlanId, beatPlanOccurrenceId: Number(occurrence.id), createdBy: null,
+          beatPlanId, beatPlanOccurrenceId: Number(occurrence.id), createdByUserId: null,
           createdAt: now, updatedAt: now, status: 'SCHEDULED',
         }, transaction);
         await this.repo.createHistory(hostId, Number(visit.id), customerId, day, revision.scheduledTime ?? null, now, transaction);
