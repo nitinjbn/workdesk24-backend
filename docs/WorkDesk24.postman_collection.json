@@ -4666,6 +4666,34 @@
                                                                         "response":  [
 
                                                                                      ]
+                                                                    },
+                                                                    {
+                                                                        "name":  "Update Bulk Approval Status",
+                                                                        "request":  {
+                                                                                        "method":  "POST",
+                                                                                        "header":  [
+                                                                                                       {
+                                                                                                           "key":  "x-csrf-token",
+                                                                                                           "value":  "{{ADMIN_TOKEN}}",
+                                                                                                           "type":  "text"
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "key":  "Content-Type",
+                                                                                                           "value":  "application/json"
+                                                                                                       }
+                                                                                                   ],
+                                                                                        "body":  {
+                                                                                                     "mode":  "raw",
+                                                                                                     "raw":  "{\n    \"hostId\": 1,\n    \"filter\": {\n        \"approvalStatus\": \"PENDING\",\n        \"customerTypeId\": 1\n    },\n    \"approvalStatus\": \"APPROVED\",\n    \"approvalReason\": \"Verified customer documents\"\n}"
+                                                                                                 },
+                                                                                        "url":  {
+                                                                                                    "raw":  "{{BASE_URL}}/api/v1/admin/customers/updateBulkApprovalStatus",
+                                                                                                    "host":  ["{{BASE_URL}}"],
+                                                                                                    "path":  ["api", "v1", "admin", "customers", "updateBulkApprovalStatus"]
+                                                                                                },
+                                                                                        "description":  "Updates all pending customers matching getCustomers filter fields. approvalStatus must be APPROVED or REJECTED. approvalReason is required for REJECTED."
+                                                                                    },
+                                                                        "response":  []
                                                                     }
                                                                 ]
                                                    }

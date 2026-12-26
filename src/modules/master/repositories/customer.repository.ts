@@ -29,6 +29,7 @@ import {
   SaveProductAttributesPayload,
   SaveCustomerMediaPayload,
   SaveCustomerAttributesPayload,
+  UpdateBulkCustomerApprovalPayload,
 } from '../types/master.types';
 import baseReportHelper from '../helpers/base-report.helper';
 import { buildCommonReportOrder } from './user-scoped-report.helper';
@@ -166,6 +167,83 @@ export class customerRepository {
     };
   }
 
+  private buildCustomerFilterWhere(
+    hostId: number,
+    filter?: GetCustomersPayload['filter'] | UpdateBulkCustomerApprovalPayload['filter']
+  ): any {
+    const where: any = {
+      hostId,
+      isDeleted: 0,
+    };
+    if (!filter) {
+      return where;
+    }
+
+    if (filter.searchKey?.trim()) {
+      const searchKey = filter.searchKey.trim();
+      where[Op.or] = [
+        { customerName: { [Op.like]: `%${searchKey}%` } },
+        { customerCode: { [Op.like]: `%${searchKey}%` } },
+        { contactPerson: { [Op.like]: `%${searchKey}%` } },
+        { email: { [Op.like]: `%${searchKey}%` } },
+        { mobile: { [Op.like]: `%${searchKey}%` } },
+      ];
+    }
+    if (filter.id || filter.customerId) {
+      where.id = filter.customerId || filter.id;
+    }
+    if (filter.customerName) {
+      where.customerName = { [Op.like]: `%${filter.customerName.trim()}%` };
+    }
+    if (filter.customerCode) {
+      where.customerCode = filter.customerCode;
+    }
+    if (filter.customerTypeId) {
+      where.customerTypeId = filter.customerTypeId;
+    }
+    if (filter.approvalStatus && filter.approvalStatus != 'ALL') {
+      where.approvalStatus = filter.approvalStatus;
+    }
+    if (filter.createdByUserType) {
+      where.createdByUserType = filter.createdByUserType;
+    }
+    if (filter.createdByUserId && filter.createdByUserId != -2) {
+      if (filter.createdByUserId == -1) {
+        where.createdByUserType = 'ADMIN';
+      } else {
+        where.createdByUserId = filter.createdByUserId;
+      }
+    }
+    if (filter.approvalAt) {
+      if (filter.approvalAt.from) {
+        where.approvalAt = { ...(where.approvalAt || {}), [Op.gte]: filter.approvalAt.from };
+      }
+      if (filter.approvalAt.to) {
+        where.approvalAt = { ...(where.approvalAt || {}), [Op.lte]: filter.approvalAt.to };
+      }
+    }
+    return where;
+  }
+
+  async updateBulkCustomerApproval(
+    payload: UpdateBulkCustomerApprovalPayload
+  ): Promise<number> {
+    const { hostId, filter, approvalStatus, approvalReason, approvalByUserId } = payload;
+    const where = this.buildCustomerFilterWhere(hostId, filter);
+    where.approvalStatus = 'PENDING';
+
+    const [updatedCount] = await Customer.update(
+      {
+        approvalStatus,
+        approvalReason,
+        approvalByUserId,
+        approvalAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      },
+      { where }
+    );
+    return updatedCount;
+  }
+
   async getCustomers(params: GetCustomersPayload): Promise<ReportResponse<any>> {
     const { page, limit, filter, hostId, sortBy, sortOrder } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
@@ -177,90 +255,7 @@ export class customerRepository {
     if (sortBy && sortOrder) {
       order = [[sortBy, sortOrder]];
     }
-    const where: any = {
-      hostId,
-      isDeleted: 0,
-    };
-    if (filter) {
-      if (filter.searchKey?.trim()) {
-        const searchKey = filter.searchKey.trim();
-        where[Op.or] = [
-          {
-            customerName: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            customerCode: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            contactPerson: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            email: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            mobile: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-        ];
-      }
-
-      if (filter.id || filter.customerId) {
-        where.id = filter.customerId || filter.id;
-      }
-      if (filter.customerName) {
-        where.customerName = {
-          [Op.like]: `%${(filter.customerName as string).trim()}%`,
-        };
-      }
-      if (filter.customerCode) {
-        where.customerCode = filter.customerCode;
-      }
-      if (filter.customerTypeId) {
-        where.customerTypeId = filter.customerTypeId;
-      }
-
-      // Filter by approval status and created by user type/id
-      if (filter.approvalStatus && filter.approvalStatus != 'ALL') {
-        where.approvalStatus = filter.approvalStatus;
-      }
-
-      if (filter.createdByUserType) {
-        where.createdByUserType = filter.createdByUserType;
-      }
-
-      // If createdByUserId is -1, it indicates an admin user. If -2, it indicates all users. Otherwise, set the createdByUserId in the where clause.
-      if (filter.createdByUserId && filter.createdByUserId != -2) {
-        if (filter.createdByUserId == -1) {
-          where.createdByUserType = 'ADMIN';
-        } else {
-          where.createdByUserId = filter.createdByUserId;
-        }
-      }
-
-      if (filter.approvalAt) {
-        if (filter.approvalAt.from) {
-          where.approvalAt = {
-            ...(where.approvalAt || {}),
-            [Op.gte]: filter.approvalAt.from,
-          };
-        }
-        if (filter.approvalAt.to) {
-          where.approvalAt = {
-            ...(where.approvalAt || {}),
-            [Op.lte]: filter.approvalAt.to,
-          };
-        }
-      }
-    }
+    const where = this.buildCustomerFilterWhere(hostId, filter);
     const query: FindAndCountOptions<any> = {
       attributes: {
         include: [

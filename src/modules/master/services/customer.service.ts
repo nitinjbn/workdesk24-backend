@@ -15,6 +15,7 @@ import {
   SaveCustomerMediaPayload,
   CustomerNameListItem,
   GetAllCustomersPayload,
+  UpdateBulkCustomerApprovalPayload,
 } from '../types/master.types';
 import { Product } from '../../../models/schemas';
 import baseReportHelper from '../helpers/base-report.helper';
@@ -959,6 +960,13 @@ export class CustomerService {
     }
 
     return result;
+  }
+
+  async updateBulkApprovalStatus(
+    payload: UpdateBulkCustomerApprovalPayload
+  ): Promise<{ updatedCount: number }> {
+    const updatedCount = await customerRepository.updateBulkCustomerApproval(payload);
+    return { updatedCount };
   }
 }
 

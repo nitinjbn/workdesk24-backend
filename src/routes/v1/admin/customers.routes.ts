@@ -50,5 +50,9 @@ router.post(
   '/customers/updateApprovalStatus',
   customerController.updateApprovalStatus.bind(customerController)
 );
+router.post(
+  '/customers/updateBulkApprovalStatus',
+  customerController.updateBulkApprovalStatus.bind(customerController)
+);
 
 export default router;

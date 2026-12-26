@@ -30,6 +30,35 @@ const customerNamesRequestSchema = z
     { message: 'Pagination range is too large.' }
   );
 
+const bulkApprovalFilterSchema = z
+  .object({
+    id: z.number().int().positive().optional(),
+    searchKey: z.string().trim().min(1).optional(),
+    customerId: z.number().int().positive().optional(),
+    customerCode: z.string().trim().min(1).optional(),
+    customerName: z.string().trim().min(1).optional(),
+    customerTypeId: z.number().int().positive().optional(),
+    createdByUserType: z.enum(['ADMIN', 'USER']).optional(),
+    createdByUserId: z.number().int().optional(),
+    approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'ALL']).optional(),
+    approvalAt: z
+      .object({
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+      })
+      .optional(),
+  })
+  .refine((filter) => Object.keys(filter).length > 0, {
+    message: 'At least one customer filter is required.',
+  });
+
+const bulkApprovalRequestSchema = z.object({
+  hostId: z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]),
+  filter: bulkApprovalFilterSchema,
+  approvalStatus: z.enum(['APPROVED', 'REJECTED']),
+  approvalReason: z.string().trim().min(1).optional(),
+});
+
 export class CustomerController {
   async getCustomerTypes(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     const { hostId, filter, page, limit, sorting } = req.body;
@@ -483,6 +512,51 @@ export class CustomerController {
         data: {},
       } as ApiResponse);
     } catch (error: any) {
+      next(error);
+    }
+  }
+
+  async updateBulkApprovalStatus(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
+
+      const parsed = bulkApprovalRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw createConfiguredError('VALIDATION_ERROR', parsed.error.issues[0]?.message);
+      }
+
+      if (parsed.data.approvalStatus === 'REJECTED' && !parsed.data.approvalReason) {
+        throw createConfiguredError(
+          'VALIDATION_ERROR',
+          'approvalReason is required when rejecting customers.'
+        );
+      }
+
+      const hostId = Number(parsed.data.hostId);
+      if (hostId !== Number(req.user.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
+
+      const result = await customerService.updateBulkApprovalStatus({
+        hostId,
+        filter: parsed.data.filter,
+        approvalStatus: parsed.data.approvalStatus,
+        approvalReason: parsed.data.approvalReason,
+        approvalByUserId: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message: `${result.updatedCount} customer(s) approval status updated successfully`,
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
       next(error);
     }
   }
