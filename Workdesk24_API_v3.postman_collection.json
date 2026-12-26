@@ -2390,7 +2390,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"siteName\": \"Office\",\n  \"latitude\": 19.076,\n  \"longitude\": 72.8777,\n  \"radiusMeters\": 100,\n  \"isEnabled\": true,\n  \"siteUsers\": [2, 3]\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/createAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "createAttendanceSite"] },
-                "description": "Creates the site and assigns siteUsers (an optional array of positive user IDs). After a successful commit, sends a settings-refresh push to their active devices. Push failures are logged and do not roll back creation."
+                "description": "Creates the site with createdByUserId from the authenticated user; any client-supplied creator is ignored. Assigns siteUsers (an optional array of positive user IDs). After a successful commit, sends a settings-refresh push to their active devices. Push failures are logged and do not roll back creation."
               },
               "response": []
             },

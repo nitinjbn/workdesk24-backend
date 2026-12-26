@@ -6,6 +6,8 @@ const { AttendanceSite, UserAttendanceSite, UserDevice, sequelize } = require('.
 const { logger } = require('../../src/config/database');
 const geoService = require('../../src/modules/geo-fencing/services/geo-fencing.service').default;
 const geoRepository = require('../../src/modules/geo-fencing/repositories/geo-fencing.repository').default;
+const { GeoFencingController } = require('../../src/modules/geo-fencing/controllers/geo-fencing.controller');
+const creatorMigration = require('../../src/migrations/20261226180000-add-attendance-site-creator');
 const validator = require('../../src/modules/geo-fencing/helpers/geo-fencing.validator').default;
 const userRepository = require('../../src/modules/auth/repositories/user.repository').default;
 const notifications = require('../../src/modules/notifications/master/userNotificationService').default;
@@ -20,7 +22,60 @@ const site = {
   longitude: 20,
   radiusMeters: 100,
   isEnabled: true,
+  createdByUserId: 7,
 };
+
+test('creation saves the authenticated creator and ignores a supplied creator', async (t) => {
+  const transaction = { commit: async () => {}, rollback: async () => assert.fail('Unexpected rollback') };
+  t.mock.method(sequelize, 'transaction', async () => transaction);
+  t.mock.method(geoRepository, 'checkAttendanceSiteNameExists', async () => false);
+  const create = t.mock.method(AttendanceSite, 'create', async (values, options) => {
+    assert.equal(options.transaction, transaction);
+    return { id: 10, toJSON: () => ({ id: 10, ...values }) };
+  });
+  const assign = t.mock.method(geoRepository, 'assignSiteUsersToAttendanceSite', async (values) => {
+    assert.equal(values.transaction, transaction);
+    assert.deepEqual(values.siteUsers, [2]);
+  });
+  const notify = t.mock.method(notifications, 'syncUserSettingsForUsers', async () => {});
+  const controller = new GeoFencingController();
+  const req = { body: { ...site, siteUsers: [2], createdByUserId: 999 }, user: { id: '17', hostId: 7 } };
+  let response;
+  await controller.createAttendanceSite(req, { json(value) { response = value; } }, (error) => { throw error; });
+  assert.equal(create.mock.calls[0].arguments[0].createdByUserId, 17);
+  assert.equal(response.data.attendanceSite.createdByUserId, 17);
+  assert.equal(assign.mock.callCount(), 1);
+  assert.equal(notify.mock.callCount(), 1);
+
+  for (const id of [undefined, 0, 'not-a-number', '9007199254740992']) {
+    let error;
+    await controller.createAttendanceSite({ ...req, user: { id } }, { json: () => assert.fail('Unexpected response') },
+      (caught) => { error = caught; });
+    assert.equal(error.statusCode, 401);
+  }
+  assert.equal(create.mock.callCount(), 1);
+});
+
+test('attendance site creator migration is retry-safe and retains existing audit data', async () => {
+  const columns = {};
+  const added = [];
+  const qi = {
+    describeTable: async () => columns,
+    addColumn: async (table, name, definition) => {
+      added.push({ table, name, definition });
+      columns[name] = definition;
+    },
+  };
+  await creatorMigration.up(qi);
+  await creatorMigration.up(qi);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].table, 'wd_attendance_sites');
+  assert.equal(added[0].name, 'createdByUserId');
+  assert.equal(added[0].definition.allowNull, true);
+  assert.equal(added[0].definition.after, 'createdAt');
+  assert.deepEqual(added[0].definition.references, { model: 'wd_users', key: 'id' });
+  await assert.rejects(creatorMigration.down(), /audit data/);
+});
 
 test('creation notifies assigned users after persistence and tolerates omitted users', async (t) => {
   t.mock.method(geoRepository, 'checkAttendanceSiteNameExists', async () => false);

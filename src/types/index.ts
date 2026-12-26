@@ -852,6 +852,7 @@ export interface AttendanceSiteAttributes {
   radiusMeters?: number;
   isEnabled: number;
   createdAt: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
   isDeleted: number;

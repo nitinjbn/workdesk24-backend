@@ -1,5 +1,5 @@
 import geoFencingRepository from '../repositories/geo-fencing.repository';
-import { GetProductsPayload, CommonReportSorting, ReportScope } from '../types/geo-fencing.types';
+import { GetProductsPayload, CommonReportSorting, ReportScope, CreateAttendanceSitePayload } from '../types/geo-fencing.types';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
@@ -7,16 +7,8 @@ import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util'
 import userNotificationService from '../../notifications/master/userNotificationService';
 
 export class GeoFencingService {
-  async createAttendanceSite(payload: {
-    hostId: number;
-    latitude: number;
-    longitude: number;
-    radiusMeters: number;
-    siteName: string;
-    isEnabled: boolean;
-    siteUsers: number[];
-  }): Promise<any> {
-    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers } = payload;
+  async createAttendanceSite(payload: CreateAttendanceSitePayload): Promise<any> {
+    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers, createdByUserId } = payload;
     const trimmedSiteName = siteName.trim();
 
     const isDuplicate = await geoFencingRepository.checkAttendanceSiteNameExists(
@@ -40,6 +32,7 @@ export class GeoFencingService {
       siteName: trimmedSiteName,
       isEnabled,
       siteUsers,
+      createdByUserId,
     });
 
     if (createdLocation) {

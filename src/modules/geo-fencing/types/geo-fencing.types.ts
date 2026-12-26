@@ -1,5 +1,16 @@
 import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
+export interface CreateAttendanceSitePayload {
+  hostId: number;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  siteName: string;
+  isEnabled: boolean;
+  siteUsers?: number[];
+  createdByUserId: number;
+}
+
 export interface ReportPaginationParams {
   page?: number;
   limit?: number;

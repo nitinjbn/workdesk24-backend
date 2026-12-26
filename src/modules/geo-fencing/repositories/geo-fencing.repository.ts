@@ -1,6 +1,6 @@
 import { FindAndCountOptions, Op, Transaction } from 'sequelize';
 import db, { AttendanceSite, sequelize, UserAttendanceSite } from '../../../models';
-import { ReportResponse } from '../types/geo-fencing.types';
+import { CreateAttendanceSitePayload, ReportResponse } from '../types/geo-fencing.types';
 import baseReportHelper from '../helpers/base-report.helper';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
@@ -158,8 +158,8 @@ export class geoFencingRepository {
     };
   }
 
-  async createAttendanceSite(params: any): Promise<any> {
-    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers } = params;
+  async createAttendanceSite(params: CreateAttendanceSitePayload) {
+    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers, createdByUserId } = params;
 
     const transaction = await sequelize.transaction();
     try {
@@ -172,6 +172,7 @@ export class geoFencingRepository {
           siteName,
           isEnabled,
           createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+          createdByUserId,
         },
         { transaction }
       );

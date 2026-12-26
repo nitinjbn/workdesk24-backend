@@ -3,6 +3,7 @@ import geoFencingService from '../services/geo-fencing.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
+import { createConfiguredError } from '../../../shared/utils/error.util';
 import GeoFencingValidator from '../helpers/geo-fencing.validator';
 
 export class GeoFencingController {
@@ -31,6 +32,10 @@ export class GeoFencingController {
     try {
       // Validate the payload before proceeding
       GeoFencingValidator.validateAttendanceSitePayload('CREATE', req.body);
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
 
       const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers } =
         req.body;
@@ -43,6 +48,7 @@ export class GeoFencingController {
         siteName,
         isEnabled,
         siteUsers,
+        createdByUserId,
       });
       res.json({
         success: true,
