@@ -245,7 +245,7 @@ export class customerRepository {
   }
 
   async getCustomers(params: GetCustomersPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder } = params;
+    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
     let order: any = [
       ['createdAt', 'DESC'],
@@ -370,7 +370,7 @@ export class customerRepository {
       return customerData;
     };
 
-    if (page && limit) {
+    if (page && limit && download !== true) {
       query.limit = limit;
       query.offset = offset;
 

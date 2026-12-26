@@ -122,10 +122,11 @@ export class CustomerService {
       page?: number;
       limit?: number;
       sorting?: CommonReportSorting;
+      download?: boolean;
     },
     scope: ReportScope
   ): Promise<{ customers: any[]; pagination?: any }> {
-    const { hostId, filter, page, limit } = payload;
+    const { hostId, filter, page, limit, download } = payload;
     const sorting = this.normalizeCommonSorting(payload);
 
     const report = await customerRepository.getCustomers({
@@ -133,6 +134,7 @@ export class CustomerService {
       page,
       limit,
       filter,
+      download,
       sortBy: sorting?.sortBy,
       sortOrder: sorting?.sortOrder,
     });
@@ -144,7 +146,7 @@ export class CustomerService {
 
     return {
       customers: formatDateTimeFieldsBySettings(plainData, dateTimeSettings),
-      pagination: report.pagination,
+      ...(download === true ? {} : { pagination: report.pagination }),
     };
   }
 

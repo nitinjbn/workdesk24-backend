@@ -183,6 +183,7 @@ export interface GetCustomersPayload {
   hostId: number;
   page?: number;
   limit?: number;
+  download?: boolean;
   filter?: {
     id?: number;
     searchKey?: string;

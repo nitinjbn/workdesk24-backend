@@ -78,10 +78,10 @@ export class CustomerController {
   }
 
   async getCustomers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
-    const { hostId, filter, page, limit, sorting } = req.body;
+    const { hostId, filter, page, limit, sorting, download } = req.body;
     try {
       const result = await customerService.getCustomers(
-        { hostId, filter, page, limit, sorting },
+        { hostId, filter, page, limit, sorting, download },
         { hostId: req.user!.hostId }
       );
       res.json({
