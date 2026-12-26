@@ -80,18 +80,21 @@ test('lists daily, monthly, or both with case-insensitive name search and host/d
   assert.deepEqual(ids(await service.list(actor, { filters: { search: 'ALICE' } })), [4, 2]);
 });
 
-test('list scopes rows, counts and timezone lookup to the authenticated creator', async (t) => {
+test('list includes targets from other creators while preserving host and user access', async (t) => {
   const { service, db } = setup(t);
-  db.exec("UPDATE wd_employee_targets SET createdByUserId = 9, timeZone = 'Invalid/Zone' WHERE id = 3");
+  db.exec("UPDATE wd_employee_targets SET createdByUserId = 9, timeZone = 'America/New_York' WHERE id = 3");
   const first = await service.list(actor, {
     createdByUserId: 9, page: 1, limit: 2,
     filters: { startDate: '2026-12-01', createdByUserId: 9 },
   });
   assert.deepEqual(ids(first), [8, 7]);
-  assert.deepEqual(first.pagination, { page: 1, limit: 2, total: 5, totalPages: 3 });
-  db.exec("UPDATE wd_employee_targets SET timeZone = 'Asia/Kolkata' WHERE id = 3");
-  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {})), [3]);
-  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {}, leaderScope)), []);
+  assert.deepEqual(first.pagination, { page: 1, limit: 2, total: 6, totalPages: 3 });
+  assert.deepEqual(ids(await service.list(actor, { page: 2, limit: 2 })), [4, 3]);
+  assert.deepEqual(ids(await service.list(actor, {
+    filters: { targetPeriod: 'DAILY', startDate: '2026-12-11', endDate: '2026-12-15' },
+  })), [3, 1]);
+  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {})), [8, 7, 4, 3, 2, 1]);
+  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {}, leaderScope)), [8, 7, 4, 2, 1]);
   await assert.rejects(service.list({ hostId: 7, id: 0 }, {}), { code: 'AUTH_REQUIRED', statusCode: 401 });
 });
 

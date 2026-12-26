@@ -351,7 +351,7 @@ export class TargetService {
       const asOf = Math.floor(Date.now() / 1000);
       const filteredPeriods = periods.filter((period) => hasRange(ranges[period]));
       const timeZones = filteredPeriods.length
-        ? await this.repo.findTimeZones(actor.hostId, actor.id, filteredPeriods, transaction)
+        ? await this.repo.findTimeZones(actor.hostId, filteredPeriods, transaction)
         : [];
       const branches: WhereOptions<EmployeeTargetAttributes>[] = [];
       for (const period of periods) {
@@ -386,7 +386,6 @@ export class TargetService {
       };
       const { rows, count } = await this.repo.listTargets(
         actor.hostId,
-        actor.id,
         where,
         page,
         limit,

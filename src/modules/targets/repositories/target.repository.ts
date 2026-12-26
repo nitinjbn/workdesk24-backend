@@ -294,10 +294,10 @@ export class TargetRepository {
     return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ }, work);
   }
 
-  findTimeZones(hostId: number, createdByUserId: number, periods: Array<'DAILY' | 'MONTHLY'>, transaction: Transaction) {
+  findTimeZones(hostId: number, periods: Array<'DAILY' | 'MONTHLY'>, transaction: Transaction) {
     return EmployeeTarget.findAll({
       attributes: ['timeZone'],
-      where: { hostId, createdByUserId, isDeleted: 0, targetPeriod: { [Op.in]: periods } },
+      where: { hostId, isDeleted: 0, targetPeriod: { [Op.in]: periods } },
       group: ['timeZone'],
       transaction,
     });
@@ -339,7 +339,6 @@ export class TargetRepository {
 
   listTargets(
     hostId: number,
-    createdByUserId: number,
     where: WhereOptions<EmployeeTargetAttributes>,
     page: number,
     limit: number,
@@ -355,7 +354,7 @@ export class TargetRepository {
       where: {
         [Op.and]: [
           where,
-          { hostId, createdByUserId, isDeleted: 0 },
+          { hostId, isDeleted: 0 },
           ...(allowedUserIds === null ? [] : userAccess.allowedUserIds?.length === 0 ? [{
             id: { [Op.in]: [] },
           }] : [{
