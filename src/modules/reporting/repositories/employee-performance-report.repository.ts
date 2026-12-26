@@ -27,32 +27,16 @@ export interface EmployeePerformanceCustomerRow {
 }
 
 export class EmployeePerformanceReportRepository {
-  async teamExists(hostId: number, teamId: number): Promise<boolean> {
-    const team = await db.Team.findOne({
-      attributes: ['id'],
-      where: { id: teamId, hostId, isEnabled: 1, isDeleted: 0 },
-      raw: true,
-    });
-    return Boolean(team);
-  }
-
   async getEmployees(
     hostId: number,
-    teamId?: number,
     userId?: number,
     userAccess?: UserAccessScope
   ): Promise<EmployeePerformanceEmployeeRow[]> {
     const allowedUserIds = userAccess?.allowedUserIds;
     if (allowedUserIds?.length === 0) return [];
-    const teamJoin = teamId
-      ? `INNER JOIN wd_team_members tm
-         ON tm.hostId = u.hostId AND tm.userId = u.id
-         AND tm.teamId = :teamId AND tm.isEnabled = 1`
-      : '';
     const rows = await db.sequelize.query(
       `SELECT DISTINCT u.id, u.name, u.employeeCode
        FROM wd_users u
-       ${teamJoin}
        WHERE u.hostId = :hostId
          AND u.isDeleted = 0
          AND u.isFieldAppUser = 1
@@ -62,7 +46,7 @@ export class EmployeePerformanceReportRepository {
        ORDER BY u.name ASC, u.id ASC`,
       {
         replacements: {
-          hostId, ...(teamId ? { teamId } : {}), ...(userId ? { userId } : {}),
+          hostId, ...(userId ? { userId } : {}),
           ...(allowedUserIds ? { allowedUserIds } : {}),
         },
         type: QueryTypes.SELECT,

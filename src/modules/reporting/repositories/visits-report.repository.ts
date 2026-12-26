@@ -18,8 +18,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class VisitsReportRepository {
-  async getVisitsReport(params: GetVisitsReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
+  async getVisitsReport(params: GetVisitsReportPayload & { userAccess?: UserAccessScope; teamAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess, teamAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let where: Record<string, any> = { hostId, isDeleted: 0 };
@@ -27,6 +27,7 @@ export class VisitsReportRepository {
       if (filter.userId) {
         where.userId = filter.userId;
       }
+      if (teamAccess) where = applyUserAccessScope(where, teamAccess, 'userId');
       if (filter.customerId) {
         where.customerId = filter.customerId;
       }

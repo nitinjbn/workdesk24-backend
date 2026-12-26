@@ -17,8 +17,8 @@ import {
 } from './user-scoped-report.helper';
 
 export class ImagesReportRepository {
-  async getImagesReport(params: GetImagesReportPayload & { userAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess } = params;
+  async getImagesReport(params: GetImagesReportPayload & { userAccess?: UserAccessScope; teamAccess?: UserAccessScope }): Promise<ReportResponse<any>> {
+    const { page, limit, filter, hostId, sortBy, sortOrder, download, userAccess, teamAccess } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
 
     let imageWhere: Record<string, any> = { hostId, isDeleted: 0 };
@@ -27,6 +27,7 @@ export class ImagesReportRepository {
       if (filter.userId) {
         imageWhere.userId = filter.userId;
       }
+      if (teamAccess) imageWhere = applyUserAccessScope(imageWhere, teamAccess, 'userId');
       if (filter.customerId) {
         visitWhere.customerId = filter.customerId;
       }

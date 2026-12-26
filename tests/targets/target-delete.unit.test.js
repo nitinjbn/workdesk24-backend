@@ -32,6 +32,7 @@ function setup(t) {
       (3, 9, 'Other host', 'DAILY', 1, 1704067200, NULL, NULL, NULL, 'UTC', 1, 2, 3, 4, 1704067200, 1704067200, 0, NULL),
       (4, 7, 'Already deleted', 'DAILY', 1, 1704067200, NULL, NULL, NULL, 'UTC', 1, 2, 3, 4, 1704067200, 1704067200, 1, 1704067200);
     INSERT INTO wd_employee_target_assignments VALUES (1, 7, 1, 42, 0);
+    ALTER TABLE wd_employee_targets ADD COLUMN createdByUserId INTEGER DEFAULT 8;
   `);
   t.mock.method(sequelize, 'query', async (sql, options) => {
     const statement = db.prepare(typeof sql === 'string' ? sql : sql.query);

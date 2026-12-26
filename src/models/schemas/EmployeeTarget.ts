@@ -15,7 +15,7 @@ export interface EmployeeTargetAttributes {
   totalOrderAmount: number;
   totalVisits: number;
   totalNewCustomers: number;
-  createdBy: number;
+  createdByUserId: number;
   createdAt: number;
   updatedAt?: number | null;
   isDeleted: number;
@@ -39,7 +39,7 @@ class EmployeeTarget extends Model<EmployeeTargetAttributes, CreationAttributes>
   public totalOrderAmount!: number;
   public totalVisits!: number;
   public totalNewCustomers!: number;
-  public createdBy!: number;
+  public createdByUserId!: number;
   public createdAt!: number;
   public updatedAt?: number | null;
   public isDeleted!: number;
@@ -47,7 +47,7 @@ class EmployeeTarget extends Model<EmployeeTargetAttributes, CreationAttributes>
 
   public static associate(models: Record<string, ModelStatic<Model>>): void {
     EmployeeTarget.belongsTo(models.Host, { foreignKey: 'hostId', as: 'host' });
-    EmployeeTarget.belongsTo(models.User, { foreignKey: 'createdBy', as: 'creator' });
+    EmployeeTarget.belongsTo(models.User, { foreignKey: 'createdByUserId', as: 'creator' });
     EmployeeTarget.hasMany(models.EmployeeTargetAssignment, { foreignKey: 'targetId', as: 'assignments' });
     EmployeeTarget.hasMany(models.EmployeeTargetRevision, { foreignKey: 'targetId', as: 'revisions', constraints: false });
   }
@@ -69,7 +69,7 @@ export function initEmployeeTarget(sequelize: Sequelize): typeof EmployeeTarget 
     totalOrderAmount: { type: DataTypes.DOUBLE, allowNull: false },
     totalVisits: { type: DataTypes.DOUBLE, allowNull: false },
     totalNewCustomers: { type: DataTypes.DOUBLE, allowNull: false },
-    createdBy: { type: DataTypes.BIGINT, allowNull: false },
+    createdByUserId: { type: DataTypes.BIGINT, allowNull: false },
     createdAt: { type: DataTypes.BIGINT, allowNull: false },
     updatedAt: { type: DataTypes.BIGINT, allowNull: true },
     isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
@@ -79,6 +79,7 @@ export function initEmployeeTarget(sequelize: Sequelize): typeof EmployeeTarget 
     indexes: [
       { name: 'uq_employee_targets_host_id', unique: true, fields: ['hostId', 'id'] },
       { name: 'idx_employee_targets_host_period', fields: ['hostId', 'isDeleted', 'targetPeriod'] },
+      { name: 'idx_employee_targets_host_creator', fields: ['hostId', 'createdByUserId', 'isDeleted'] },
     ],
   });
   return EmployeeTarget;

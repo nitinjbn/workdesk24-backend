@@ -4,7 +4,6 @@ import {
   EmployeeTargetAssignment,
   EmployeeTargetRevision,
   Team,
-  TeamMember,
   User,
   UserDailySummary,
   sequelize,
@@ -13,6 +12,7 @@ import type { EmployeeTargetAttributes } from '../../../models/schemas/EmployeeT
 import type { EmployeeTargetRevisionAttributes } from '../../../models/schemas/EmployeeTargetRevision';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+import { resolveTeamFilter } from '../../auth/services/team-filter.service';
 
 const targetAttributes = ['id', 'name', 'targetPeriod', 'applicableToAllUsers', 'startDate', 'endDate',
   'startMonth', 'endMonth', 'timeZone', 'totalOrders', 'totalOrderAmount', 'totalVisits',
@@ -43,44 +43,35 @@ export class TargetRepository {
     });
   }
 
-  findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined, transaction: Transaction, userAccess: UserAccessScope) {
-    const membersPromise = teamId === undefined
-      ? Promise.resolve<number[] | undefined>(undefined)
-      : TeamMember.findAll({
-          attributes: ['userId'],
-          where: { hostId, teamId, isEnabled: 1 },
-          order: [['userId', 'ASC']],
-          raw: true,
-          transaction,
-        }).then((rows) => rows.map((row) => Number(row.userId)).filter(Number.isSafeInteger));
-    return membersPromise.then((teamUserIds) => {
-      const allowedIds = teamUserIds === undefined
-        ? userIds
-        : userIds !== undefined
-          ? userIds.filter((id) => teamUserIds.includes(id))
-          : teamUserIds;
-      if (allowedIds && allowedIds.length === 0) return [];
-      return User.findAll({
-        attributes: ['id', 'name', 'profileImageUrl'],
-        where: applyUserAccessScope({
-          hostId,
-          isDeleted: 0,
-          ...(allowedIds ? { id: { [Op.in]: allowedIds } } : {}),
-        }, userAccess, 'id'),
-        order: [['name', 'ASC'], ['id', 'ASC']],
-        transaction,
-      });
+  async findReportUsers(hostId: number, userIds: number[] | undefined, teamId: number | undefined, transaction: Transaction, userAccess: UserAccessScope) {
+    const teamAccess = await resolveTeamFilter(hostId, teamId, undefined, transaction);
+    const teamUserIds = teamAccess?.allowedUserIds;
+    const allowedIds = teamUserIds == null
+      ? userIds
+      : userIds !== undefined
+        ? userIds.filter((id) => teamUserIds.includes(id))
+        : teamUserIds;
+    if (allowedIds && allowedIds.length === 0) return [];
+    return User.findAll({
+      attributes: ['id', 'name', 'profileImageUrl'],
+      where: applyUserAccessScope({
+        hostId,
+        isDeleted: 0,
+        ...(allowedIds ? { id: { [Op.in]: allowedIds } } : {}),
+      }, userAccess, 'id'),
+      order: [['name', 'ASC'], ['id', 'ASC']],
+      transaction,
     });
   }
 
-  findReportTargets(hostId: number, targetPeriod: 'DAILY' | 'MONTHLY',
+  findReportTargets(hostId: number, createdByUserId: number, targetPeriod: 'DAILY' | 'MONTHLY',
     rangeStart: number, rangeEnd: number, transaction: Transaction) {
     const startField = targetPeriod === 'DAILY' ? 'startDate' : 'startMonth';
     const endField = targetPeriod === 'DAILY' ? 'endDate' : 'endMonth';
     return EmployeeTarget.findAll({
       attributes: ['id', 'startDate', 'endDate', 'startMonth', 'endMonth', 'timeZone'],
       where: {
-        hostId, targetPeriod, isDeleted: 0,
+        hostId, createdByUserId, targetPeriod, isDeleted: 0,
         [startField]: { [Op.lt]: rangeEnd },
         [Op.or]: [{ [endField]: null }, { [endField]: { [Op.gte]: rangeStart } }],
       },
@@ -303,10 +294,10 @@ export class TargetRepository {
     return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ }, work);
   }
 
-  findTimeZones(hostId: number, periods: Array<'DAILY' | 'MONTHLY'>, transaction: Transaction) {
+  findTimeZones(hostId: number, createdByUserId: number, periods: Array<'DAILY' | 'MONTHLY'>, transaction: Transaction) {
     return EmployeeTarget.findAll({
       attributes: ['timeZone'],
-      where: { hostId, isDeleted: 0, targetPeriod: { [Op.in]: periods } },
+      where: { hostId, createdByUserId, isDeleted: 0, targetPeriod: { [Op.in]: periods } },
       group: ['timeZone'],
       transaction,
     });
@@ -348,6 +339,7 @@ export class TargetRepository {
 
   listTargets(
     hostId: number,
+    createdByUserId: number,
     where: WhereOptions<EmployeeTargetAttributes>,
     page: number,
     limit: number,
@@ -363,7 +355,7 @@ export class TargetRepository {
       where: {
         [Op.and]: [
           where,
-          { hostId, isDeleted: 0 },
+          { hostId, createdByUserId, isDeleted: 0 },
           ...(allowedUserIds === null ? [] : userAccess.allowedUserIds?.length === 0 ? [{
             id: { [Op.in]: [] },
           }] : [{

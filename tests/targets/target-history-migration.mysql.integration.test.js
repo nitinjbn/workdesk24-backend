@@ -11,6 +11,7 @@ test('MySQL target history migration preserves tenant foreign keys and assignmen
   const Sequelize = require('sequelize');
   const targetMigration = require('../../src/migrations/20261217170000-create-employee-targets');
   const historyMigration = require('../../src/migrations/20261221170000-add-employee-target-history');
+  const creatorMigration = require('../../src/migrations/20261226090000-rename-target-creator');
   const required = (key) => {
     const value = process.env[`TARGET_HISTORY_TEST_DB_${key}`];
     assert.ok(value, `TARGET_HISTORY_TEST_DB_${key} is required`);
@@ -43,6 +44,25 @@ test('MySQL target history migration preserves tenant foreign keys and assignmen
     );
     await historyMigration.up(qi);
     await historyMigration.up(qi);
+    await creatorMigration.up(qi);
+    await creatorMigration.up(qi);
+    await historyMigration.up(qi);
+    const targets = await connection.query('SELECT createdByUserId FROM wd_employee_targets', { type: Sequelize.QueryTypes.SELECT });
+    assert.equal(Number(targets[0].createdByUserId), 1);
+    await assert.rejects(connection.query(
+      'UPDATE wd_employee_targets SET createdByUserId = 999 WHERE id = 1'
+    ), { name: 'SequelizeForeignKeyConstraintError' });
+    await connection.query(
+      `INSERT INTO wd_employee_targets
+       (id, hostId, name, targetPeriod, applicableToAllUsers, startDate, timeZone,
+        totalOrders, totalOrderAmount, totalVisits, totalNewCustomers, createdByUserId, createdAt, isDeleted)
+       VALUES (2, 1, 'New target', 'DAILY', 0, 0, 'UTC', 1, 2, 3, 4, 2, 100, 0)`
+    );
+    const newTarget = await connection.query(
+      'SELECT createdByUserId FROM wd_employee_targets WHERE id = 2',
+      { type: Sequelize.QueryTypes.SELECT }
+    );
+    assert.equal(Number(newTarget[0].createdByUserId), 2);
     const revisions = await connection.query('SELECT * FROM wd_employee_target_revisions', { type: Sequelize.QueryTypes.SELECT });
     assert.equal(revisions.length, 1);
     assert.equal(Number(revisions[0].effectiveFrom), 0);

@@ -64,10 +64,12 @@ function fixture() {
 test('daily all-user target ignores userIds and stores host-local dates with no assignments', async () => {
   const { service, state } = fixture();
   const result = await service.create(actor, {
-    ...daily, userIds: 'ignored', endDate: '2026-12-18', hostId: 99, createdBy: 99,
+    ...daily, userIds: 'ignored', endDate: '2026-12-18', hostId: 99, createdBy: 99, createdByUserId: 99,
   });
   assert.equal(result.target.hostId, 7);
-  assert.equal(result.target.createdBy, 8);
+  assert.equal(result.target.createdByUserId, 8);
+  assert.equal(state.targets[0].createdByUserId, 8);
+  assert.equal(Object.hasOwn(result.target, 'createdBy'), false);
   assert.equal(result.target.startDate, moment.tz('2026-12-17', 'Asia/Kolkata').unix());
   assert.equal(result.target.endDate, moment.tz('2026-12-18', 'Asia/Kolkata').unix());
   assert.equal(result.target.startMonth, null);

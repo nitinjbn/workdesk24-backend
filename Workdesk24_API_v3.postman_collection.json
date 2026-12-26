@@ -859,9 +859,9 @@
               "request": {
                 "method": "POST",
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"dueDate\": \"2026-10-23\",\n    \"completedDate\": \"23/10/2026\"\n  },\n  \"page\": 1,\n  \"limit\": 20\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"teamId\": 1,\n    \"dueDate\": \"2026-10-23\",\n    \"completedDate\": \"23/10/2026\"\n  },\n  \"page\": 1,\n  \"limit\": 20\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/getTasks", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "getTasks"] },
-                "description": "Admin-only tenant task list. Include the CSRF cookie and matching ADMIN_CSRF_TOKEN header. Optional filters.dueDate and filters.completedDate accept YYYY-MM-DD or DD/MM/YYYY strings interpreted in the client's configured host timezone (HostSettings timezone), matching response formatting. Formats can be mixed in one request. Each becomes inclusive local-day Unix-second bounds on dueAt/completedAt, including DST. Both filters combine with AND; omit unused dates. Invalid dates, timestamps and null return HTTP 400. Legacy dueFrom/dueTo Unix bounds remain supported but cannot be combined with dueDate. Success retains { success, message, data: { tasks, pagination } }. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400."
+                "description": "Admin-only tenant task list. Optional filters.teamId restricts assignees to the leader and enabled members of an enabled team in the authenticated host, intersecting assignedToUserId and access restrictions. Omit or set null to disable; invalid IDs return 400 and unavailable teams 404. A team without enabled members still includes its leader when present. Include the CSRF cookie and matching ADMIN_CSRF_TOKEN header. Optional filters.dueDate and filters.completedDate accept YYYY-MM-DD or DD/MM/YYYY strings interpreted in the client's configured host timezone (HostSettings timezone), matching response formatting. Formats can be mixed in one request. Each becomes inclusive local-day Unix-second bounds on dueAt/completedAt, including DST. Both filters combine with AND; omit unused dates. Invalid dates, timestamps and null return HTTP 400. Legacy dueFrom/dueTo Unix bounds remain supported but cannot be combined with dueDate. Success retains { success, message, data: { tasks, pagination } }. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400."
               },
               "response": []
             },
@@ -1685,7 +1685,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"targetPeriod\": \"DAILY\",\n    \"search\": \"\",\n    \"userId\": null,\n    \"startDate\": \"\",\n    \"endDate\": \"\",\n    \"startMonth\": \"\",\n    \"endMonth\": \"\"\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "list"] },
-                "description": "Lists non-deleted targets for the authenticated host. Admins see all targets; team leaders see targets assigned to allowed users and, when they have at least one allowed user, all-user targets. Explicit userIds contain only allowed users for team leaders. An empty allowed-user scope or an employee filter outside that scope returns no targets. All filters are optional; omit targetPeriod for both periods. Explicit userIds and employee filtering use unique non-deleted assignments effective at the request time; unknown starts are excluded. Employee filtering also includes all-user targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+                "description": "Lists non-deleted targets created by the authenticated user in the authenticated host. This creator restriction applies to all roles, including switched support. Existing user-access restrictions also apply: team leaders see targets assigned to allowed users and, when they have at least one allowed user, all-user targets. Explicit userIds contain only allowed users for team leaders. An empty allowed-user scope or an employee filter outside that scope returns no targets. All filters are optional; omit targetPeriod for both periods. Explicit userIds and employee filtering use unique non-deleted assignments effective at the request time; unknown starts are excluded. Employee filtering also includes all-user targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
               },
               "response": [
                 {
@@ -1709,7 +1709,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"name\": \"Daily target\",\n  \"targetPeriod\": \"DAILY\",\n  \"applicableToAllUsers\": true,\n  \"userIds\": [],\n  \"startDate\": \"2026-12-17\",\n  \"endDate\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
-                "description": "Creates a daily target and its initial metric revision atomically for all current and future host users; userIds is ignored and no individual assignments are created. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
+                "description": "Creates a daily target and its initial metric revision atomically for all current and future host users; userIds is ignored and no individual assignments are created. createdByUserId is taken from the authenticated user, not the request body. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
               },
               "response": [
                 {
@@ -1717,7 +1717,7 @@
                   "status": "Created",
                   "code": 201,
                   "header": [{ "key": "Content-Type", "value": "application/json" }],
-                  "body": "{\n  \"success\": true,\n  \"message\": \"Target created successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"hostId\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"userIds\": [],\n      \"startDate\": 1797445800,\n      \"endDate\": null,\n      \"startMonth\": null,\n      \"endMonth\": null,\n      \"timeZone\": \"Asia/Kolkata\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"createdBy\": 2,\n      \"createdAt\": 1797445800,\n      \"updatedAt\": 1797445800,\n      \"isDeleted\": 0,\n      \"deletedAt\": null\n    }\n  }\n}"
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target created successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"hostId\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"userIds\": [],\n      \"startDate\": 1797445800,\n      \"endDate\": null,\n      \"startMonth\": null,\n      \"endMonth\": null,\n      \"timeZone\": \"Asia/Kolkata\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"createdByUserId\": 2,\n      \"createdAt\": 1797445800,\n      \"updatedAt\": 1797445800,\n      \"isDeleted\": 0,\n      \"deletedAt\": null\n    }\n  }\n}"
                 }
               ]
             },
@@ -1733,7 +1733,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"name\": \"Monthly target\",\n  \"targetPeriod\": \"MONTHLY\",\n  \"applicableToAllUsers\": false,\n  \"userIds\": [90, 47],\n  \"startMonth\": \"2026-12\",\n  \"endMonth\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
-                "description": "Creates a monthly target, its initial metric revision, and assignments for the selected non-deleted host users atomically. Revision and assignment effective dates start at the target's starting month. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
+                "description": "Creates a monthly target, its initial metric revision, and assignments for the selected non-deleted host users atomically. createdByUserId is taken from the authenticated user, not the request body. Revision and assignment effective dates start at the target's starting month. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
               },
               "response": []
             },
@@ -1749,7 +1749,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargets"] },
-                "description": "Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
               },
               "response": []
             },
@@ -1765,7 +1765,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargetsHistory"] },
-                "description": "Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware daily history for one authenticated-host employee. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware daily history for one authenticated-host employee. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             },
@@ -1781,7 +1781,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": 2,\n    \"userId\": [47, 56]\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargets"] },
-                "description": "Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
               },
               "response": []
             },
@@ -1797,7 +1797,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": 2\n  }\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargetsHistory"] },
-                "description": "Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware month-wise history for one authenticated-host employee. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware month-wise history for one authenticated-host employee. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
               },
               "response": []
             }
@@ -2143,7 +2143,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/getAllTeams", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "getAllTeams"] },
-                "description": "Returns { success, message, data: [{ teamId, teamName }] } for enabled, non-deleted teams of the authenticated host, ordered by teamName ascending (then teamId). Administrators and switched support administrators see all such teams; non-admin team leaders see only teams whose teamLeaderId is their authenticated user ID. No pagination or request filters."
+                "description": "Returns { success, message, data: [{ teamId, teamName }] } for enabled, non-deleted teams created by the authenticated user in the authenticated host, ordered by teamName ascending (then teamId). The creator restriction applies to administrators, team leaders and switched support administrators. The creator ID comes from the authenticated session, not the request body; teams without a creator are excluded. No pagination or request filters."
               },
               "response": []
             },
@@ -2675,8 +2675,89 @@
         },
         {
           "name": "Reports",
-          "description": "Admin reporting APIs. Team leaders see only allowed users; admin users remain unrestricted. Empty scopes produce empty lists or zero totals, while single-employee GPS and target history reports return USER_NOT_FOUND for users outside the scope.",
+          "description": "Admin reporting APIs. Team leaders see only allowed users. In the reports below, optional filter.teamId selects the leader and enabled members of an enabled, non-deleted team in the authenticated host and intersects existing userId and access filters. Existing report eligibility rules still apply. Omit it or use null for no team restriction; invalid IDs return 400 and unavailable teams 404. filter and filters remain distinct API contracts. GPS history and journey do not support teamId; activity trend has no userId filter. Target and employee-performance reports use filters.teamId and also include the team leader.",
           "item": [
+            {
+              "name": "Attendance Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getAttendance", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getAttendance"] }
+              }
+            },
+            {
+              "name": "Visits Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getVisits", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getVisits"] }
+              }
+            },
+            {
+              "name": "Orders Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getOrders", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getOrders"] }
+              }
+            },
+            {
+              "name": "Payments Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getPayments", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getPayments"] }
+              }
+            },
+            {
+              "name": "Feedbacks Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getFeedbacks", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getFeedbacks"] }
+              }
+            },
+            {
+              "name": "Images Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getImages", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getImages"] }
+              }
+            },
+            {
+              "name": "Activities Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getAllActivities", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getAllActivities"] }
+              }
+            },
+            {
+              "name": "Last Locations (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1}}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getLastLocations", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getLastLocations"] }
+              }
+            },
+            {
+              "name": "Monthly Attendance (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1,\"attendanceTime\":{\"month\":12,\"year\":2026}},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getMonthlyAttendance", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getMonthlyAttendance"] }
+              }
+            },
             {
               "name": "Employee Performance Report",
               "request": {
@@ -2711,7 +2792,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "reports", "getEmployeePerformance"]
                 },
-                "description": "Returns employee performance totals as JSON. Sort by customersCreated, totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
+                "description": "filters.teamId includes the team leader and enabled members, subject to userId and access restrictions. Existing eligibility still applies: only active, non-deleted field-app users appear. Returns employee performance totals as JSON. Sort by customersCreated, totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
               },
               "response": []
             }

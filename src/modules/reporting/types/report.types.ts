@@ -82,6 +82,7 @@ export interface CreatedAtRangeFilter {
 
 export interface UserScopedReportFilter {
   userId?: number | string;
+  teamId?: number | string;
   createdAt?: number | string | CreatedAtRangeFilter;
   [key: string]: unknown;
 }
@@ -241,6 +242,7 @@ export interface MonthlyAttendanceReportPayload extends ReportPaginationParams {
   hostId: number;
   filter: {
     userId?: number[];
+    teamId?: number | string;
     attendanceTime?: AttendanceTimeRangeFilter | MonthlyAttendanceMonthFilter;
   };
 }
@@ -278,6 +280,7 @@ export interface GetVisitsReportPayload extends ReportPaginationParams, ReportSo
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     checkInTime?: {
@@ -302,6 +305,7 @@ export interface GetOrdersReportPayload extends ReportPaginationParams, ReportSo
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     orderTime?: {
@@ -323,6 +327,7 @@ export interface GetPaymentsReportPayload extends ReportPaginationParams, Report
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     paymentCaptureTime?: {
@@ -344,6 +349,7 @@ export interface GetFeedbacksReportPayload extends ReportPaginationParams, Repor
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     feedbackTime?: {
@@ -365,6 +371,7 @@ export interface GetImagesReportPayload extends ReportPaginationParams, ReportSo
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     capturedAt?: {

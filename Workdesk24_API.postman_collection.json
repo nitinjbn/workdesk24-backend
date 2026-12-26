@@ -1010,7 +1010,8 @@
                   "raw": "{{BASE_URL}}/api/v1/admin/reports/getAttendance",
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "reports", "getAttendance"]
-                }
+                },
+                "description": "Optional filter.teamId restricts the existing user filter to the leader and enabled members of an enabled team in the authenticated host. It intersects userId and the admin access scope; existing report eligibility rules still apply. See Workdesk24_API_v3.postman_collection.json for authenticated examples."
               }
             }
           ]

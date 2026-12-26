@@ -4,10 +4,28 @@ import type { TeamAttributes } from '../../../models/schemas/Team';
 import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class TeamRepository {
-  getAllTeams(hostId: number, userAccess: UserAccessScope) {
+  findEnabledTeam(hostId: number, teamId: number, transaction?: Transaction) {
+    return Team.findOne({
+      attributes: ['id', 'teamLeaderId'],
+      where: { id: teamId, hostId, isEnabled: 1, isDeleted: 0 },
+      raw: true,
+      transaction,
+    });
+  }
+
+  findActiveMemberIds(hostId: number, teamId: number, transaction?: Transaction) {
+    return TeamMember.findAll({
+      attributes: ['userId'],
+      where: { hostId, teamId, isEnabled: 1 },
+      raw: true,
+      transaction,
+    });
+  }
+
+  getAllTeams(hostId: number, createdByUserId: number) {
     return Team.findAll({
       attributes: ['id', 'teamName'],
-      where: applyUserAccessScope({ hostId, isEnabled: 1, isDeleted: 0 }, userAccess, 'teamLeaderId'),
+      where: { hostId, createdByUserId, isEnabled: 1, isDeleted: 0 },
       order: [['teamName', 'ASC'], ['id', 'ASC']],
       raw: true,
     });

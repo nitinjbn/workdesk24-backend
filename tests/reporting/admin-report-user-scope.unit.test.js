@@ -130,17 +130,26 @@ test('last locations scope the attendance users before loading their GPS', async
 });
 
 test('target employee selection intersects team and requested users with the trusted scope', async (t) => {
-  t.mock.method(db.TeamMember, 'findAll', async () => [{ userId: 42 }, { userId: 43 }]);
+  const team = t.mock.method(db.Team, 'findOne', async () => ({ id: 9, teamLeaderId: 44 }));
+  const members = t.mock.method(db.TeamMember, 'findAll', async () => [{ userId: 42 }, { userId: 43 }]);
   const users = t.mock.method(db.User, 'findAll', async () => []);
   const repository = new TargetRepository();
-  await repository.findReportUsers(7, [42, 44], 9, {}, leader);
+  const transaction = {};
+  await repository.findReportUsers(7, [42, 44], 9, transaction, leader);
   const where = users.mock.calls[0].arguments[0].where;
-  assert.deepEqual(where[Op.and][0].id[Op.in], [42]);
+  assert.deepEqual(where[Op.and][0].id[Op.in], [42, 44]);
   assertScoped(where, [42], 'id');
+  assert.equal(users.mock.calls[0].arguments[0].transaction, transaction);
+  assert.equal(team.mock.calls[0].arguments[0].transaction, transaction);
+  assert.equal(members.mock.calls[0].arguments[0].transaction, transaction);
+  await repository.findReportUsers(7, [44], 9, transaction, { allowedUserIds: [44] });
+  const leaderWhere = users.mock.calls[1].arguments[0].where;
+  assert.deepEqual(leaderWhere[Op.and][0].id[Op.in], [44]);
+  assertScoped(leaderWhere, [44], 'id');
   await repository.findReportUsers(7, undefined, undefined, {}, empty);
-  assertScoped(users.mock.calls[1].arguments[0].where, [], 'id');
+  assertScoped(users.mock.calls[2].arguments[0].where, [], 'id');
   await repository.findReportUsers(7, [], 9, {}, leader);
-  assert.equal(users.mock.calls.length, 2);
+  assert.equal(users.mock.calls.length, 3);
 });
 
 test('raw aggregate and employee queries restrict scope before producing results', async (t) => {
@@ -173,10 +182,10 @@ test('raw aggregate and employee queries restrict scope before producing results
   assert.deepEqual(await trend.getActivityTrendReport({ hostId: 7, fromDateUnix: 1, tillDateUnix: 200, userAccess: empty }), []);
   assert.equal(queries, before);
   const employees = new EmployeePerformanceReportRepository();
-  assert.deepEqual((await employees.getEmployees(7, undefined, undefined, leader)).map((row) => row.id), [42]);
-  assert.deepEqual(await employees.getEmployees(7, undefined, 43, leader), []);
-  assert.deepEqual(await employees.getEmployees(7, undefined, undefined, empty), []);
-  assert.deepEqual((await employees.getEmployees(7, undefined, undefined, admin)).map((row) => row.id), [42, 43]);
+  assert.deepEqual((await employees.getEmployees(7, undefined, leader)).map((row) => row.id), [42]);
+  assert.deepEqual(await employees.getEmployees(7, 43, leader), []);
+  assert.deepEqual(await employees.getEmployees(7, undefined, empty), []);
+  assert.deepEqual((await employees.getEmployees(7, undefined, admin)).map((row) => row.id), [42, 43]);
 });
 
 test('GPS reports reject users outside the scope before database access', async () => {

@@ -39,6 +39,9 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
     const teamLeaderMigration = require('../../src/migrations/20261223100000-add-team-leader-to-wd-teams');
     await teamLeaderMigration.up(qi);
     await teamLeaderMigration.up(qi);
+    const teamCreatorMigration = require('../../src/migrations/20261225095000-add-created-by-to-wd-teams');
+    await teamCreatorMigration.up(qi);
+    await teamCreatorMigration.up(qi);
 
     process.env.NODE_ENV = 'test';
     process.env.DB_HOST = '127.0.0.1';
@@ -325,26 +328,27 @@ test('isolated MySQL verifies team migration, persistence, uniqueness, ownership
       assert.deepEqual((await service.detail({ ...scope, teamId: replacement.id })).team.members.map((member) => Number(member.userId)), [22]);
     });
 
-    await t.test('getAllTeams returns enabled, non-deleted host teams without pagination', async () => {
+    await t.test('getAllTeams returns enabled host teams created by the user without pagination', async () => {
       const createdAt = Math.floor(Date.now() / 1000);
       await Team.bulkCreate([
         ...Array.from({ length: 103 }, (_, index) => ({
           hostId: 7, teamName: `Selector ${String(102 - index).padStart(3, '0')}`,
-          isEnabled: index === 0 ? 0 : 1, isDeleted: 0, createdAt,
+          isEnabled: index === 0 ? 0 : 1, isDeleted: 0, createdByUserId: 21, teamLeaderId: 22, createdAt,
         })),
-        { hostId: 7, teamName: 'Selector Deleted', isEnabled: 1, isDeleted: 1, createdAt },
-        { hostId: 8, teamName: 'Selector Foreign', isEnabled: 1, isDeleted: 0, createdAt },
+        { hostId: 7, teamName: 'Selector Deleted', isEnabled: 1, isDeleted: 1, createdByUserId: 21, createdAt },
+        { hostId: 8, teamName: 'Selector Foreign', isEnabled: 1, isDeleted: 0, createdByUserId: 21, createdAt },
+        { hostId: 7, teamName: 'Selector Other Creator', isEnabled: 1, isDeleted: 0, createdByUserId: 22, teamLeaderId: 21, createdAt },
+        { hostId: 7, teamName: 'Selector No Creator', isEnabled: 1, isDeleted: 0, createdAt },
       ]);
-      const teams = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: null }, page: 1, limit: 1 });
+      const teams = await service.getAllTeams({ ...scope, createdByUserId: 21, page: 1, limit: 1 });
       const selectorTeams = teams.filter((team) => team.teamName.startsWith('Selector '));
       assert.equal(selectorTeams.length, 102);
       assert.equal(selectorTeams[0].teamName, 'Selector 000');
       assert.equal(selectorTeams.at(-1).teamName, 'Selector 101');
       assert.ok(selectorTeams.every((team) => Object.keys(team).sort().join(',') === 'teamId,teamName'));
-      const scoped = await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [21] } });
-      assert.ok(scoped.length > 0);
-      assert.ok(!scoped.some((team) => team.teamName.startsWith('Selector ')));
-      assert.deepEqual(await service.getAllTeams({ ...scope, userAccess: { allowedUserIds: [] } }), []);
+      const otherCreator = await service.getAllTeams({ ...scope, createdByUserId: 22 });
+      assert.deepEqual(otherCreator.filter((team) => team.teamName.startsWith('Selector ')).map((team) => team.teamName), ['Selector Other Creator']);
+      assert.deepEqual(await service.getAllTeams({ ...scope, createdByUserId: 24 }), []);
     });
   } finally {
     if (db) await db.close();

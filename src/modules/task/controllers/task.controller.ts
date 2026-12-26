@@ -125,7 +125,11 @@ export class TaskController {
 
   getTasks = (req: AuthRequest, res: Response, next: NextFunction): Promise<void> =>
     this.respond(
-      () => taskService.listTasks({ ...req.body, ...identity(req, this.apiScope), filters: req.body.filters || req.body }),
+      () => taskService.listTasks({
+        ...req.body, ...identity(req, this.apiScope),
+        filters: req.body.filters || req.body,
+        teamFilterEnabled: this.apiScope === 'admin',
+      }),
       res,
       next,
       'Tasks retrieved successfully'

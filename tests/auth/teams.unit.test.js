@@ -83,10 +83,10 @@ function harness() {
       const row = teams.get(teamId);
       return row && row.hostId === hostId && !row.isDeleted ? buildTeam(row) : null;
     },
-    async getAllTeams(hostId, userAccess) {
+    async getAllTeams(hostId, createdByUserId) {
       return [...teams.values()].filter((row) =>
         row.hostId === hostId && row.isEnabled === 1 && !row.isDeleted &&
-        (userAccess.allowedUserIds === null || userAccess.allowedUserIds.includes(row.teamLeaderId)))
+        row.createdByUserId === createdByUserId)
         .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.id - b.id);
     },
     async list(hostId, page, limit, search, userId, createdByUserId) {
@@ -572,60 +572,66 @@ test('team list rejects malformed filters and non-numeric or unsafe user IDs', a
   }
 });
 
-test('getAllTeams returns every enabled, non-deleted host team in name order without extra fields', async () => {
+test('getAllTeams returns enabled teams created by the authenticated user without pagination', async () => {
   const h = harness();
   for (let id = 1; id <= 105; id += 1) {
     h.teams.set(id, {
       id, hostId: 7, teamName: `Team ${String(106 - id).padStart(3, '0')}`,
-      isEnabled: id === 1 ? 0 : 1, isDeleted: 0,
+      isEnabled: id === 1 ? 0 : 1, isDeleted: 0, createdByUserId: 21,
     });
   }
-  h.teams.set(106, { id: 106, hostId: 7, teamName: 'Deleted', isEnabled: 1, isDeleted: 1 });
-  h.teams.set(107, { id: 107, hostId: 8, teamName: 'Foreign', isEnabled: 1, isDeleted: 0 });
+  h.teams.set(106, { id: 106, hostId: 7, teamName: 'Deleted', isEnabled: 1, isDeleted: 1, createdByUserId: 21 });
+  h.teams.set(107, { id: 107, hostId: 8, teamName: 'Foreign', isEnabled: 1, isDeleted: 0, createdByUserId: 21 });
   const result = await h.service.getAllTeams({
-    ...admin, userAccess: { allowedUserIds: null }, page: 1, limit: 1, search: 'missing', filters: { userId: 999 },
+    ...admin, page: 1, limit: 1, search: 'missing', filters: { userId: 999 },
   });
   assert.equal(result.length, 104);
   assert.deepEqual(result[0], { teamId: 105, teamName: 'Team 001' });
   assert.deepEqual(result.at(-1), { teamId: 2, teamName: 'Team 104' });
-  assert.deepEqual(await h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, hostId: 9 }), []);
-  await assert.rejects(h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, isAdmin: false }), { statusCode: 403 });
-  await assert.rejects(h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: null }, hostId: 0 }), { statusCode: 401 });
-});
-
-test('getAllTeams limits results to the supplied leader ID', async () => {
-  const h = harness();
-  for (const [id, hostId, teamLeaderId, isEnabled, isDeleted] of [
-    [1, 7, 22, 1, 0], [2, 7, 25, 1, 0], [3, 7, 26, 1, 0],
-    [4, 7, null, 1, 0], [5, 7, 25, 0, 0], [6, 7, 25, 1, 1], [7, 8, 25, 1, 0],
-  ]) {
-    h.teams.set(id, { id, hostId, teamLeaderId, isEnabled, isDeleted, teamName: `Team ${id}` });
+  assert.deepEqual(await h.service.getAllTeams({ ...admin, hostId: 9 }), []);
+  await assert.rejects(h.service.getAllTeams({ ...admin, isAdmin: false }), { statusCode: 403 });
+  await assert.rejects(h.service.getAllTeams({ ...admin, hostId: 0 }), { statusCode: 401 });
+  for (const id of [undefined, 0, -1, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(h.service.getAllTeams({ ...admin, createdByUserId: id }), { code: 'AUTH_REQUIRED', statusCode: 401 });
   }
-  assert.deepEqual(await h.service.getAllTeams({
-    ...admin, userAccess: { allowedUserIds: [25] },
-  }), [{ teamId: 2, teamName: 'Team 2' }]);
-  assert.deepEqual(await h.service.getAllTeams({ ...admin, userAccess: { allowedUserIds: [99] } }), []);
 });
 
-test('getAllTeams controller scopes leaders to their own authenticated ID', async (t) => {
+test('getAllTeams filters by creator, not leader, and excludes teams without a creator', async () => {
+  const h = harness();
+  for (const [id, hostId, createdByUserId, teamLeaderId, isEnabled, isDeleted] of [
+    [1, 7, 21, 22, 1, 0], [2, 7, 25, 21, 1, 0], [3, 7, 21, null, 1, 0],
+    [4, 7, null, 21, 1, 0], [5, 7, 21, 25, 0, 0], [6, 7, 21, 25, 1, 1], [7, 8, 21, 25, 1, 0],
+  ]) {
+    h.teams.set(id, { id, hostId, createdByUserId, teamLeaderId, isEnabled, isDeleted, teamName: `Team ${id}` });
+  }
+  assert.deepEqual(await h.service.getAllTeams(admin), [
+    { teamId: 1, teamName: 'Team 1' }, { teamId: 3, teamName: 'Team 3' },
+  ]);
+  assert.deepEqual(await h.service.getAllTeams({ ...admin, createdByUserId: 25 }), [
+    { teamId: 2, teamName: 'Team 2' },
+  ]);
+  assert.deepEqual(await h.service.getAllTeams({ ...admin, createdByUserId: 99 }), []);
+});
+
+test('getAllTeams controller uses the authenticated creator for leaders, admins and support', async (t) => {
   const controller = new TeamController();
   t.mock.method(teamService, 'getAllTeams', async (payload) => payload);
   const response = { json(body) { this.body = body; } };
   const request = {
     user: { id: 22, hostId: 7, isAdminUser: 0, isTeamLeader: 1 },
     context: { allowedUsers: [25, 26], isAdminUser: false, isTeamLeader: true },
-    body: { userId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true },
+    body: { userId: 25, createdByUserId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true },
   };
   await controller.getAllTeams(request, response, (error) => assert.ifError(error));
-  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+  assert.equal(response.body.data.createdByUserId, 22);
 
   request.context.allowedUsers = [];
   await controller.getAllTeams(request, response, (error) => assert.ifError(error));
-  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+  assert.equal(response.body.data.createdByUserId, 22);
 
   request.user.id = '22';
   await controller.getAllTeams(request, response, (error) => assert.ifError(error));
-  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: [22] });
+  assert.equal(response.body.data.createdByUserId, 22);
 
   for (const id of [undefined, 0, '9007199254740993']) {
     request.user.id = id;
@@ -638,14 +644,24 @@ test('getAllTeams controller scopes leaders to their own authenticated ID', asyn
   request.user.isAdminUser = 1;
   request.context.isAdminUser = true;
   await controller.getAllTeams(request, response, (error) => assert.ifError(error));
-  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: null });
+  assert.equal(response.body.data.createdByUserId, 22);
 
+  request.user.id = undefined;
+  let adminError;
+  await controller.getAllTeams(request, response, (value) => { adminError = value; });
+  assert.equal(adminError.statusCode, 401);
+
+  request.user.id = 22;
   request.user.isAdminUser = 0;
   request.user.isSuperAdmin = 1;
   request.context.isAdminUser = false;
   request.authContext = { isSupportSession: true };
   await controller.getAllTeams(request, response, (error) => assert.ifError(error));
-  assert.deepEqual(response.body.data.userAccess, { allowedUserIds: null });
+  assert.equal(response.body.data.createdByUserId, 22);
+  request.user.id = undefined;
+  let supportError;
+  await controller.getAllTeams(request, response, (value) => { supportError = value; });
+  assert.equal(supportError.statusCode, 401);
 });
 
 test('hierarchy returns nested reporting users with host, access, and cycle boundaries', async () => {
@@ -1240,21 +1256,13 @@ test('repository lookups and joins enforce host scope and mutations take transac
   t.mock.method(Team, 'findAll', async (options) => {
     assert.deepEqual(options, {
       attributes: ['id', 'teamName'],
-      where: { hostId: 7, isEnabled: 1, isDeleted: 0 },
+      where: { hostId: 7, createdByUserId: 25, isEnabled: 1, isDeleted: 0 },
       order: [['teamName', 'ASC'], ['id', 'ASC']],
       raw: true,
     });
     return [];
   });
-  await repository.getAllTeams(7, { allowedUserIds: null });
-  Team.findAll.mock.restore();
-  t.mock.method(Team, 'findAll', async (options) => {
-    assert.deepEqual(options.where, {
-      [Op.and]: [{ hostId: 7, isEnabled: 1, isDeleted: 0 }, { teamLeaderId: { [Op.in]: [25, 26] } }],
-    });
-    return [];
-  });
-  await repository.getAllTeams(7, { allowedUserIds: [25, 26] });
+  await repository.getAllTeams(7, 25);
   t.mock.method(Team, 'findOne', async (options) => {
     assert.deepEqual(options.where, { id: 12, hostId: 7, isDeleted: 0 });
     assert.equal(options.lock, 'UPDATE');
@@ -1456,11 +1464,12 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
     { teamId: withMembers.body.data.team.id, teamName: 'Another' },
     { teamId, teamName: 'Callers' },
   ]);
-  await t.test('getAllTeams uses trusted leader scope and preserves unrestricted admin access', async () => {
-    h.teams.get(teamId).teamLeaderId = 25;
+  await t.test('getAllTeams uses the trusted creator for leaders and administrators', async () => {
+    h.teams.get(teamId).createdByUserId = 25;
+    h.teams.get(withMembers.body.data.team.id).teamLeaderId = 25;
     try {
       const leaderTeams = await post('getAllTeams', {
-        hostId: 999, userId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true,
+        hostId: 999, userId: 25, createdByUserId: 25, teamLeaderId: 25, allowedUsers: [25], isAdminUser: true,
       }, { authorization: 'leader' });
       assert.equal(leaderTeams.status, 200);
       assert.deepEqual(leaderTeams.body.data, [{ teamId: withMembers.body.data.team.id, teamName: 'Another' }]);
@@ -1468,10 +1477,13 @@ test('team HTTP endpoints use existing admin authorization/CSRF and standard res
       assert.equal((await post('getAllTeams', {}, { authorization: 'no-context' })).status, 500);
       assert.deepEqual((await post('getAllTeams', {}, { authorization: 'leader-admin' })).body.data, [
         { teamId: withMembers.body.data.team.id, teamName: 'Another' },
-        { teamId, teamName: 'Callers' },
+      ]);
+      assert.deepEqual((await post('getAllTeams', {}, { authorization: 'admin' })).body.data, [
+        { teamId: withMembers.body.data.team.id, teamName: 'Another' },
       ]);
     } finally {
-      h.teams.get(teamId).teamLeaderId = 22;
+      h.teams.get(teamId).createdByUserId = 22;
+      h.teams.get(withMembers.body.data.team.id).teamLeaderId = 22;
     }
   });
   assert.equal((await post('getAllTeams', {}, { authorization: '' })).status, 401);

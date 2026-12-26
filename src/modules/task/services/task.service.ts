@@ -18,6 +18,7 @@ import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/u
 import { DateTimeFormatUtil, formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { taskCategoryId } from './task-category.service';
 import taskTagRepository, { TaskTagRepository } from '../repositories/task-tag.repository';
+import { resolveTeamFilter } from '../../auth/services/team-filter.service';
 
 type TaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
@@ -45,6 +46,7 @@ interface TaskCommentPayload {
 interface TaskListPayload {
   hostId: number; userId: number; isAdmin: boolean; filters?: Record<string, unknown>;
   userAccess?: UserAccessScope;
+  teamFilterEnabled?: boolean;
   page?: number; limit?: number; sortBy?: string; sortOrder?: string;
 }
 
@@ -496,11 +498,14 @@ export class TaskService {
       throw taskError('INVALID_TIME_ZONE', 'Host timezone must be a valid IANA timezone', 500);
     }
     const normalizedFilters = this.normalizeTaskFilters(filters, bounds, dateTimeSettings);
+    const userAccess = payload.teamFilterEnabled
+      ? await resolveTeamFilter(payload.hostId, filters.teamId, payload.userAccess)
+      : payload.userAccess;
     const result = await this.repository.listTasks({
       hostId: payload.hostId,
       userId: payload.userId,
       isAdmin: payload.isAdmin,
-      ...(payload.userAccess ? { userAccess: payload.userAccess } : {}),
+      ...(userAccess ? { userAccess } : {}),
       filters: normalizedFilters,
       page,
       limit,

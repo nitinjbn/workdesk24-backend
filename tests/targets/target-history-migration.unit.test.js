@@ -6,6 +6,7 @@ const { DatabaseSync } = require('node:sqlite');
 const moment = require('moment-timezone');
 const { QueryTypes } = require('sequelize');
 const migration = require('../../src/migrations/20261221170000-add-employee-target-history');
+const creatorMigration = require('../../src/migrations/20261226090000-rename-target-creator');
 const { EmployeeTargetRevision, EmployeeTargetAssignment, EmployeeTarget } = require('../../src/models');
 
 function harness(t) {
@@ -72,6 +73,7 @@ function harness(t) {
       return Object.fromEntries(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => [row.name, row]));
     },
     async addColumn(table, column) { db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`); },
+    async renameColumn(table, from, to) { db.exec(`ALTER TABLE ${table} RENAME COLUMN ${from} TO ${to}`); },
     async showIndex(table) { return db.prepare(`PRAGMA index_list(${table})`).all().map((row) => ({ name: row.name })); },
     async addIndex(table, fields, options) {
       db.exec(`CREATE ${options.unique ? 'UNIQUE' : ''} INDEX ${options.name} ON ${table} (${fields.join(',')})`);
@@ -107,6 +109,35 @@ test('migration backfills non-deleted target revisions and preserves unknown ass
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wd_employee_target_revisions').get().count, 2);
   assert.equal(db.prepare('SELECT totalOrders FROM wd_employee_target_revisions WHERE targetId = 1').get().totalOrders, 1);
   assert.deepEqual(db.prepare('SELECT * FROM wd_employee_target_assignments ORDER BY id').all(), assignments);
+});
+
+test('creator migration preserves data, resumes after interruption, and supports history backfill and rollback', async (t) => {
+  const { db, qi } = harness(t);
+  const start = moment.tz('2026-03-08', 'America/New_York').unix();
+  const insert = db.prepare('INSERT INTO wd_employee_targets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  insert.run(1, 7, 'DAILY', start, null, 'America/New_York', 1, 2, 3, 4, 8, 10, null, 0);
+  await migration.up(qi);
+  const addIndex = qi.addIndex;
+  let interrupted = false;
+  t.mock.method(qi, 'addIndex', async (...args) => {
+    if (!interrupted) {
+      interrupted = true;
+      throw new Error('interrupted creator index');
+    }
+    return addIndex(...args);
+  });
+  await assert.rejects(creatorMigration.up(qi), /interrupted creator index/);
+  await creatorMigration.up(qi);
+  await creatorMigration.up(qi);
+  assert.equal(db.prepare('SELECT createdByUserId FROM wd_employee_targets WHERE id = 1').get().createdByUserId, 8);
+  assert.ok((await qi.showIndex('wd_employee_targets')).some((index) => index.name === 'idx_employee_targets_host_creator'));
+  insert.run(2, 7, 'DAILY', start, null, 'America/New_York', 1, 2, 3, 4, 9, 10, null, 0);
+  await migration.up(qi);
+  assert.equal(db.prepare('SELECT createdBy FROM wd_employee_target_revisions WHERE targetId = 2').get().createdBy, 9);
+  await creatorMigration.down(qi);
+  await creatorMigration.down(qi);
+  assert.equal(db.prepare('SELECT createdBy FROM wd_employee_targets WHERE id = 1').get().createdBy, 8);
+  assert.equal((await qi.showIndex('wd_employee_targets')).some((index) => index.name === 'idx_employee_targets_host_creator'), false);
 });
 
 test('migration validates stored local period boundaries before DDL', async (t) => {

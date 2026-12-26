@@ -38,18 +38,16 @@ export class TeamController {
         const isSupportAdmin = req.authContext?.isSupportSession === true &&
           Number(req.user?.isSuperAdmin) === 1;
         const userId = Number(req.user?.id);
-        if (userAccess.allowedUserIds !== null && !isSupportAdmin &&
+        if ((action === 'getAllTeams' || (userAccess.allowedUserIds !== null && !isSupportAdmin)) &&
           (!Number.isSafeInteger(userId) || userId <= 0)) {
           throw createConfiguredError('AUTH_REQUIRED', 'Valid authenticated user is required', 401, 'AUTH_REQUIRED');
         }
         const allowedUserIds = userAccess.allowedUserIds === null || isSupportAdmin
           ? null
-          : action === 'hierarchy'
-            ? [...new Set([userId, ...userAccess.allowedUserIds])]
-            : [userId];
+          : [...new Set([userId, ...userAccess.allowedUserIds])];
         data = action === 'hierarchy'
           ? await teamService.hierarchy({ ...payload, userAccess: { allowedUserIds } })
-          : await teamService.getAllTeams({ ...payload, userAccess: { allowedUserIds } });
+          : await teamService.getAllTeams(payload);
       } else {
         data = await teamService[action](payload);
       }

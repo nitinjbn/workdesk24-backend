@@ -322,9 +322,12 @@ export class TeamService {
     }
   }
 
-  async getAllTeams(payload: TeamScope & { userAccess: UserAccessScope }) {
+  async getAllTeams(payload: TeamScope & { createdByUserId: number }) {
     this.requireScope(payload);
-    const teams = await this.repository.getAllTeams(payload.hostId, payload.userAccess);
+    if (!Number.isSafeInteger(payload.createdByUserId) || payload.createdByUserId <= 0) {
+      throw teamError('AUTH_REQUIRED', 'Valid authenticated user is required', 401);
+    }
+    const teams = await this.repository.getAllTeams(payload.hostId, payload.createdByUserId);
     return teams.map(({ id, teamName }) => ({ teamId: id, teamName }));
   }
 

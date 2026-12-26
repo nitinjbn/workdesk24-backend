@@ -35,6 +35,7 @@ import { GpsHistory, Attendance, User } from '../../../models/schemas';
 import baseReportHelper from '../helpers/base-report.helper';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { isUserInAccessScope } from '../../../shared/utils/user-access-scope.util';
+import { resolveTeamFilter } from '../../auth/services/team-filter.service';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { CONFIG } from '../../../config/constants';
@@ -209,6 +210,9 @@ export class ReportService {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
     const filter = this.normalizeAttendanceFilter(payload);
     const hostId = this.resolveRequiredHostId(payload.hostId, scope.hostId);
+    const userAccess = scope.requestUserId === undefined
+      ? await resolveTeamFilter(hostId, filter.teamId, scope.userAccess)
+      : scope.userAccess;
     const userId = this.resolveEffectiveUserId(filter, scope);
     const enforceActiveUsersOnly = userId === undefined;
     const sorting = this.normalizeCommonSorting(payload);
@@ -220,7 +224,7 @@ export class ReportService {
       limit,
       filter,
       userId,
-      userAccess: scope.userAccess,
+      userAccess,
       enforceActiveUsersOnly,
       sortBy: sorting.sortBy,
       sortOrder: sorting.sortOrder,
@@ -322,6 +326,7 @@ export class ReportService {
     const report = await visitsReportRepository.getVisitsReport({
       hostId,
       userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -352,6 +357,7 @@ export class ReportService {
     const report = await ordersReportRepository.getOrdersReport({
       hostId,
       userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -382,6 +388,7 @@ export class ReportService {
     const report = await paymentsReportRepository.getPaymentsReport({
       hostId,
       userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -411,6 +418,7 @@ export class ReportService {
     const report = await feedbacksReportRepository.getFeedbacksReport({
       hostId,
       userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -441,6 +449,7 @@ export class ReportService {
     const report = await imagesReportRepository.getImagesReport({
       hostId,
       userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -474,7 +483,7 @@ export class ReportService {
 
     const report = await activityLogsReportRepository.getAllActivitiesReport({
       hostId,
-      userAccess: scope?.userAccess,
+      userAccess: await resolveTeamFilter(hostId, filter?.teamId, scope?.userAccess),
       page,
       limit,
       filter,
@@ -524,7 +533,7 @@ export class ReportService {
 
     const report = await gpsHistoryReportRepository.getLastLocationsReport({
       hostId,
-      userAccess: scope?.userAccess,
+      userAccess: await resolveTeamFilter(hostId, filter?.teamId, scope?.userAccess),
       filter: {
         ...filter,
         createdAt: {
@@ -688,15 +697,10 @@ export class ReportService {
 
     const teamId = this.normalizeOptionalPositiveInteger(payload.filters.teamId, 'filters.teamId');
     const userId = this.normalizeOptionalPositiveInteger(payload.filters.userId, 'filters.userId');
-    if (teamId !== undefined && !(await employeePerformanceReportRepository.teamExists(hostId, teamId))) {
-      throw createConfiguredError('TEAM_NOT_FOUND', 'Team not found', 404, 'TEAM_NOT_FOUND');
-    }
-
     const employeeRows = await employeePerformanceReportRepository.getEmployees(
       hostId,
-      teamId,
       userId,
-      scope.userAccess
+      await resolveTeamFilter(hostId, teamId, scope.userAccess)
     );
     const userIds = employeeRows.map((employee) => Number(employee.id));
     const [activityRows, customerRows] = await Promise.all([
@@ -867,7 +871,7 @@ export class ReportService {
         },
       },
       timeZone,
-      scope?.userAccess
+      await resolveTeamFilter(hostId, filter.teamId, scope?.userAccess)
     );
     const attendanceByUserAndDate = new Map<string, string>();
     report.attendance.forEach((record) => {

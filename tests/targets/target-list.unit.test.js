@@ -29,14 +29,14 @@ function setup(t, settings = async () => ({
       id INTEGER, hostId INTEGER, name TEXT, targetPeriod TEXT, applicableToAllUsers INTEGER,
       startDate INTEGER, endDate INTEGER, startMonth INTEGER, endMonth INTEGER, timeZone TEXT,
       totalOrders REAL, totalOrderAmount REAL, totalVisits REAL, totalNewCustomers REAL,
-      createdAt INTEGER, updatedAt INTEGER, isDeleted INTEGER
+      createdAt INTEGER, updatedAt INTEGER, isDeleted INTEGER, createdByUserId INTEGER DEFAULT 8
     );
     CREATE TABLE wd_employee_target_assignments (
       id INTEGER, hostId INTEGER, targetId INTEGER, userId INTEGER, isDeleted INTEGER,
       effectiveFrom INTEGER DEFAULT 0, effectiveTo INTEGER DEFAULT NULL
     );
   `);
-  const insert = db.prepare('INSERT INTO wd_employee_targets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 2, 3, 4, 1704067200, NULL, ?)');
+  const insert = db.prepare('INSERT INTO wd_employee_targets (id, hostId, name, targetPeriod, applicableToAllUsers, startDate, endDate, startMonth, endMonth, timeZone, totalOrders, totalOrderAmount, totalVisits, totalNewCustomers, createdAt, updatedAt, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 2, 3, 4, 1704067200, NULL, ?)');
   insert.run(1, 7, 'Daily all', 'DAILY', 1, epoch('2026-12-01'), null, null, null, 'Asia/Kolkata', 0);
   insert.run(2, 7, 'Daily Alice', 'DAILY', 0, epoch('2026-12-05'), epoch('2026-12-10'), null, null, 'Asia/Kolkata', 0);
   insert.run(3, 7, 'Daily Bob', 'DAILY', 0, epoch('2026-12-11'), epoch('2026-12-15'), null, null, 'Asia/Kolkata', 0);
@@ -78,6 +78,21 @@ test('lists daily, monthly, or both with case-insensitive name search and host/d
   assert.deepEqual(ids(await service.list(actor, { filters: { targetPeriod: 'MONTHLY' } })), [7, 4]);
   assert.deepEqual(ids(await service.list(actor, { hostId: 9 })), [8, 7, 4, 3, 2, 1]);
   assert.deepEqual(ids(await service.list(actor, { filters: { search: 'ALICE' } })), [4, 2]);
+});
+
+test('list scopes rows, counts and timezone lookup to the authenticated creator', async (t) => {
+  const { service, db } = setup(t);
+  db.exec("UPDATE wd_employee_targets SET createdByUserId = 9, timeZone = 'Invalid/Zone' WHERE id = 3");
+  const first = await service.list(actor, {
+    createdByUserId: 9, page: 1, limit: 2,
+    filters: { startDate: '2026-12-01', createdByUserId: 9 },
+  });
+  assert.deepEqual(ids(first), [8, 7]);
+  assert.deepEqual(first.pagination, { page: 1, limit: 2, total: 5, totalPages: 3 });
+  db.exec("UPDATE wd_employee_targets SET timeZone = 'Asia/Kolkata' WHERE id = 3");
+  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {})), [3]);
+  assert.deepEqual(ids(await service.list({ hostId: 7, id: 9 }, {}, leaderScope)), []);
+  await assert.rejects(service.list({ hostId: 7, id: 0 }, {}), { code: 'AUTH_REQUIRED', statusCode: 401 });
 });
 
 test('employee filter includes dynamic and explicit targets but excludes other and deleted assignments', async (t) => {
@@ -261,7 +276,7 @@ test('invalid inputs are rejected before database access', async (t) => {
 test('controller uses authenticated identity and support read-only access is permitted', async (t) => {
   const list = t.mock.method(targetService, 'list', async () => ({ targets: [], pagination: {} }));
   const res = { json(body) { this.body = body; return this; } };
-  const body = { hostId: 9, allowedUsers: [43], isAdminUser: true };
+  const body = { hostId: 9, createdByUserId: 9, allowedUsers: [43], isAdminUser: true };
   await controller.list({
     user: { hostId: '7', id: '8' }, body,
     context: { isAdminUser: false, isTeamLeader: true, allowedUsers: [42] },

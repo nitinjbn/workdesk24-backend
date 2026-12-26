@@ -5,9 +5,13 @@ const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
 const { TargetService } = require('../../src/modules/targets/services/target.service');
 const { TargetRepository } = require('../../src/modules/targets/repositories/target.repository');
+const targetController = require('../../src/modules/targets/controllers/target.controller').default;
+const targetService = require('../../src/modules/targets/services/target.service').default;
 const { EmployeeTarget, EmployeeTargetRevision, EmployeeTargetAssignment, UserDailySummary } = require('../../src/models');
 const { Op } = require('sequelize');
 const { formatDateTimeFieldsBySettings } = require('../../src/shared/utils/date-time-format.util');
+const teamRepository = require('../../src/modules/auth/repositories/team.repository').default;
+const { User } = require('../../src/models');
 
 const actor = { hostId: 7, id: 8 };
 const settings = async () => ({
@@ -44,10 +48,12 @@ function fixture(overrides = {}) {
     findReportUsers: async (_hostId, userIds, _teamId, _transaction, scope) =>
       users.filter((user) => (!userIds || userIds.includes(Number(user.id))) &&
         (scope.allowedUserIds === null || scope.allowedUserIds.includes(Number(user.id)))),
-    findReportTargets: async (_hostId, period, start, end) => targets.filter((target) => {
+    findReportTargets: async (hostId, createdByUserId, period, start, end) => targets.filter((target) => {
       const from = period === 'DAILY' ? target.startDate : target.startMonth;
       const to = period === 'DAILY' ? target.endDate : target.endMonth;
-      return !target.isDeleted && (!target.targetPeriod || target.targetPeriod === period) &&
+      const creator = Object.hasOwn(target, 'createdByUserId') ? target.createdByUserId : 8;
+      return (target.hostId ?? 7) === hostId && creator === createdByUserId &&
+        !target.isDeleted && (!target.targetPeriod || target.targetPeriod === period) &&
         from != null && from < end && (to == null || to >= start);
     }),
     findReportRevisions: async (_hostId, ids, start, end) => revisions.filter((row) =>
@@ -67,6 +73,112 @@ function fixture(overrides = {}) {
   }
   return service;
 }
+
+test('all four reports include only targets created by the authenticated user', async () => {
+  const date = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
+  const targets = [
+    ['DAILY', 8, 10, true, 7],
+    ['DAILY', 9, 70, true, 7],
+    ['DAILY', 8, 3, false, 7],
+    ['DAILY', 8, 900, true, 9],
+    ['DAILY', null, 900, true, 7],
+    ['MONTHLY', 8, 20, true, 7],
+    ['MONTHLY', 9, 50, true, 7],
+    ['MONTHLY', 8, 5, false, 7],
+    ['MONTHLY', 8, 900, true, 9],
+    ['MONTHLY', null, 900, true, 7],
+  ].map(([targetPeriod, createdByUserId, totalOrders, applicableToAllUsers, hostId], index) => ({
+    id: index + 1, hostId, targetPeriod, createdByUserId, totalOrders, applicableToAllUsers,
+    startDate: targetPeriod === 'DAILY' ? date : null,
+    startMonth: targetPeriod === 'MONTHLY' ? date : null,
+    endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
+    totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0,
+  }));
+  const service = fixture({
+    targets,
+    assignments: [{ targetId: 3, userId: 47 }, { targetId: 8, userId: 47 }],
+    summaries: [{ userId: 47, reportDate: date, totalOrders: 4 }],
+  });
+  const scope = { allowedUserIds: [47] };
+  for (const [method, filters, dataField, ownTotal, otherTotal] of [
+    ['dailyReport', { reportDate: '2025-01-01', teamId: 2 }, 'employees', 13, 70],
+    ['dailyHistory', { userId: 47, startDate: '2025-01-01', endDate: '2025-01-01', teamId: 2 }, 'dailyData', 13, 70],
+    ['monthlyReport', { reportMonth: '2025-01', teamId: 2 }, 'employees', 25, 50],
+    ['monthlyHistory', { userId: 47, startMonth: '2025-01', endMonth: '2025-01', teamId: 2 }, 'monthlyData', 25, 50],
+  ]) {
+    const body = { filters, createdByUserId: 9 };
+    const own = await service[method](actor, body, scope);
+    assert.equal(own[dataField].length, 1, method);
+    assert.equal(own[dataField][0].targets.totalOrders.target, ownTotal, method);
+    assert.equal(own[dataField][0].targets.totalOrders.achieved, 4, method);
+    const ownChart = dataField === 'employees' ? own.charts.totalOrders : own.charts.totalOrders.data[0];
+    assert.equal(ownChart.target, ownTotal, method);
+    assert.equal(ownChart.achieved, 4, method);
+    const other = await service[method]({ hostId: 7, id: 9 }, body, scope);
+    assert.equal(other[dataField][0].targets.totalOrders.target, otherTotal, method);
+    const empty = await service[method]({ hostId: 7, id: 10 }, body, scope);
+    assert.deepEqual(empty[dataField], [], method);
+    assert.equal(empty.pagination.total, 0, method);
+  }
+});
+
+test('all four report controllers use the authenticated creator, not body IDs', async (t) => {
+  const body = { createdByUserId: 99, hostId: 99, filters: { createdByUserId: 99 } };
+  for (const method of ['dailyReport', 'dailyHistory', 'monthlyReport', 'monthlyHistory']) {
+    const call = t.mock.method(targetService, method, async () => ({}));
+    for (const [id, isAdminUser, authContext] of [
+      [8, true, undefined],
+      [9, false, undefined],
+      [10, true, { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' }],
+    ]) {
+      const req = {
+        user: { hostId: 7, id }, context: { isAdminUser, allowedUsers: [47] },
+        authContext, body,
+      };
+      await targetController[method](req, { json() {} }, assert.ifError);
+      assert.deepEqual(call.mock.calls.at(-1).arguments[0], { hostId: 7, id });
+    }
+  }
+});
+
+test('all four target reports include an eligible team leader within the user access scope', async (t) => {
+  const date = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
+  const targets = ['DAILY', 'MONTHLY'].map((targetPeriod, index) => ({
+    id: index + 1, targetPeriod, applicableToAllUsers: true,
+    startDate: targetPeriod === 'DAILY' ? date : null,
+    startMonth: targetPeriod === 'MONTHLY' ? date : null,
+    endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
+    totalOrders: 10, totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0,
+  }));
+  const service = fixture({ targets });
+  const repository = new TargetRepository();
+  service.repo.findReportUsers = repository.findReportUsers.bind(repository);
+  t.mock.method(teamRepository, 'findEnabledTeam', async () => ({ id: 2, teamLeaderId: 47 }));
+  t.mock.method(teamRepository, 'findActiveMemberIds', async () => [{ userId: 56 }]);
+  t.mock.method(User, 'findAll', async ({ where }) => {
+    const conditions = where[Op.and] ?? [where];
+    return [{ id: 47, name: 'Leader' }, { id: 56, name: 'Member' }].filter((user) =>
+      conditions.every((condition) => !condition.id || condition.id[Op.in].includes(user.id))
+    );
+  });
+  const scope = { allowedUserIds: [47, 56] };
+  const daily = await service.dailyReport(actor, { filters: { teamId: 2, reportDate: '2025-01-01' } }, scope);
+  const monthly = await service.monthlyReport(actor, { filters: { teamId: 2, reportMonth: '2025-01' } }, scope);
+  assert.deepEqual(daily.employees.map((employee) => employee.userId), [47, 56]);
+  assert.deepEqual(monthly.employees.map((employee) => employee.userId), [47, 56]);
+  const dailyHistory = await service.dailyHistory(actor, {
+    filters: { teamId: 2, userId: 47, startDate: '2025-01-01', endDate: '2025-01-01' },
+  }, scope);
+  const monthlyHistory = await service.monthlyHistory(actor, {
+    filters: { teamId: 2, userId: 47, startMonth: '2025-01', endMonth: '2025-01' },
+  }, scope);
+  assert.equal(dailyHistory.userId, 47);
+  assert.equal(monthlyHistory.userId, 47);
+  const limited = await service.dailyReport(actor, {
+    filters: { teamId: 2, reportDate: '2025-01-01' },
+  }, { allowedUserIds: [56] });
+  assert.deepEqual(limited.employees.map((employee) => employee.userId), [56]);
+});
 
 test('target reports scope employees, charts and history to allowed users', async () => {
   const date = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
@@ -925,7 +1037,7 @@ test('report queries are tenant-scoped, bounded, and use the read transaction', 
   const summaryFind = t.mock.method(UserDailySummary, 'findAll', async () => []);
   const transaction = { marker: 'read' };
   const repo = new TargetRepository();
-  await repo.findReportTargets(7, 'DAILY', 100, 200, transaction);
+  await repo.findReportTargets(7, 8, 'DAILY', 100, 200, transaction);
   await repo.findReportRevisions(7, [1], 100, 200, transaction);
   await repo.findReportAssignments(7, [1], 100, 200, transaction);
   await repo.findReportSummaries(7, [47], 100, 200, transaction);
@@ -936,6 +1048,7 @@ test('report queries are tenant-scoped, bounded, and use the read transaction', 
     assert.equal(options.transaction, transaction);
   }
   assert.equal(targetFind.mock.calls[0].arguments[0].where.startDate[Op.lt], 200);
+  assert.equal(targetFind.mock.calls[0].arguments[0].where.createdByUserId, 8);
   assert.equal(revisionFind.mock.calls[0].arguments[0].where.effectiveFrom[Op.lt], 200);
   assert.equal(summaryFind.mock.calls[0].arguments[0].where.reportDate[Op.gte], 100);
 });

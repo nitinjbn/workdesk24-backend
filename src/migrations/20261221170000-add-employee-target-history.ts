@@ -112,6 +112,9 @@ export async function up(queryInterface: QueryInterface): Promise<void> {
     await queryInterface.removeIndex(assignments, 'uq_target_assignments_host_target_user');
   }
 
+  const targetColumns = await queryInterface.describeTable(targets);
+  const creatorColumn = targetColumns.createdByUserId ? 'createdByUserId' : 'createdBy';
+  if (!targetColumns[creatorColumn]) throw new Error('Employee target creator column is missing');
   await queryInterface.sequelize.transaction(async (transaction) => {
     await queryInterface.sequelize.query(
       `INSERT INTO ${revisions}
@@ -119,7 +122,7 @@ export async function up(queryInterface: QueryInterface): Promise<void> {
         totalVisits, totalNewCustomers, createdBy, createdAt, updatedAt, isDeleted, deletedAt)
        SELECT t.hostId, t.id, CASE WHEN t.targetPeriod = 'DAILY' THEN t.startDate ELSE t.startMonth END,
         NULL, t.totalOrders, t.totalOrderAmount, t.totalVisits, t.totalNewCustomers,
-        t.createdBy, t.createdAt, t.updatedAt, 0, NULL
+        t.${creatorColumn}, t.createdAt, t.updatedAt, 0, NULL
        FROM ${targets} t
        WHERE t.isDeleted = 0 AND NOT EXISTS
          (SELECT 1 FROM ${revisions} r WHERE r.hostId = t.hostId AND r.targetId = t.id)`,

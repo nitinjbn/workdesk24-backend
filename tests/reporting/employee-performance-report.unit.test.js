@@ -7,6 +7,7 @@ const employeePerformanceRepository =
   require('../../src/modules/reporting/repositories/employee-performance-report.repository').default;
 const hostSettingsUtil = require('../../src/shared/utils/host-settings.util');
 const reportService = require('../../src/modules/reporting/services/report.service').default;
+const teamRepository = require('../../src/modules/auth/repositories/team.repository').default;
 
 const hostSettings = {
   timeZone: 'Asia/Kolkata',
@@ -17,13 +18,15 @@ const hostSettings = {
 
 test('employee performance merges daily activity and customer creations with zeroes', async (t) => {
   const originalSettings = hostSettingsUtil.getHostDateTimeSettings;
-  const originalTeamExists = employeePerformanceRepository.teamExists;
+  const originalTeam = teamRepository.findEnabledTeam;
+  const originalMembers = teamRepository.findActiveMemberIds;
   const originalEmployees = employeePerformanceRepository.getEmployees;
   const originalActivity = employeePerformanceRepository.getDailyActivity;
   const originalCustomers = employeePerformanceRepository.getCustomerCreations;
 
   hostSettingsUtil.getHostDateTimeSettings = async () => hostSettings;
-  employeePerformanceRepository.teamExists = async () => true;
+  teamRepository.findEnabledTeam = async () => ({ id: 3, teamLeaderId: 47 });
+  teamRepository.findActiveMemberIds = async () => [{ userId: 48 }];
   employeePerformanceRepository.getEmployees = async () => [
     { id: 47, name: 'Rahul', employeeCode: 'EMP47' },
     { id: 48, name: 'Priya', employeeCode: 'EMP48' },
@@ -48,7 +51,8 @@ test('employee performance merges daily activity and customer creations with zer
 
   t.after(() => {
     hostSettingsUtil.getHostDateTimeSettings = originalSettings;
-    employeePerformanceRepository.teamExists = originalTeamExists;
+    teamRepository.findEnabledTeam = originalTeam;
+    teamRepository.findActiveMemberIds = originalMembers;
     employeePerformanceRepository.getEmployees = originalEmployees;
     employeePerformanceRepository.getDailyActivity = originalActivity;
     employeePerformanceRepository.getCustomerCreations = originalCustomers;
@@ -118,13 +122,11 @@ test('employee performance rejects invalid and reversed date ranges', async (t) 
 test('employee performance sorts employees by requested metric and direction', async (t) => {
   const originals = {
     settings: hostSettingsUtil.getHostDateTimeSettings,
-    teamExists: employeePerformanceRepository.teamExists,
     employees: employeePerformanceRepository.getEmployees,
     activity: employeePerformanceRepository.getDailyActivity,
     customers: employeePerformanceRepository.getCustomerCreations,
   };
   hostSettingsUtil.getHostDateTimeSettings = async () => hostSettings;
-  employeePerformanceRepository.teamExists = async () => true;
   employeePerformanceRepository.getEmployees = async () => [
     { id: 47, name: 'Rahul', employeeCode: 'EMP47' },
     { id: 48, name: 'Priya', employeeCode: 'EMP48' },
@@ -139,7 +141,6 @@ test('employee performance sorts employees by requested metric and direction', a
   ];
   t.after(() => {
     hostSettingsUtil.getHostDateTimeSettings = originals.settings;
-    employeePerformanceRepository.teamExists = originals.teamExists;
     employeePerformanceRepository.getEmployees = originals.employees;
     employeePerformanceRepository.getDailyActivity = originals.activity;
     employeePerformanceRepository.getCustomerCreations = originals.customers;
@@ -185,13 +186,11 @@ test('employee performance sorts employees by requested metric and direction', a
 test('download returns all employees without pagination metadata', async (t) => {
   const originals = {
     settings: hostSettingsUtil.getHostDateTimeSettings,
-    teamExists: employeePerformanceRepository.teamExists,
     employees: employeePerformanceRepository.getEmployees,
     activity: employeePerformanceRepository.getDailyActivity,
     customers: employeePerformanceRepository.getCustomerCreations,
   };
   hostSettingsUtil.getHostDateTimeSettings = async () => hostSettings;
-  employeePerformanceRepository.teamExists = async () => true;
   employeePerformanceRepository.getEmployees = async () => [
     { id: 47, name: 'Rahul', employeeCode: 'EMP47' },
     { id: 48, name: 'Priya', employeeCode: 'EMP48' },
@@ -200,7 +199,6 @@ test('download returns all employees without pagination metadata', async (t) => 
   employeePerformanceRepository.getCustomerCreations = async () => [];
   t.after(() => {
     hostSettingsUtil.getHostDateTimeSettings = originals.settings;
-    employeePerformanceRepository.teamExists = originals.teamExists;
     employeePerformanceRepository.getEmployees = originals.employees;
     employeePerformanceRepository.getDailyActivity = originals.activity;
     employeePerformanceRepository.getCustomerCreations = originals.customers;

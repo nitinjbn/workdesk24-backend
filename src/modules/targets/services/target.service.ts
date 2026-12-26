@@ -351,7 +351,7 @@ export class TargetService {
       const asOf = Math.floor(Date.now() / 1000);
       const filteredPeriods = periods.filter((period) => hasRange(ranges[period]));
       const timeZones = filteredPeriods.length
-        ? await this.repo.findTimeZones(actor.hostId, filteredPeriods, transaction)
+        ? await this.repo.findTimeZones(actor.hostId, actor.id, filteredPeriods, transaction)
         : [];
       const branches: WhereOptions<EmployeeTargetAttributes>[] = [];
       for (const period of periods) {
@@ -386,6 +386,7 @@ export class TargetService {
       };
       const { rows, count } = await this.repo.listTargets(
         actor.hostId,
+        actor.id,
         where,
         page,
         limit,
@@ -580,7 +581,7 @@ export class TargetService {
       endMonth: daily ? null : end,
       timeZone,
       ...totals,
-      createdBy: actor.id,
+      createdByUserId: actor.id,
       createdAt: now,
       updatedAt: now,
     };
@@ -1174,13 +1175,13 @@ export class TargetService {
   }
 
   private async loadReportHistory(
-    hostId: number,
+    actor: TargetActor,
     period: 'DAILY' | 'MONTHLY',
     start: number,
     end: number,
     transaction: Transaction
   ): Promise<ReportTargetRow[]> {
-    const rows = await this.repo.findReportTargets(hostId, period, start, end, transaction);
+    const rows = await this.repo.findReportTargets(actor.hostId, actor.id, period, start, end, transaction);
     const targets = rows
       .map((row) => {
         const startValue = period === 'DAILY' ? row.startDate : row.startMonth;
@@ -1202,8 +1203,8 @@ export class TargetService {
     const byId = new Map(targets.map((target) => [target.id, target]));
     const ids = targets.map((target) => target.id);
     const [revisions, assignments] = await Promise.all([
-      this.repo.findReportRevisions(hostId, ids, start, end, transaction),
-      this.repo.findReportAssignments(hostId, ids, start, end, transaction),
+      this.repo.findReportRevisions(actor.hostId, ids, start, end, transaction),
+      this.repo.findReportAssignments(actor.hostId, ids, start, end, transaction),
     ]);
     for (const row of revisions) {
       const target = byId.get(storedInteger(row.targetId, 'revision target ID'));
@@ -1437,7 +1438,7 @@ export class TargetService {
       const targets =
         users.length || userAccess.allowedUserIds === null
           ? this.resolveReportPeriod(
-              await this.loadReportHistory(actor.hostId, 'DAILY', reportDate, endDate, transaction),
+              await this.loadReportHistory(actor, 'DAILY', reportDate, endDate, transaction),
               reportDate
             )
           : [];
@@ -1535,7 +1536,7 @@ export class TargetService {
       const startDate = startMoment.clone().startOf('day').unix();
       const endDateExclusive = endMoment.clone().startOf('day').add(1, 'day').unix();
       const targets = await this.loadReportHistory(
-        actor.hostId,
+        actor,
         'DAILY',
         startDate,
         endDateExclusive,
@@ -1656,7 +1657,7 @@ export class TargetService {
         users.length || userAccess.allowedUserIds === null
           ? this.resolveReportPeriod(
               await this.loadReportHistory(
-                actor.hostId,
+                actor,
                 'MONTHLY',
                 reportMonth,
                 monthEnd.unix(),
@@ -1786,7 +1787,7 @@ export class TargetService {
       const rangeStart = startMoment.clone().startOf('month').unix();
       const finalMonthEnd = endMoment.clone().add(1, 'month').startOf('month');
       const targets = await this.loadReportHistory(
-        actor.hostId,
+        actor,
         'MONTHLY',
         rangeStart,
         finalMonthEnd.unix(),
