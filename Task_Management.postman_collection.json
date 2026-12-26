@@ -46,7 +46,7 @@
                 "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\"name\":\"Follow up\",\"color\":\"#FF8800\",\"description\":\"Customer follow-up\",\"isEnabled\":1}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-tags/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-tags", "create"] },
-                "description": "name and color required; description and isEnabled optional. Returns data.tag. Duplicate non-deleted names for this host return 409, including disabled tags; deleted names can be reused. Never send hostId as scope."
+                "description": "name and color required; description and isEnabled optional. createdByUserId is taken from the authenticated user, not the request body. Returns data.tag. Duplicate non-deleted names for this host return 409, including disabled tags; deleted names can be reused. Never send hostId as scope."
               },
               "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const r = pm.response.json(); if (r.success) pm.environment.set('TASK_TAG_ID', r.data.tag.id);"] } }],
               "response": []
@@ -126,7 +126,7 @@
                 "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\n  \"name\": \"Projects\",\n  \"description\": \"Project tasks\",\n  \"taskNumberPrefix\": \"PRJ\",\n  \"isEnabled\": 1\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-categories/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-categories", "create"] },
-                "description": "name (1-100 characters) and taskNumberPrefix (1-20) are required and trimmed. description is optional/null, max 500 characters. isEnabled is optional, 0/1 (default 1). nextTaskNumber is server-owned and starts at 1. Returns data.category."
+                "description": "name (1-100 characters) and taskNumberPrefix (1-20) are required and trimmed. description is optional/null, max 500 characters. isEnabled is optional, 0/1 (default 1). createdByUserId is taken from the authenticated user, not the request body. nextTaskNumber is server-owned and starts at 1. Returns data.category."
               },
               "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const r = pm.response.json(); if (r.success) pm.environment.set('TASK_CATEGORY_ID', r.data.category.id);"] } }],
               "response": []

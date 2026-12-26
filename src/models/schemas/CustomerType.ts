@@ -10,6 +10,7 @@ class CustomerType extends Model<CustomerTypeAttributes, CustomerTypeCreationAtt
   public sortOrder!: number;
   public isEnabled!: number;
   public createdAt!: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number;
   public isDeleted?: number;
   public deletedAt?: number | null;
@@ -51,6 +52,10 @@ export function initCustomerType(sequelize: Sequelize): typeof CustomerType {
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

@@ -36,7 +36,7 @@ test('Beat Plan models are registered with occurrence and Visit Plan association
     assert.equal(models[model].rawAttributes[field].references, undefined, `${model}.${field}`);
   }
   for (const [model, field] of [
-    ['BeatPlan', 'hostId'], ['BeatPlan', 'assignedUserId'], ['BeatPlan', 'createdBy'],
+    ['BeatPlan', 'hostId'], ['BeatPlan', 'assignedUserId'], ['BeatPlan', 'createdByUserId'],
     ['BeatPlanSchedule', 'hostId'], ['BeatPlanScheduleRevision', 'hostId'], ['BeatPlanScheduleRevision', 'createdBy'],
     ['BeatPlanCustomer', 'hostId'], ['BeatPlanCustomer', 'customerId'],
     ['BeatPlanOccurrence', 'hostId'], ['VisitPlan', 'hostId'], ['VisitPlan', 'customerId'],

@@ -719,12 +719,13 @@ export class customerRepository {
     return updateResult;
   }
 
-  async addCustomerType(payload: { hostId: number; customerType: string }): Promise<any> {
-    const { hostId, customerType } = payload;
+  async addCustomerType(payload: { hostId: number; customerType: string; createdByUserId: number }): Promise<any> {
+    const { hostId, customerType, createdByUserId } = payload;
     const result = await CustomerType.create({
       hostId,
       customerTypeName: customerType,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     return result.toJSON();
   }

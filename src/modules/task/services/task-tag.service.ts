@@ -100,14 +100,17 @@ export class TaskTagService {
     return { tags: tags.map((tag) => ({ id: tag.id, name: tag.name, color: tag.color })) };
   }
 
-  async create(payload: TagScope & TagFields) {
+  async create(payload: TagScope & TagFields & { createdByUserId: number }) {
     this.requireScope(payload);
+    if (!Number.isSafeInteger(payload.createdByUserId) || payload.createdByUserId <= 0) {
+      throw tagError('AUTH_REQUIRED', 'Valid authenticated user is required', 401);
+    }
     const data = this.fields(payload, true);
     try {
       const tag = await this.repository.create({
         hostId: payload.hostId, name: data.name!, color: data.color!, description: data.description ?? null,
         isEnabled: payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled),
-        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000),
+        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000), createdByUserId: payload.createdByUserId,
       });
       return { tag: tag.toJSON() };
     } catch (error) {

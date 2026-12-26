@@ -619,6 +619,7 @@ export class usersRepository {
   async createAppUser(params: any): Promise<any> {
     const {
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -653,6 +654,7 @@ export class usersRepository {
     } = params;
     const newUser = await User.create({
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -1028,12 +1030,13 @@ export class usersRepository {
     return createdRecords;
   }
 
-  async addDesignation(payload: { hostId: number; designation: string }): Promise<any> {
-    const { hostId, designation } = payload;
+  async addDesignation(payload: { hostId: number; designation: string; createdByUserId: number }): Promise<any> {
+    const { hostId, designation, createdByUserId } = payload;
     const result = await Designation.create({
       hostId,
       name: designation,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     return result.toJSON();
   }

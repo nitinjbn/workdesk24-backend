@@ -2,6 +2,8 @@
 -- Back up first. Run BEFORE deploying the tag-enabled application.
 -- MySQL DDL implicitly commits; a transaction cannot roll back these statements.
 -- First-time installation only. Do not run this AND the Sequelize migration.
+-- After this script, apply the later add-task-master-creators migration before
+-- deploying creator-aware task tag models.
 -- No existing task fields, numbers, counters or timestamps are modified.
 --
 -- Names are case-insensitively unique per host among non-deleted tags.

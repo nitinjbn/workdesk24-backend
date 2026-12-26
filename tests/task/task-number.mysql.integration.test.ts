@@ -89,7 +89,7 @@ test('MySQL task-number persistence, rollback, and concurrent allocation', {
 
     await t.test('category CRUD enforces database uniqueness, ownership, status and deletion rules', async () => {
       const categoryService = new TaskCategoryService();
-      const scope = { hostId: hosts[0].hostId, isAdmin: true };
+      const scope = { hostId: hosts[0].hostId, isAdmin: true, createdByUserId: hosts[0].userId };
       const project = await categoryService.create({ ...scope, name: 'Projects', taskNumberPrefix: 'PRJ' });
       ownedCategoryIds.push(project.category.id);
       const categoryId = project.category.id;

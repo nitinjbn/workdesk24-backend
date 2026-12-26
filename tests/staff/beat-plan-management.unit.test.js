@@ -16,9 +16,48 @@ const adminIndex = require('../../src/routes/v1/admin').default;
 const appIndex = require('../../src/routes/v1/app').default;
 const { authMiddleware, requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
 const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 
 test.before(() => test.mock.method(sequelize, 'query', async () => { throw new Error('Unexpected shared database query'); }));
 test.after(() => sequelize.close());
+
+test('creator migration renames and rolls back safely, including retries', async () => {
+  const columns = { createdBy: { type: 'BIGINT(20)', allowNull: false } };
+  const statements = [];
+  const qi = {
+    describeTable: async () => columns,
+    sequelize: { query: async (sql) => {
+      statements.push(sql);
+      if (sql.includes('`createdBy` `createdByUserId`')) {
+        columns.createdByUserId = columns.createdBy;
+        delete columns.createdBy;
+      } else {
+        columns.createdBy = columns.createdByUserId;
+        delete columns.createdByUserId;
+      }
+    } },
+  };
+  await creatorMigration.up(qi);
+  await creatorMigration.up(qi);
+  await creatorMigration.down(qi);
+  await creatorMigration.down(qi);
+  assert.equal(statements.length, 2);
+  assert.match(statements[0], /CHANGE COLUMN `createdBy` `createdByUserId` BIGINT NOT NULL AFTER `createdAt`/);
+  assert.match(statements[1], /CHANGE COLUMN `createdByUserId` `createdBy` BIGINT NOT NULL AFTER `createdAt`/);
+});
+
+test('creator migration rejects ambiguous, missing and incompatible columns', async () => {
+  for (const [columns, error] of [
+    [{}, /missing/],
+    [{ createdBy: {}, createdByUserId: {} }, /Both/],
+    [{ createdBy: { type: 'BIGINT UNSIGNED', allowNull: false } }, /definition/],
+    [{ createdBy: { type: 'BIGINT', allowNull: true } }, /definition/],
+    [{ createdByUserId: { type: 'INT', allowNull: false } }, /definition/],
+  ]) {
+    const qi = { describeTable: async () => columns, sequelize: { query: async () => assert.fail('Unexpected DDL') } };
+    await assert.rejects(creatorMigration.up(qi), error);
+  }
+});
 
 const adminPaths = [
   '/create', '/list', '/detail', '/update', '/pause', '/resume', '/cancel',
@@ -87,7 +126,7 @@ test('controller uses authenticated identity and forwards failures', async () =>
 
 test('Beat Plan endpoints return plain records through the response serializer', async () => {
   const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
-    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: 1 });
+    createdByUserId: 1, timeZone: 'Asia/Kolkata', createdAt: 1 });
   const revisionData = { id: 3, hostId: 7, beatPlanId: 1, scheduleId: 2, effectiveDate: 1,
     recurrenceType: 'INTERVAL', intervalDays: 15, createdBy: 1, createdAt: 1 };
   const revision = BeatPlanScheduleRevision.build(revisionData);
@@ -102,6 +141,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
   }
   const transaction = { afterCommit() {} };
   let members = [];
+  let createdPlanPayload;
   const repo = {
     transaction: (work) => work(transaction),
     findUser: async () => ({ id: 1 }),
@@ -109,7 +149,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
     userNames: async () => [{ id: 1, name: 'Admin' }, { id: 2, name: 'Employee' }],
     scheduleCounts: async () => [{ beatPlanId: 1, scheduleCount: 1 }],
     findPlan: async () => plan,
-    createPlan: async () => plan,
+    createPlan: async (data) => { createdPlanPayload = data; return plan; },
     findSchedule: async () => schedule,
     createSchedule: async () => schedule,
     listPlans: async () => ({ rows: [plan], count: 1 }),
@@ -159,28 +199,35 @@ test('Beat Plan endpoints return plain records through the response serializer',
     return response.data;
   };
 
-  const created = await request('create', { name: 'Route', assignedUserId: 2, schedules: [scheduleBody] });
+  const created = await request('create', { name: 'Route', assignedUserId: 2, createdBy: 99, createdByUserId: 99, schedules: [scheduleBody] });
   assert.equal(created.beatPlan.schedules[0].id, 2);
+  assert.equal(createdPlanPayload.createdByUserId, 1);
+  assert.equal(Object.hasOwn(createdPlanPayload, 'createdBy'), false);
+  assert.equal(created.beatPlan.createdByUserId, 1);
   assert.equal(created.beatPlan.createdBy, 1);
   const adminList = await request('list', {});
   assert.equal(adminList.beatPlans[0].id, 1);
   assert.equal(adminList.beatPlans[0].createdBy, 'Admin');
+  assert.equal(adminList.beatPlans[0].createdByUserId, 1);
   assert.equal(adminList.beatPlans[0].assignedUserId, 2);
   assert.equal(adminList.beatPlans[0].assignedUserName, 'Employee');
   assert.equal(adminList.beatPlans[0].scheduleCount, 1);
   assert.equal(typeof adminList.beatPlans[0].createdAt, 'string');
   const adminDetail = (await request('detail', { beatPlanId: 1 })).beatPlan;
   assert.equal(adminDetail.createdBy, 'Admin');
+  assert.equal(adminDetail.createdByUserId, 1);
   assert.equal(adminDetail.assignedUserId, 2);
   assert.equal(adminDetail.assignedUserName, 'Employee');
   assert.deepEqual(adminDetail.schedules[0].customers, [{ id: 10, customerName: 'Customer' }]);
   assert.equal(typeof adminDetail.schedules[0].revisions[0].createdAt, 'string');
   const appList = (await request('list', {}, 'app')).beatPlans[0];
   assert.equal(appList.createdBy, 1);
+  assert.equal(appList.createdByUserId, 1);
   assert.equal(Object.hasOwn(appList, 'scheduleCount'), false);
   assert.equal(Object.hasOwn(appList, 'assignedUserName'), false);
   const detail = await request('detail', { beatPlanId: 1 }, 'app');
   assert.equal(detail.beatPlan.createdBy, 1);
+  assert.equal(detail.beatPlan.createdByUserId, 1);
   assert.equal(Object.hasOwn(detail.beatPlan, 'assignedUserName'), false);
   assert.equal(detail.beatPlan.schedules[0].revisions[0].id, 3);
   assert.equal(detail.beatPlan.schedules[0].remarks, 'Instructions');
@@ -206,7 +253,7 @@ test('Beat Plan endpoints return plain records through the response serializer',
 test('Beat Plan update replaces schedules by ID and creates entries without IDs', async () => {
   const startDate = moment.tz('2099-01-15', 'YYYY-MM-DD', 'Asia/Kolkata').unix();
   const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
-    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: 1, status: 'PAUSED' });
+    createdByUserId: 1, timeZone: 'Asia/Kolkata', createdAt: 1, status: 'PAUSED' });
   plan.update = async (values) => { plan.set(values); return plan; };
   const scheduleMap = new Map();
   const addStoredSchedule = (schedule) => {
@@ -297,7 +344,7 @@ test('Beat Plan update replaces schedules by ID and creates entries without IDs'
 test('admin list and detail format audit timestamps using current host settings only', async () => {
   const timestamp = 1735689600;
   const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
-    createdBy: 1, timeZone: 'Asia/Kolkata', createdAt: timestamp, updatedAt: null });
+    createdByUserId: 1, timeZone: 'Asia/Kolkata', createdAt: timestamp, updatedAt: null });
   const endDate = moment.tz('2025-01-03', 'YYYY-MM-DD', 'Asia/Kolkata').unix();
   const schedule = BeatPlanSchedule.build({ id: 2, hostId: 7, beatPlanId: 1,
     startDate: timestamp, endDate: String(endDate), recurrenceType: 'INTERVAL', intervalDays: 15,
@@ -357,7 +404,7 @@ test('admin list and detail format audit timestamps using current host settings 
 
 test('admin detail batches customers by schedule and preserves empty schedules', async () => {
   const plan = BeatPlan.build({ id: 1, hostId: 7, name: 'Route', assignedUserId: 2,
-    createdBy: 1, timeZone: 'UTC', createdAt: 1 });
+    createdByUserId: 1, timeZone: 'UTC', createdAt: 1 });
   const schedules = [2, 3, 4].map((id) => BeatPlanSchedule.build({ id, hostId: 7, beatPlanId: 1,
     startDate: 1, recurrenceType: 'INTERVAL', intervalDays: 15, createdAt: 1 }));
   const transaction = {};
@@ -394,7 +441,7 @@ test('admin detail batches customers by schedule and preserves empty schedules',
 
 test('admin list batches schedule counts for the current page and returns zero when absent', async () => {
   const plans = [2, 3, 1].map((assignedUserId, index) => BeatPlan.build({ id: index + 1, hostId: 7, name: 'Route',
-    assignedUserId, createdBy: 1, timeZone: 'UTC', createdAt: 1 }));
+    assignedUserId, createdByUserId: 1, timeZone: 'UTC', createdAt: 1 }));
   let rows = plans;
   const countCalls = [];
   const userCalls = [];

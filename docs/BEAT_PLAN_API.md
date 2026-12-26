@@ -6,6 +6,8 @@ protection. App endpoints are under `/api/v1/app/beat-plans`; employees can
 only read plans assigned to their authenticated user ID. Host and actor come
 from authentication, never the request body. Responses use
 `{ "success": true, "message": "...", "data": { ... } }`.
+The Beat Plan creator is stored as `createdByUserId`; request-supplied creator
+fields are ignored.
 
 Admin users retain host-wide access. Team leaders can list and manage only plans
 assigned to their allowed users and can create or reassign plans only to those
@@ -43,7 +45,8 @@ without Sequelize instance metadata.
 App exposes only `/list`, `/detail`, `/customers/list` and `/areas/list`, with the same
 request shapes. Admin `/list` and `/detail` return the creator's name in
 `createdBy`, or null if unavailable; app responses and other admin operations
-retain the creator ID. They also return `assignedUserName` alongside
+retain the creator ID in `createdBy` for compatibility. All return the creator
+ID in `createdByUserId`. Admin list/detail also return `assignedUserName` alongside
 `assignedUserId`; the name is null if unavailable. An app list's assignee is always the
 authenticated employee, regardless of any supplied assignee filter. Detail
 includes non-deleted schedules and their non-deleted revisions in effective

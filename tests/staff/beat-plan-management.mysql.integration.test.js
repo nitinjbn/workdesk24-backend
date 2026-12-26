@@ -13,6 +13,7 @@ const areaMigration = require('../../src/migrations/20261209100000-create-area-m
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
 const areaStartDateMigration = require('../../src/migrations/20261210180000-allow-area-beat-plan-start-date-updates');
+const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 
 test('management APIs isolate tenants and users, persist revisions and serialize membership changes', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -53,6 +54,13 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     await remarksMigration.up(qi, Sequelize);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
     await fixture.query("INSERT INTO wd_users (id, hostId, name) VALUES (1, 7, 'Admin'), (2, 7, 'Employee'), (3, 7, 'Other'), (4, 8, 'Other host')");
+    await fixture.query("INSERT INTO wd_beat_plans (hostId, name, assignedUserId, createdBy, timeZone, createdAt) VALUES (7, 'Legacy', 2, 1, 'UTC', 1)");
+    await creatorMigration.up(qi);
+    await creatorMigration.up(qi);
+    const [legacyPlans] = await fixture.query('SELECT id, createdByUserId FROM wd_beat_plans');
+    assert.equal(Number(legacyPlans[0].createdByUserId), 1);
+    await assert.rejects(fixture.query('UPDATE wd_beat_plans SET createdByUserId = 999 WHERE id = ?', { replacements: [legacyPlans[0].id] }));
+    await fixture.query('DELETE FROM wd_beat_plans WHERE id = ?', { replacements: [legacyPlans[0].id] });
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES
       (10, 7, 'A'), (11, 7, 'B'), (12, 7, 'C'), (13, 7, 'D'), (14, 8, 'Other'), (15, 7, 'E')`);
     await fixture.query('INSERT INTO wd_customer_user_assignments (hostId, customerId, userId, createdAt) VALUES (7, 10, 1, 1)');
@@ -139,7 +147,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal(Number(assignmentsAfterFailure[0].count), 1);
     assert.equal(notifications.length, 0);
     failCustomer = null;
-    const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, name: 'Route', assignedUserId: 2,
+    const { beatPlan } = await service.create(admin, { hostId: 8, createdBy: 4, createdByUserId: 4, name: 'Route', assignedUserId: 2,
       schedules: [{ ...schedule(10), remarks: '  First instructions  ' }, { ...schedule(11), remarks: 'Second instructions' }] });
     assert.deepEqual(beatPlan.schedules.map((item) => item.remarks), ['First instructions', 'Second instructions']);
     assert.ok(beatPlan.schedules.every((item) => !Object.hasOwn(item, 'dataValues')));
@@ -148,6 +156,7 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     const secondId = Number(beatPlan.schedules[1].id);
     assert.equal(Number(beatPlan.hostId), 7);
     assert.equal(Number(beatPlan.createdBy), 1);
+    assert.equal(Number(beatPlan.createdByUserId), 1);
     assert.equal(beatPlan.timeZone, 'Asia/Kolkata');
     const [initialVisits] = await fixture.query(`SELECT o.scheduleId, o.occurrenceDate, p.customerId, p.createdBy, p.remarks
       FROM wd_beat_plan_occurrences o JOIN wd_customer_visit_plans p ON p.beatPlanOccurrenceId = o.id
@@ -229,10 +238,10 @@ test('management APIs isolate tenants and users, persist revisions and serialize
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.assignedUserName, null);
     assert.equal((await service.list(admin, {})).beatPlans[0].assignedUserName, null);
     await fixture.query('UPDATE wd_beat_plans SET assignedUserId = 2 WHERE id = ?', { replacements: [planId] });
-    await fixture.query('UPDATE wd_beat_plans SET createdBy = 4 WHERE id = ?', { replacements: [planId] });
+    await fixture.query('UPDATE wd_beat_plans SET createdByUserId = 4 WHERE id = ?', { replacements: [planId] });
     assert.equal((await service.detail(admin, { beatPlanId: planId })).beatPlan.createdBy, null);
     assert.equal((await service.list(admin, {})).beatPlans[0].createdBy, null);
-    await fixture.query('UPDATE wd_beat_plans SET createdBy = 1 WHERE id = ?', { replacements: [planId] });
+    await fixture.query('UPDATE wd_beat_plans SET createdByUserId = 1 WHERE id = ?', { replacements: [planId] });
     assert.equal(detail.beatPlan.schedules.length, 2);
     assert.equal(detail.beatPlan.schedules[0].revisions.length, 1);
     assert.equal(Object.hasOwn(detail.beatPlan.schedules[0], 'dataValues'), false);

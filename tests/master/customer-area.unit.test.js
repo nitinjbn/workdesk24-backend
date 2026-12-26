@@ -2,12 +2,13 @@ require('ts-node/register/transpile-only');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Area, Customer, UserDailySummary, sequelize } = require('../../src/models');
+const { Area, Customer, CustomerType, UserDailySummary, sequelize } = require('../../src/models');
 const customerController = require('../../src/modules/master/controllers/customer.controller').default;
 const syncController = require('../../src/modules/sync/controllers/sync.controller').default;
 const customerRepository = require('../../src/modules/master/repositories/customer.repository').default;
 const migration = require('../../src/migrations/20261210190000-add-customer-area');
 const dailySummaryMigration = require('../../src/migrations/20261215220000-add-total-customers-created-to-daily-summary');
+const creatorMigration = require('../../src/migrations/20261226110000-add-customer-type-creator');
 const { Op } = require('sequelize');
 const moment = require('moment-timezone');
 const { CONFIG } = require('../../src/config/constants');
@@ -48,6 +49,61 @@ test('admin and app create save an optional tenant-scoped area', async (t) => {
   assert.equal(area.mock.callCount(), 2);
   assert.deepEqual(create.mock.calls.map((call) => call.arguments[0].areaId), [9, 9, undefined]);
   assert.equal(create.mock.calls[1].arguments[0].createdByUserType, 'USER');
+});
+
+test('admin customer creation records the authenticated creator instead of a client value', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  const result = await request(customerController, 'createCustomer', {
+    hostId: 1, customerName: 'Customer', createdByUserId: 999,
+  });
+  assert.equal(create.mock.calls[0].arguments[0].createdByUserId, 2);
+  assert.equal(create.mock.calls[0].arguments[0].createdByUserType, 'ADMIN');
+  assert.equal(result.data.createdByUserId, 2);
+});
+
+test('customer type creation records the authenticated creator instead of a client value', async (t) => {
+  t.mock.method(customerRepository, 'getCustomerTypes', async () => ({ data: [] }));
+  let created;
+  t.mock.method(CustomerType, 'create', async (values) => {
+    created = CustomerType.build({ ...values, id: 5 });
+    return created;
+  });
+  let result;
+  await customerController.addCustomerType(
+    { body: { hostId: 1, customerType: 'Retailer', createdByUserId: 999 }, user: { id: '2', hostId: 1 } },
+    { json: (payload) => { result = payload; } },
+    (error) => { throw error; }
+  );
+  assert.equal(created.getDataValue('createdByUserId'), 2);
+  assert.equal(result.data.customerTypeId, 5);
+});
+
+test('customer creation endpoints require a valid authenticated creator', async () => {
+  for (const action of ['createCustomer', 'addCustomerType']) {
+    await assert.rejects(customerController[action](
+      { body: { hostId: 1, customerName: 'Customer', customerType: 'Retailer' } },
+      {},
+      (error) => { throw error; }
+    ), { code: 'AUTH_REQUIRED' });
+  }
+});
+
+test('customer type creator migration is retry-safe and leaves existing records unknown', async () => {
+  const columns = {};
+  const qi = {
+    describeTable: async () => columns,
+    addColumn: async (table, name, definition) => {
+      assert.equal(table, 'wd_customer_types');
+      assert.equal(name, 'createdByUserId');
+      columns[name] = definition;
+    },
+  };
+  await creatorMigration.up(qi);
+  await creatorMigration.up(qi);
+  assert.equal(columns.createdByUserId.allowNull, true);
+  assert.equal(columns.createdByUserId.after, 'createdAt');
+  assert.deepEqual(columns.createdByUserId.references, { model: 'wd_users', key: 'id' });
+  await assert.rejects(creatorMigration.down(), /creator audit data/);
 });
 
 test('admin update changes, clears, or preserves the area', async (t) => {

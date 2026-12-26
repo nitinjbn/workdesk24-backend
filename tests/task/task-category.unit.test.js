@@ -13,7 +13,7 @@ const { TaskRepository } = require('../../src/modules/task/repositories/task.rep
 const { TaskCategoryRepository } = require('../../src/modules/task/repositories/task-category.repository');
 const { Task, TaskCategory, Host } = require('../../src/models');
 
-const admin = { hostId: 7, isAdmin: true };
+const admin = { hostId: 7, isAdmin: true, createdByUserId: 9 };
 
 function stubCategoryQueries(t, database) {
   return t.mock.method(TaskCategory.sequelize, 'query', async (sql, options) => {
@@ -33,7 +33,7 @@ function harness(t) {
     CREATE TABLE wd_task_categories (
       id INTEGER PRIMARY KEY, hostId INTEGER, name TEXT, description TEXT, taskNumberPrefix TEXT,
       nextTaskNumber INTEGER DEFAULT 1, isEnabled INTEGER DEFAULT 1, isDeleted INTEGER DEFAULT 0,
-      createdAt INTEGER, updatedAt INTEGER, deletedAt INTEGER,
+      createdAt INTEGER, createdByUserId INTEGER, updatedAt INTEGER, deletedAt INTEGER,
       activeName TEXT GENERATED ALWAYS AS (CASE WHEN isDeleted = 0 THEN name ELSE NULL END) STORED,
       activePrefix TEXT GENERATED ALWAYS AS (CASE WHEN isDeleted = 0 THEN
         CASE WHEN substr(taskNumberPrefix, -1) = '-' THEN taskNumberPrefix ELSE taskNumberPrefix || '-' END ELSE NULL END) STORED,
@@ -102,6 +102,8 @@ test('category create trims fields, defaults counter/status, and preserves host 
   assert.equal(category.taskNumberPrefix, 'PRJ');
   assert.equal(category.nextTaskNumber, 1);
   assert.equal(category.isEnabled, 1);
+  assert.equal(category.createdByUserId, 9);
+  await assert.rejects(h.create({ createdByUserId: 0 }), { code: 'AUTH_REQUIRED', statusCode: 401 });
   assert.ok(Number.isInteger(category.createdAt));
   await h.create({ hostId: 8 });
   await assert.rejects(h.service.detail({ hostId: 9, isAdmin: true, taskCategoryId: category.id }), { code: 'TASK_CATEGORY_NOT_FOUND' });
@@ -326,17 +328,44 @@ test('category controller ignores client host/admin privileges and preserves sta
   let body;
   const res = { json(data) { body = data; } };
   await new TaskCategoryController().create({
-    user: { hostId: 7, isAdminUser: 1 },
-    body: { hostId: 8, isAdmin: false, name: 'Projects', taskNumberPrefix: 'PRJ' },
+    user: { id: '9', hostId: 7, isAdminUser: 1 },
+    body: { hostId: 8, isAdmin: false, createdByUserId: 99, name: 'Projects', taskNumberPrefix: 'PRJ' },
   }, res, assert.ifError);
   assert.equal(body.success, true);
   assert.equal(body.data.category.hostId, 7);
+  assert.equal(body.data.category.createdByUserId, 9);
   let error;
   await new TaskCategoryController().create({
-    user: { hostId: 7, isAdminUser: 0 },
+    user: { id: 9, hostId: 7, isAdminUser: 0 },
     body: { isAdmin: true, name: 'Other', taskNumberPrefix: 'OTHER' },
   }, res, (value) => { error = value; });
   assert.equal(error.statusCode, 403);
+});
+
+test('task master creator migration resumes safely and preserves existing columns', async () => {
+  const migration = require('../../src/migrations/20261226140000-add-task-master-creators');
+  const tables = { wd_task_tags: {}, wd_task_categories: {} };
+  let interrupted = true;
+  const queryInterface = {
+    async describeTable(table) { return tables[table]; },
+    async addColumn(table, name, definition) {
+      if (table === 'wd_task_categories' && interrupted) {
+        interrupted = false;
+        throw new Error('Interrupted DDL');
+      }
+      assert.equal(name, 'createdByUserId');
+      assert.equal(definition.allowNull, true);
+      assert.equal(definition.after, 'createdAt');
+      assert.deepEqual(definition.references, { model: 'wd_users', key: 'id' });
+      tables[table][name] = definition;
+    },
+  };
+  await assert.rejects(migration.up(queryInterface), /Interrupted DDL/);
+  await migration.up(queryInterface);
+  await migration.up(queryInterface);
+  assert.ok(tables.wd_task_tags.createdByUserId);
+  assert.ok(tables.wd_task_categories.createdByUserId);
+  await assert.rejects(migration.down(), /creator audit data/);
 });
 
 test('category CRUD HTTP routes enforce JWT/admin/CSRF and serialize plain category responses', async (t) => {

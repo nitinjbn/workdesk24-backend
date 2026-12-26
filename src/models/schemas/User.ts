@@ -42,6 +42,7 @@ interface UserAttributes extends BaseModel {
   isAdminUser?: number;
   isSuperAdmin?: number;
   workLocation: 'HOME' | 'OFFICE' | 'FIELD' | 'ALL';
+  createdByUserId?: number | null;
 }
 
 interface UserCreationAttributes extends Optional<
@@ -124,6 +125,7 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public isSuperAdmin!: number;
   public workLocation!: 'HOME' | 'OFFICE' | 'FIELD' | 'ALL';
   public createdAt!: number;
+  public createdByUserId?: number | null;
   public updatedAt!: number;
   public isDeleted!: number;
   public deletedAt?: number | null;
@@ -370,6 +372,10 @@ export function initUser(sequelize: Sequelize): typeof User {
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

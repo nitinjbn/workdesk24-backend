@@ -20,7 +20,7 @@ function fixture(t) {
   t.after(() => memory.close());
   memory.exec(`CREATE TABLE plans (
     id INTEGER, hostId INTEGER, assignedUserId INTEGER, isDeleted INTEGER,
-    name TEXT, status TEXT, createdBy INTEGER, selectionType TEXT, timeZone TEXT, createdAt INTEGER
+    name TEXT, status TEXT, createdByUserId INTEGER, selectionType TEXT, timeZone TEXT, createdAt INTEGER
   );
   INSERT INTO plans VALUES
     (1, 7, 22, 0, 'Allowed', 'ACTIVE', 9, 'CUSTOMER', 'UTC', 1),

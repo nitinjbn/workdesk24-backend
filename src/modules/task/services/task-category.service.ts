@@ -157,15 +157,18 @@ export class TaskCategoryService {
     };
   }
 
-  async create(payload: CategoryScope & CategoryFields) {
+  async create(payload: CategoryScope & CategoryFields & { createdByUserId: number }) {
     this.requireScope(payload);
+    if (!Number.isSafeInteger(payload.createdByUserId) || payload.createdByUserId <= 0) {
+      throw categoryError('AUTH_REQUIRED', 'Valid authenticated user is required', 401);
+    }
     const data = this.fields(payload, true);
     try {
       const category = await this.repository.create({
         hostId: payload.hostId, name: data.name!, taskNumberPrefix: data.taskNumberPrefix!,
         description: data.description ?? null, nextTaskNumber: 1,
         isEnabled: payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled),
-        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000),
+        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000), createdByUserId: payload.createdByUserId,
       });
       return { category: categoryData(category) };
     } catch (error) {

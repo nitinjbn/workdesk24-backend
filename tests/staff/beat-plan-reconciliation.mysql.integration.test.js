@@ -12,6 +12,7 @@ const remarksMigration = require('../../src/migrations/20261206120000-add-beat-s
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
+const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 
 test('management reconciles generated visits atomically while preserving protected visits', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -46,6 +47,7 @@ test('management reconciles generated visits atomically while preserving protect
     await areaMigration.up(qi, Sequelize);
     await beatAreaMigration.up(qi, Sequelize);
     await scheduleAreaMigration.up(qi, Sequelize);
+    await creatorMigration.up(qi);
     await fixture.query('INSERT INTO wd_hosts VALUES (7), (8)');
     await fixture.query('INSERT INTO wd_users (id, hostId) VALUES (1, 7), (2, 7), (3, 7), (4, 8)');
     await fixture.query(`INSERT INTO wd_customers (id, hostId, customerName) VALUES

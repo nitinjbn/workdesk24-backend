@@ -34,6 +34,8 @@ this never changes the task number or either sequence.
 All endpoints are POST under `/api/v1/admin/tasks/task-categories`.
 Use an admin bearer token and the existing matching admin CSRF cookie/header.
 Do not supply `hostId`: scope is always derived from authentication.
+For creation, `createdByUserId` is taken from the authenticated user; a
+client-supplied value is ignored. Historical categories may have a null creator.
 
 | Suffix | Request example | Success data |
 | --- | --- | --- |
@@ -61,6 +63,7 @@ Example detail response:
       "isEnabled": 1,
       "isDeleted": 0,
       "createdAt": 1794652200,
+      "createdByUserId": 9,
       "updatedAt": null,
       "deletedAt": null,
       "taskCount": 0
@@ -138,6 +141,8 @@ resetting a counter. There is no silent retry or renumbering.
 ## Migration and deployment
 
 Migration: [20261114120000-create-task-categories.js](../src/migrations/20261114120000-create-task-categories.js).
+Apply [20261226140000-add-task-master-creators.ts](../src/migrations/20261226140000-add-task-master-creators.ts)
+before deploying the creator-aware task tag and category models.
 
 Requirements: existing task/settings/host tables, InnoDB, MySQL 5.7+ generated
 stored-column support (verify against the deployment's actual MySQL version).

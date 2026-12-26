@@ -12,6 +12,7 @@ const remarksMigration = require('../../src/migrations/20261206120000-add-beat-s
 const areaMigration = require('../../src/migrations/20261209100000-create-area-management-tables');
 const beatAreaMigration = require('../../src/migrations/20261209120000-add-beat-plan-areas');
 const scheduleAreaMigration = require('../../src/migrations/20261209130000-scope-beat-plan-areas-to-schedules');
+const creatorMigration = require('../../src/migrations/20261226150000-rename-beat-plan-creator');
 
 test('generation is atomic, retryable and idempotent on an isolated database', {
   skip: !process.env.BEAT_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -62,6 +63,7 @@ test('generation is atomic, retryable and idempotent on an isolated database', {
       VALUES (101, 7, 100, 'INTERVAL', 7, ?, '10:30', 'Original', ?)`, { replacements: [start, now] });
     await fixture.query(`INSERT INTO wd_beat_plan_customers (hostId, beatPlanId, scheduleId, customerId, createdAt)
       VALUES (7, 100, 101, 10, ?), (7, 100, 101, 11, ?)`, { replacements: [now, now] });
+    await creatorMigration.up(qi);
 
     process.env.NODE_ENV = 'test';
     process.env.DB_USER = 'root';

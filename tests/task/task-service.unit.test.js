@@ -897,7 +897,7 @@ test('combined task creation HTTP contract and standalone API compatibility', as
       title: 'Proposal', assignedToUserId: '22', customerId: '31', visitId: '41',
       taskCategoryId: '1',
       dueAt: '1791853200', priority: 'HIGH', remarks: 'Evidence',
-      hostId: '999', userId: '999', isAdmin: 'false', taskId: '999', taskCommentId: '888',
+      hostId: '999', userId: '999', createdByUserId: '999', isAdmin: 'false', taskId: '999', taskCommentId: '888',
     })) body.set(key, value);
     for (let index = 0; index < files; index += 1) {
       body.append(field, new Blob([size === 8 ? Buffer.from('%PDF-1.7') : Buffer.alloc(size)], { type: 'application/pdf' }), 'proof.pdf');
@@ -990,8 +990,9 @@ test('combined task creation HTTP contract and standalone API compatibility', as
   assert.equal(standaloneComment.body.success, true);
   assert.deepEqual(Object.keys(standaloneComment.body.data), ['comment']);
 
-  const standaloneTask = await send({ title: 'Standalone', assignedToUserId: 22, taskCategoryId: 1 }, { endpoint: 'createTask', json: true });
+  const standaloneTask = await send({ title: 'Standalone', assignedToUserId: 22, taskCategoryId: 1, createdByUserId: 999 }, { endpoint: 'createTask', json: true });
   assert.equal(standaloneTask.body.success, true);
+  assert.equal(standaloneTask.body.data.task.createdByUserId, 9);
   assert.deepEqual(Object.keys(standaloneTask.body.data), ['task']);
   const attachmentForm = new FormData();
   attachmentForm.set('taskId', '101');

@@ -245,6 +245,7 @@ export interface ProductAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -425,6 +426,7 @@ export interface ProductCategoryAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -471,6 +473,7 @@ export interface ProductBrandAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -504,6 +507,7 @@ export interface DesignationAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -600,6 +604,7 @@ export interface CustomerTypeAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }

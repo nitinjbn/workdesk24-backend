@@ -308,17 +308,21 @@ export class BeatPlanService {
   }
 
   private async presentPlans(actor: BeatActor, plans: BeatPlan[], transaction?: Transaction) {
-    if (actor.scope !== 'admin' || !plans.length) return plans.map((plan) => plan.toJSON());
+    if (actor.scope !== 'admin' || !plans.length) return plans.map((plan) => this.serializePlan(plan));
     const ids = [
-      ...new Set(plans.flatMap((plan) => [Number(plan.createdBy), Number(plan.assignedUserId)])),
+      ...new Set(plans.flatMap((plan) => [Number(plan.createdByUserId), Number(plan.assignedUserId)])),
     ];
     const users = await this.repo.userNames(actor.hostId, ids, transaction);
     const names = new Map(users.map((user) => [Number(user.id), user.name ?? null]));
     return plans.map((plan) => ({
-      ...plan.toJSON(),
-      createdBy: names.get(Number(plan.createdBy)) ?? null,
+      ...this.serializePlan(plan),
+      createdBy: names.get(Number(plan.createdByUserId)) ?? null,
       assignedUserName: names.get(Number(plan.assignedUserId)) ?? null,
     }));
+  }
+
+  private serializePlan(plan: BeatPlan) {
+    return { ...plan.toJSON(), createdBy: plan.createdByUserId };
   }
 
   private async presentSelections(actor: BeatActor, plans: BeatPlan[], transaction?: Transaction) {
@@ -600,9 +604,9 @@ export class BeatPlanService {
           name: planName,
           assignedUserId,
           selectionType: mode,
-          createdBy: actor.id,
           timeZone,
           createdAt: now,
+          createdByUserId: actor.id,
           updatedAt: now,
         },
         transaction
@@ -621,7 +625,7 @@ export class BeatPlanService {
       }
       return {
         beatPlan: {
-          ...beatPlan.toJSON(),
+          ...this.serializePlan(beatPlan),
           schedules: schedules.map((schedule) => schedule.toJSON()),
         },
       };
@@ -1025,8 +1029,8 @@ export class BeatPlanService {
         transaction.afterCommit(() => this.generation.notify(result.notifications));
       }
       const beatPlan = resultingSchedules
-        ? { ...plan.toJSON(), schedules: resultingSchedules.map((schedule) => schedule.toJSON()) }
-        : plan.toJSON();
+        ? { ...this.serializePlan(plan), schedules: resultingSchedules.map((schedule) => schedule.toJSON()) }
+        : this.serializePlan(plan);
       return { beatPlan, affectedVisitCount };
     });
   }
@@ -1035,7 +1039,7 @@ export class BeatPlanService {
     return this.write(actor, body.beatPlanId, async (plan, transaction) => {
       if (plan.status !== 'ACTIVE') throw fail('Only active Beat Plans can be paused', 409);
       await plan.update({ status: 'PAUSED', updatedAt: nowSeconds() }, { transaction });
-      return { beatPlan: plan.toJSON() };
+      return { beatPlan: this.serializePlan(plan) };
     });
   }
 
@@ -1059,7 +1063,7 @@ export class BeatPlanService {
           { status: 'ACTIVE', generationNotBefore: effectiveDate, updatedAt: nowSeconds() },
           { transaction }
         );
-        return { beatPlan: plan.toJSON(), generationNotBefore: effectiveDate };
+        return { beatPlan: this.serializePlan(plan), generationNotBefore: effectiveDate };
       }
       await this.reconciliation.lockVisits(plan, transaction);
       const schedules = await this.repo.listSchedules(actor.hostId, Number(plan.id), transaction);
@@ -1074,7 +1078,7 @@ export class BeatPlanService {
         );
       }
       transaction.afterCommit(() => this.generation.notify(created));
-      return { beatPlan: plan.toJSON(), generationNotBefore: effectiveDate };
+      return { beatPlan: this.serializePlan(plan), generationNotBefore: effectiveDate };
     });
   }
 
@@ -1088,7 +1092,7 @@ export class BeatPlanService {
       const now = nowSeconds();
       if (plan.selectionType === 'AREA') {
         await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
-        return { beatPlan: plan.toJSON(), affectedVisitCount: 0 };
+        return { beatPlan: this.serializePlan(plan), affectedVisitCount: 0 };
       }
       const visits = await this.lockReconciliationVisits(actor, plan, transaction);
       const remarks =
@@ -1104,7 +1108,7 @@ export class BeatPlanService {
         false
       );
       await plan.update({ status: 'CANCELLED', isEnabled: 0, updatedAt: now }, { transaction });
-      return { beatPlan: plan.toJSON(), affectedVisitCount };
+      return { beatPlan: this.serializePlan(plan), affectedVisitCount };
     });
   }
 

@@ -878,8 +878,8 @@ export class CustomerService {
     return true;
   }
 
-  async addCustomerType(payload: { hostId: number; customerType: string }): Promise<any> {
-    const { hostId, customerType } = payload;
+  async addCustomerType(payload: { hostId: number; customerType: string; createdByUserId: number }): Promise<any> {
+    const { hostId, customerType, createdByUserId } = payload;
 
     // Check if the designation already exists for the host
     const existingCustomerType = await customerRepository.getCustomerTypes({
@@ -893,6 +893,7 @@ export class CustomerService {
     const result = await customerRepository.addCustomerType({
       hostId,
       customerType,
+      createdByUserId,
     });
 
     if (!result) {

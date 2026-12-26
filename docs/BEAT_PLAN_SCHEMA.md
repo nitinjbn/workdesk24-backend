@@ -20,6 +20,12 @@ is not a substitute for migrations and does not reproduce those constraints.
 Single-column host, customer and user associations reflect the corresponding
 legacy or new single-column foreign-key actions.
 
+The creator column in `wd_beat_plans` is `createdByUserId`. Apply
+[20261226150000-rename-beat-plan-creator.ts](../src/migrations/20261226150000-rename-beat-plan-creator.ts)
+before deploying the updated model. It renames the existing column without
+backfilling or discarding creator data; schedule revision and Visit Plan
+`createdBy` columns are unchanged.
+
 Existing users and customers only receive composite tenant foreign keys when
 their existing schema already provides a compatible unique `(hostId, id)` index.
 The migration logs a warning otherwise and does not alter legacy parent tables.

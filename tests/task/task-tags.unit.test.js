@@ -15,7 +15,7 @@ const taskService = require('../../src/modules/task/services/task.service').defa
 const { TaskRepository } = require('../../src/modules/task/repositories/task.repository');
 const hostSettings = require('../../src/shared/utils/host-settings.util');
 
-const admin = { hostId: 7, userId: 9, isAdmin: true };
+const admin = { hostId: 7, userId: 9, createdByUserId: 9, isAdmin: true };
 const employee = { hostId: 7, userId: 22, isAdmin: false };
 
 // Persistence is in memory; migration tests capture SQL without executing it.
@@ -127,6 +127,8 @@ test('tag CRUD validates fields, enforces non-deleted names, changes colors, and
   assert.equal(tag.name, 'Urgent');
   assert.equal(tag.color, '#FF00AA');
   assert.equal(tag.description, 'Details');
+  assert.equal(tag.createdByUserId, 9);
+  await assert.rejects(h.create({ createdByUserId: 0 }), { code: 'AUTH_REQUIRED', statusCode: 401 });
   await assert.rejects(h.create({ name: 'urgent' }), { code: 'TASK_TAG_NAME_EXISTS', statusCode: 409 });
   await h.create({ hostId: 8 });
   for (const fields of [
@@ -397,9 +399,10 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   };
   assert.equal((await send('admin/tasks/task-tags/list', {}, { auth: false })).status, 401);
   assert.equal((await send('admin/tasks/task-tags/create', {}, { csrf: false })).status, 401);
-  const created = await send('admin/tasks/task-tags/create', { name: 'Urgent', color: '#FF0000', hostId: 999 });
+  const created = await send('admin/tasks/task-tags/create', { name: 'Urgent', color: '#FF0000', hostId: 999, createdByUserId: 999 });
   assert.equal(created.status, 200);
   assert.equal(created.body.data.tag.hostId, 7);
+  assert.equal(created.body.data.tag.createdByUserId, 9);
   assert.equal(created.body.data.tag.dataValues, undefined);
   const tagId = created.body.data.tag.id;
   user = { ...user, id: 22, isAdminUser: 0 };

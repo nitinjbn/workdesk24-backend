@@ -271,6 +271,7 @@ export class UserService {
   async createAppUser(payload: any): Promise<any> {
     const {
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -316,6 +317,7 @@ export class UserService {
     const currentUnixTime = DateTimeFormatUtil.getCurrentUnixTime();
     const createAppUserResult = await usersRepository.createAppUser({
       hostId,
+      createdByUserId,
       name,
       email,
       enteredMobileNumber,
@@ -654,8 +656,8 @@ export class UserService {
     await usersRepository.updateUserDeviceDetails(payload);
   }
 
-  async addDesignation(payload: { hostId: number; designation: string }): Promise<any> {
-    const { hostId, designation } = payload;
+  async addDesignation(payload: { hostId: number; designation: string; createdByUserId: number }): Promise<any> {
+    const { hostId, designation, createdByUserId } = payload;
 
     // Check if the designation already exists for the host
     const existingDesignation = await usersRepository.getDesignations({
@@ -669,6 +671,7 @@ export class UserService {
     const result = await usersRepository.addDesignation({
       hostId,
       designation,
+      createdByUserId,
     });
     return {
       designation: result,

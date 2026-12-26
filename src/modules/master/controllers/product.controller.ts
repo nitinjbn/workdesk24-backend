@@ -2,10 +2,19 @@ import { Response, NextFunction } from 'express';
 import productService from '../services/product.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
+import { createConfiguredError } from '../../../shared/utils/error.util';
 import {
   getMediaResourceType,
   uploadBufferToMediaStorage,
 } from '../../../shared/utils/media-storage.util';
+
+function getCreatorId(req: AuthRequest): number {
+  const userId = Number(req.user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+  }
+  return userId;
+}
 
 export class ProductController {
   async getCategories(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -163,13 +172,18 @@ export class ProductController {
   }
 
   async createProduct(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
-    await this.executeUserScopedReport(
-      req,
-      res,
-      next,
-      (payload, scope) => productService.createProduct(payload as any, scope),
-      'Product created successfully'
-    );
+    try {
+      const createdByUserId = getCreatorId(req);
+      await this.executeUserScopedReport(
+        req,
+        res,
+        next,
+        (payload, scope) => productService.createProduct({ ...payload, createdByUserId }, scope),
+        'Product created successfully'
+      );
+    } catch (error) {
+      next(error);
+    }
   }
 
   async updateProduct(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -212,7 +226,9 @@ export class ProductController {
   async createCategory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const { hostId, categoryName } = req.body;
-      const createResult = await productService.createCategory({ hostId, categoryName });
+      const createResult = await productService.createCategory({
+        hostId, categoryName, createdByUserId: getCreatorId(req),
+      });
       res.json({
         success: true,
         message: 'Category created successfully',
@@ -258,7 +274,9 @@ export class ProductController {
   async createBrand(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const { hostId, brandName } = req.body;
-      const createResult = await productService.createBrand({ hostId, brandName });
+      const createResult = await productService.createBrand({
+        hostId, brandName, createdByUserId: getCreatorId(req),
+      });
       res.json({
         success: true,
         message: 'Brand created successfully',

@@ -206,6 +206,11 @@ export class UserController {
 
   async createAppUser(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        res.status(401).json({ success: false, message: 'Authentication required' } as ApiResponse);
+        return;
+      }
       const {
         hostId,
         name,
@@ -284,6 +289,7 @@ export class UserController {
 
       const createUserResult = await userService.createAppUser({
         hostId: effectiveHostId,
+        createdByUserId,
         name,
         email: emailValidationResult.email,
         employeeCode,
@@ -635,6 +641,11 @@ export class UserController {
 
   async addDesignation(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        res.status(401).json({ success: false, message: 'Authentication required' } as ApiResponse);
+        return;
+      }
       const { hostId, designation } = req.body;
 
       if (!hostId || !designation) {
@@ -648,6 +659,7 @@ export class UserController {
       const result = await userService.addDesignation({
         hostId,
         designation,
+        createdByUserId,
       });
 
       res.json({

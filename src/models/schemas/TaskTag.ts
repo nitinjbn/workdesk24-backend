@@ -12,6 +12,7 @@ export interface TaskTagAttributes extends TaskTagSummary {
   hostId: number;
   description?: string | null;
   createdAt: number;
+  createdByUserId?: number | null;
   updatedAt?: number | null;
   deletedAt?: number | null;
 }
@@ -28,6 +29,7 @@ class TaskTag extends Model<TaskTagAttributes, TaskTagCreationAttributes> implem
   public isEnabled!: number;
   public isDeleted!: number;
   public createdAt!: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number | null;
   public deletedAt?: number | null;
 
@@ -47,6 +49,7 @@ export function initTaskTag(sequelize: Sequelize): typeof TaskTag {
     isEnabled: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 1 },
     isDeleted: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
     createdAt: { type: DataTypes.BIGINT, allowNull: false },
+    createdByUserId: { type: DataTypes.BIGINT, allowNull: true },
     updatedAt: { type: DataTypes.BIGINT, allowNull: true },
     deletedAt: { type: DataTypes.BIGINT, allowNull: true, defaultValue: null },
   }, {

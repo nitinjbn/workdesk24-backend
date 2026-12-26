@@ -139,6 +139,10 @@ export class CustomerController {
       assignedUserIds = [],
     } = req.body;
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
       if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
         throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
       }
@@ -179,6 +183,7 @@ export class CustomerController {
         customerMedia,
         customerAttribute,
         assignedUserIds,
+        createdByUserId,
       });
       res.json({
         success: true,
@@ -368,6 +373,10 @@ export class CustomerController {
 
   async addCustomerType(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
       const { hostId, customerType } = req.body;
 
       if (!hostId || !customerType) {
@@ -381,6 +390,7 @@ export class CustomerController {
       const result = await customerService.addCustomerType({
         hostId,
         customerType,
+        createdByUserId,
       });
 
       res.json({
