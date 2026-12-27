@@ -691,7 +691,7 @@ test('hierarchy returns nested reporting users with host, access, and cycle boun
   };
   h.teams.set(10, { id: 10, hostId: 7, teamName: 'Sales', teamLeaderId: 22, isDeleted: 0 });
   const scope = { ...admin, userAccess: { allowedUserIds: [22, 25, 26, 27, 28, 29] } };
-  const result = await h.service.hierarchy({ ...scope, teamId: 10 });
+  const result = await h.service.hierarchy({ ...scope, teamLeaderId: 22 });
   assert.deepEqual(result, { hierarchy: {
     userId: 22, name: 'ZSM', profileImageUrl: 'zsm.png', designation: 'Zonal Manager', members: [
       { userId: 25, name: 'ASM', profileImageUrl: null, designation: 'Area Manager', members: [
@@ -721,6 +721,52 @@ test('hierarchy returns nested reporting users with host, access, and cycle boun
   await assert.rejects(h.service.hierarchy({ ...scope, teamId: 12 }), { code: 'USER_NOT_FOUND', statusCode: 404 });
   h.repository.findHierarchyUsers = async () => { throw new Error('Database unavailable'); };
   await assert.rejects(h.service.hierarchy({ ...scope, teamLeaderId: 22 }), /Database unavailable/);
+});
+
+test('team hierarchy includes only active selected members and preserves their internal reporting', async () => {
+  const h = harness();
+  const users = [
+    { id: 21, hostId: 7, name: 'Leader', isDeleted: 0 },
+    { id: 22, hostId: 7, name: 'Manager', reportingManagerId: 21, isDeleted: 0 },
+    { id: 25, hostId: 7, name: 'Member', reportingManagerId: 22, isDeleted: 0 },
+    { id: 26, hostId: 7, name: 'Other team member', reportingManagerId: 21, isDeleted: 0 },
+    { id: 27, hostId: 7, name: 'Other subteam member', reportingManagerId: 22, isDeleted: 0 },
+    { id: 28, hostId: 7, name: 'Outside manager', reportingManagerId: 26, isDeleted: 0 },
+    { id: 29, hostId: 7, name: 'Disabled membership', reportingManagerId: 21, isDeleted: 0 },
+    { id: 30, hostId: 7, name: 'Deleted', reportingManagerId: 21, isDeleted: 1 },
+    { id: 31, hostId: 8, name: 'Foreign', reportingManagerId: 21, isDeleted: 0 },
+    { id: 32, hostId: 7, name: 'Cycle A', reportingManagerId: 33, isDeleted: 0 },
+    { id: 33, hostId: 7, name: 'Cycle B', reportingManagerId: 32, isDeleted: 0 },
+    { id: 34, hostId: 7, name: 'Out of scope', reportingManagerId: 21, isDeleted: 0 },
+  ];
+  h.teams.set(10, { id: 10, hostId: 7, teamName: 'Selected', teamLeaderId: 21, isDeleted: 0 });
+  h.teams.set(11, { id: 11, hostId: 7, teamName: 'Other', teamLeaderId: 21, isDeleted: 0 });
+  h.repository.findActiveMemberIds = async (hostId, teamId) => {
+    assert.equal(hostId, 7);
+    return (teamId === 10 ? [22, 25, 28, 30, 31, 32, 33, 34] : [26])
+      .map((userId) => ({ userId }));
+  };
+  h.repository.findHierarchyUsers = async (hostId, ids, column, access) =>
+    users.filter((user) => user.hostId === hostId && user.isDeleted === 0 &&
+      ids.includes(user[column]) &&
+      (access.allowedUserIds === null || access.allowedUserIds.includes(user.id)))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+  const scope = { ...admin, userAccess: { allowedUserIds: [21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33] } };
+  const node = (userId, name, members = []) =>
+    ({ userId, name, profileImageUrl: null, designation: null, members });
+  assert.deepEqual((await h.service.hierarchy({ ...scope, teamId: 10 })).hierarchy,
+    node(21, 'Leader', [
+      node(22, 'Manager', [node(25, 'Member')]),
+      node(28, 'Outside manager'),
+      node(32, 'Cycle A', [node(33, 'Cycle B')]),
+    ]));
+  assert.deepEqual((await h.service.hierarchy({ ...scope, teamId: 11 })).hierarchy,
+    node(21, 'Leader', [node(26, 'Other team member')]));
+  assert.deepEqual((await h.service.hierarchy({
+    ...scope, teamId: 10, userAccess: { allowedUserIds: [21, 25] },
+  })).hierarchy, node(21, 'Leader', [node(25, 'Member')]));
+  h.repository.findActiveMemberIds = async () => [];
+  assert.deepEqual((await h.service.hierarchy({ ...scope, teamId: 10 })).hierarchy, node(21, 'Leader'));
 });
 
 test('hierarchy repository applies host and user scope to every level and designation lookup', async (t) => {
@@ -765,6 +811,10 @@ test('hierarchy route uses trusted access context and permits read-only support'
   });
   t.mock.method(Team, 'findOne', async ({ where }) =>
     where.hostId === 7 && where.id === 10 ? { teamLeaderId: 22 } : null);
+  t.mock.method(TeamMember, 'findAll', async ({ where }) => {
+    assert.deepEqual(where, { hostId: 7, teamId: 10, isEnabled: 1 });
+    return [{ userId: 25 }, { userId: 26 }];
+  });
   t.mock.method(Designation, 'findAll', async () => [{ id: 1, name: 'ZSM' }]);
   const app = express();
   app.use(express.json(), cookieParser());
@@ -807,6 +857,8 @@ test('hierarchy route uses trusted access context and permits read-only support'
   const supportBody = await supportResponse.json();
   assert.equal(supportBody.data.hierarchy.userId, 22);
   assert.equal(supportBody.data.hierarchy.designation, 'ZSM');
+  assert.deepEqual(supportBody.data.hierarchy.members.map((member) => member.userId), [25]);
+  assert.deepEqual(supportBody.data.hierarchy.members[0].members.map((member) => member.userId), [26]);
   const outOfScope = await fetch(url, {
     method: 'POST', headers, body: JSON.stringify({ teamLeaderId: 99 }),
   });

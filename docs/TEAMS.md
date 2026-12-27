@@ -69,8 +69,12 @@ Administrators and switched support administrators see all such teams; non-admin
 team leaders see only teams whose `teamLeaderId` is their own authenticated user ID.
 
 `/hierarchy` resolves `teamId` to its leader, or uses `teamLeaderId` directly.
-It returns that user as the root, with nested `members` following
-`reportingManagerId` across teams. Each node has `userId`, `name`,
+It returns that user as the root. With `teamId`, only active members of that
+team are included, nested by `reportingManagerId` within the selected team.
+Members whose manager is outside the visible selected team are attached to the
+root. Cycles are broken by attaching one affected member to the root. With
+`teamLeaderId`, nested `members` follow `reportingManagerId` across teams.
+Each node has `userId`, `name`,
 `profileImageUrl`, `designation` (name), and `members`; missing profile images
 and designations are `null`. Only non-deleted users in the authenticated host
 are included. Non-admin team leaders can select themselves or someone in their

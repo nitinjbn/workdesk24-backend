@@ -340,10 +340,12 @@ export class TeamService {
     }
 
     let leaderId: number;
+    let teamId: number | undefined;
     if (payload.teamId !== undefined) {
+      teamId = this.positiveInteger(payload.teamId, 'teamId');
       const team = await this.repository.find(
         payload.hostId,
-        this.positiveInteger(payload.teamId, 'teamId')
+        teamId
       );
       if (!team) throw teamError('TEAM_NOT_FOUND', 'Team not found', 404);
       if (team.teamLeaderId == null) {
@@ -379,22 +381,65 @@ export class TeamService {
     };
 
     const root = addNode(leader);
-    let managerIds = [root.userId];
-    while (managerIds.length) {
-      const reports = await this.repository.findHierarchyUsers(
-        payload.hostId, managerIds, 'reportingManagerId', payload.userAccess
-      );
-      const nextManagerIds: number[] = [];
-      for (const report of reports) {
-        const id = memberNumber(report.id, 'user ID', 1, 'hierarchy');
-        const managerId = memberNumber(report.reportingManagerId, 'reporting manager ID', 1, 'hierarchy');
-        const manager = nodes.get(managerId);
-        if (manager && !nodes.has(id)) {
-          manager.members.push(addNode(report));
-          nextManagerIds.push(id);
+    if (teamId !== undefined) {
+      const memberships = await this.repository.findActiveMemberIds(payload.hostId, teamId);
+      const memberIds = [...new Set(memberships.map((member) =>
+        memberNumber(member.userId, 'user ID', 1, 'membership')
+      ))].filter((id) => id !== leaderId);
+      const users = memberIds.length
+        ? await this.repository.findHierarchyUsers(payload.hostId, memberIds, 'id', payload.userAccess)
+        : [];
+      const reportsByManager = new Map<number, HierarchyNode[]>();
+      const managerByNode = new Map<HierarchyNode, number | null>();
+      for (const user of users) {
+        const node = addNode(user);
+        managerByNode.set(node, user.reportingManagerId == null
+          ? null
+          : memberNumber(user.reportingManagerId, 'reporting manager ID', 1, 'hierarchy'));
+      }
+      for (const [node, managerId] of managerByNode) {
+        const parentId = managerId !== null && nodes.has(managerId) ? managerId : root.userId;
+        const reports = reportsByManager.get(parentId) ?? [];
+        reports.push(node);
+        reportsByManager.set(parentId, reports);
+      }
+
+      const attached = new Set([root.userId]);
+      for (const start of [root, ...managerByNode.keys()]) {
+        if (start !== root) {
+          if (attached.has(start.userId)) continue;
+          root.members.push(start);
+          attached.add(start.userId);
+        }
+        const queue = [start];
+        for (let i = 0; i < queue.length; i++) {
+          const manager = queue[i];
+          for (const report of reportsByManager.get(manager.userId) ?? []) {
+            if (attached.has(report.userId)) continue;
+            manager.members.push(report);
+            attached.add(report.userId);
+            queue.push(report);
+          }
         }
       }
-      managerIds = nextManagerIds;
+    } else {
+      let managerIds = [root.userId];
+      while (managerIds.length) {
+        const reports = await this.repository.findHierarchyUsers(
+          payload.hostId, managerIds, 'reportingManagerId', payload.userAccess
+        );
+        const nextManagerIds: number[] = [];
+        for (const report of reports) {
+          const id = memberNumber(report.id, 'user ID', 1, 'hierarchy');
+          const managerId = memberNumber(report.reportingManagerId, 'reporting manager ID', 1, 'hierarchy');
+          const manager = nodes.get(managerId);
+          if (manager && !nodes.has(id)) {
+            manager.members.push(addNode(report));
+            nextManagerIds.push(id);
+          }
+        }
+        managerIds = nextManagerIds;
+      }
     }
 
     const designationIds = [...new Set(designations.values())];

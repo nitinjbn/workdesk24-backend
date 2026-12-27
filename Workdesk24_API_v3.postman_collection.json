@@ -2257,7 +2257,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/hierarchy", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "hierarchy"] },
-                "description": "Supply exactly one of teamId or teamLeaderId. Returns { success, message, data: { hierarchy: { userId, name, profileImageUrl, designation, members: [...] } } }. The root is the selected leader; members recursively follow reportingManagerId. Non-admin leaders may select themselves or a user in their reporting hierarchy. Only non-deleted users from the authenticated host are included."
+                "description": "Supply exactly one of teamId or teamLeaderId. Returns { success, message, data: { hierarchy: { userId, name, profileImageUrl, designation, members: [...] } } }. With teamId, only active members of that team are included and nested by reportingManagerId; members whose manager is outside the visible team attach to the leader. Cycles are broken at the leader. With teamLeaderId, reports recursively follow reportingManagerId across teams. Non-admin leaders may select themselves or a user in their reporting hierarchy. Only non-deleted users from the authenticated host and within the user's access scope are included."
               },
               "response": []
             },
