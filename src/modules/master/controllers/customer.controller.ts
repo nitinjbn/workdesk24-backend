@@ -59,6 +59,28 @@ const bulkApprovalRequestSchema = z.object({
   approvalReason: z.string().trim().min(1).optional(),
 });
 
+const customerMobileRequestSchema = z.object({
+  hostId: z.union([
+    z.number({ error: 'hostId must be a positive integer.' })
+      .int({ error: 'hostId must be a positive integer.' })
+      .positive({ error: 'hostId must be a positive integer.' }),
+    z.string({ error: 'hostId must be a positive integer.' })
+      .regex(/^[1-9]\d*$/, { error: 'hostId must be a positive integer.' }),
+  ], {
+    error: (issue) => issue.input == null
+      ? 'hostId is required.'
+      : 'hostId must be a positive integer.',
+  }),
+  mobile: z.string({
+    error: (issue) => issue.input == null
+      ? 'Mobile number is required.'
+      : 'Mobile number must be a string.',
+  }).max(20, { error: 'Mobile number must not exceed 20 characters.' })
+    .refine((value) => value.trim().length > 0, {
+      message: 'Mobile number is required.',
+    }),
+}, { error: 'Request body must be an object.' });
+
 export class CustomerController {
   async getCustomerTypes(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     const { hostId, filter, page, limit, sorting } = req.body;
@@ -88,6 +110,39 @@ export class CustomerController {
         success: true,
         message: 'Customers retrieved successfully',
         data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async validateMobile(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
+
+      const parsed = customerMobileRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw createConfiguredError('VALIDATION_ERROR', parsed.error.issues[0]?.message);
+      }
+      if (String(parsed.data.hostId) !== String(req.user.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
+
+      const exists = await customerService.mobileExists({
+        hostId: req.user.hostId,
+        mobile: parsed.data.mobile,
+      });
+
+      if (exists) {
+        throw createConfiguredError('DUPLICATE_MOBILE_NUMBER');
+      }
+
+      res.json({
+        success: true,
+        message: 'Mobile number is available.',
+        data: { exists: false },
       } as ApiResponse);
     } catch (error) {
       next(error);

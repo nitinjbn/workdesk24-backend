@@ -75,6 +75,20 @@ test('read-only support allows the customer report filter lookup', () => {
   assert.equal(continued, true);
 });
 
+test('read-only support allows customer mobile validation', () => {
+  const response = createResponse();
+  let continued = false;
+  requireSupportReadOnlyPolicy(
+    {
+      path: '/customers/validateMobile',
+      authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
+    },
+    response,
+    () => { continued = true; }
+  );
+  assert.equal(continued, true);
+});
+
 test('read-only support denies unclassified POST routes by default', () => {
   const response = createResponse();
   let continued = false;

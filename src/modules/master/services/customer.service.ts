@@ -30,6 +30,14 @@ import areaService from '../../area-management/services/area.service';
 type ProductInstance = typeof Product.prototype;
 
 export class CustomerService {
+  async mobileExists(payload: { hostId: number; mobile: string }): Promise<boolean> {
+    const match = /^(?:\+91|0)?([6-9]\d{9})$/.exec(payload.mobile);
+    const mobiles = match
+      ? [match[1], `+91${match[1]}`, `0${match[1]}`]
+      : [payload.mobile];
+    return customerRepository.mobileExists({ hostId: payload.hostId, mobiles });
+  }
+
   async lockCustomerForAssignment(hostId: number, customerId: number, transaction: Transaction): Promise<void> {
     const customer = await customerRepository.lockCustomerForAssignment(hostId, customerId, transaction);
     if (!customer) {

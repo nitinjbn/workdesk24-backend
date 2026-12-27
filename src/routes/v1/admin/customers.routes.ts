@@ -19,6 +19,7 @@ router.post(
   customerController.getCustomerTypes.bind(customerController)
 );
 router.post('/customers/getCustomers', customerController.getCustomers.bind(customerController));
+router.post('/customers/validateMobile', customerController.validateMobile.bind(customerController));
 router.post(
   '/customers/getAllCustomers',
   customerController.getAllCustomers.bind(customerController)

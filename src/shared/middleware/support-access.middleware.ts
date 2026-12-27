@@ -28,6 +28,7 @@ const READ_ONLY_SUPPORT_ROUTES = new Set([
   '/customers/getCustomerTypes',
   '/customers/getCustomers',
   '/customers/getAllCustomers',
+  '/customers/validateMobile',
   '/customers/getCustomerDetails',
   '/products/getCategories',
   '/products/getBrands',

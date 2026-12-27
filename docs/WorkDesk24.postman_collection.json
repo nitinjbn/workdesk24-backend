@@ -4401,6 +4401,29 @@
                                                                                      ]
                                                                     },
                                                                     {
+                                                                        "name":  "Validate Customer Mobile",
+                                                                        "request":  {
+                                                                                        "method":  "POST",
+                                                                                        "header":  [
+                                                                                                       {"key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text"},
+                                                                                                       {"key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                                                                       {"key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text"},
+                                                                                                       {"key": "Content-Type", "value": "application/json"}
+                                                                                                   ],
+                                                                                        "body":  {
+                                                                                                     "mode": "raw",
+                                                                                                     "raw": "{\n  \"hostId\": 1,\n  \"mobile\": \"9876543210\"\n}"
+                                                                                                 },
+                                                                                        "url":  {
+                                                                                                    "raw": "{{BASE_URL}}/api/v1/admin/customers/validateMobile",
+                                                                                                    "host": ["{{BASE_URL}}"],
+                                                                                                    "path": ["api", "v1", "admin", "customers", "validateMobile"]
+                                                                                                },
+                                                                                        "description": "Checks non-deleted customers in the authenticated host. Indian mobile formats XXXXXXXXXX, +91XXXXXXXXXX and 0XXXXXXXXXX are treated as equivalent for 10-digit numbers beginning with 6-9; other values are compared as stored. Available numbers return data.exists: false; duplicates return HTTP 400 with code DUPLICATE_MOBILE_NUMBER. Invalid payloads return HTTP 400 with a message identifying the first error. This check does not enforce uniqueness during customer creation."
+                                                                                    },
+                                                                        "response":  []
+                                                                    },
+                                                                    {
                                                                         "name":  "Get All Customers",
                                                                         "request":  {
                                                                                         "method":  "POST",

@@ -39,6 +39,14 @@ import CustomerUserAssignment from '../../../models/schemas/CustomerUserAssignme
 //type ProductInstance = typeof Product.prototype;
 
 export class customerRepository {
+  async mobileExists({ hostId, mobiles }: { hostId: number; mobiles: string[] }): Promise<boolean> {
+    const customer = await Customer.findOne({
+      attributes: ['id'],
+      where: { hostId, mobile: { [Op.in]: mobiles }, isDeleted: 0 },
+    });
+    return customer !== null;
+  }
+
   async getCustomerTypes(params: {
     hostId: number;
     filter?: Record<string, unknown>;

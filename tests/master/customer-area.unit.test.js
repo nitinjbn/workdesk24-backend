@@ -23,6 +23,91 @@ async function request(controller, action, body, hostId = 1) {
   return response;
 }
 
+test('customer mobile validation detects every combination of Indian mobile formats', async (t) => {
+  const formats = ['8826019950', '+918826019950', '08826019950'];
+  let storedMobile;
+  const find = t.mock.method(Customer, 'findOne', async ({ where }) =>
+    where.mobile[Op.in].includes(storedMobile) ? { id: 4 } : null);
+
+  for (const saved of formats) {
+    storedMobile = saved;
+    for (const submitted of formats) {
+      await assert.rejects(
+        request(customerController, 'validateMobile', { hostId: 1, mobile: submitted }),
+        {
+          statusCode: 400,
+          code: 'DUPLICATE_MOBILE_NUMBER',
+          message: 'The mobile number is already in use. Please use a different mobile number.',
+        }
+      );
+    }
+  }
+  assert.equal(find.mock.callCount(), 9);
+  assert.deepEqual(find.mock.calls[0].arguments[0], {
+    attributes: ['id'],
+    where: { hostId: 1, mobile: { [Op.in]: formats }, isDeleted: 0 },
+  });
+});
+
+test('customer mobile validation preserves host, deletion, and non-Indian matching', async (t) => {
+  const customers = [
+    { hostId: 2, mobile: '+918826019950', isDeleted: 0 },
+    { hostId: 1, mobile: '08826019950', isDeleted: 1 },
+    { hostId: 1, mobile: '+12025550123', isDeleted: 0 },
+  ];
+  const find = t.mock.method(Customer, 'findOne', async ({ where }) =>
+    customers.find((customer) =>
+      customer.hostId === where.hostId && customer.isDeleted === where.isDeleted &&
+      where.mobile[Op.in].includes(customer.mobile)
+    ) || null);
+
+  assert.deepEqual(
+    await request(customerController, 'validateMobile', { hostId: '1', mobile: '8826019950' }),
+    { success: true, message: 'Mobile number is available.', data: { exists: false } }
+  );
+  await assert.rejects(
+    request(customerController, 'validateMobile', { hostId: 1, mobile: '+12025550123' }),
+    { statusCode: 400, code: 'DUPLICATE_MOBILE_NUMBER' }
+  );
+  assert.deepEqual(find.mock.calls[1].arguments[0].where.mobile[Op.in], ['+12025550123']);
+});
+
+test('customer mobile validation rejects invalid requests and other hosts before querying', async (t) => {
+  const find = t.mock.method(Customer, 'findOne', async () => null);
+  for (const [body, message] of [
+    [{ mobile: '9876543210' }, 'hostId is required.'],
+    [{ hostId: null, mobile: '9876543210' }, 'hostId is required.'],
+    [{ hostId: 0, mobile: '9876543210' }, 'hostId must be a positive integer.'],
+    [{ hostId: 'abc', mobile: '9876543210' }, 'hostId must be a positive integer.'],
+    [{ hostId: 1.5, mobile: '9876543210' }, 'hostId must be a positive integer.'],
+    [{ hostId: 1 }, 'Mobile number is required.'],
+    [{ hostId: 1, mobile: null }, 'Mobile number is required.'],
+    [{ hostId: 1, mobile: '' }, 'Mobile number is required.'],
+    [{ hostId: 1, mobile: '   ' }, 'Mobile number is required.'],
+    [{ hostId: 1, mobile: 9876543210 }, 'Mobile number must be a string.'],
+    [{ hostId: 1, mobile: '1'.repeat(21) }, 'Mobile number must not exceed 20 characters.'],
+    [[], 'Request body must be an object.'],
+  ]) {
+    await assert.rejects(request(customerController, 'validateMobile', body), {
+      statusCode: 400, code: 'VALIDATION_ERROR', message,
+    });
+  }
+  await assert.rejects(
+    request(customerController, 'validateMobile', { hostId: 2, mobile: '9876543210' }),
+    { statusCode: 403 }
+  );
+  assert.equal(find.mock.callCount(), 0);
+});
+
+test('customer mobile validation propagates database errors', async (t) => {
+  const error = new Error('Database unavailable');
+  t.mock.method(Customer, 'findOne', async () => { throw error; });
+  await assert.rejects(
+    request(customerController, 'validateMobile', { hostId: 1, mobile: '9876543210' }),
+    error
+  );
+});
+
 function mockCustomerWrites(t) {
   t.mock.method(sequelize, 'transaction', async (work) => work({ LOCK: { UPDATE: 'UPDATE' } }));
   t.mock.method(UserDailySummary, 'findOne', async () => null);
