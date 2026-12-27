@@ -15,6 +15,7 @@ import visitsRoutes from './visits.routes';
 import beatPlanRoutes from './beat-plans.routes';
 import teamsRoutes from './teams.routes';
 import areasRoutes from './areas.routes';
+import customersRoutes from './customers.routes';
 import orderShareController from '../../../modules/sync/controllers/order-share.controller';
 
 const router = Router();
@@ -34,6 +35,7 @@ router.use('/visits', apiLogRouteContext('app', 'visits'), visitsRoutes);
 router.use('/beat-plans', apiLogRouteContext('app', 'visits'), beatPlanRoutes);
 router.use('/teams', apiLogRouteContext('app', 'teams'), teamsRoutes);
 router.use('/areas', apiLogRouteContext('app', 'areas'), areasRoutes);
+router.use('/customers', apiLogRouteContext('app', 'customers'), customersRoutes);
 
 // Sync related routes
 router.post('/sync/deviceHealth', syncController.syncDeviceHealth.bind(syncController));

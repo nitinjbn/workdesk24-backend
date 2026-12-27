@@ -1,5 +1,6 @@
 import customerRepository from '../repositories/customer.repository';
 import { Transaction } from 'sequelize';
+import { isSupportedCountry } from 'libphonenumber-js/max';
 import {
   GetProductsPayload,
   GetProductDetailsByIdPayload,
@@ -26,15 +27,49 @@ import { CONFIG } from '../../../config/constants';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import { deleteMediaFromStorage } from '../../../shared/utils/media-storage.util';
 import areaService from '../../area-management/services/area.service';
+import { PhoneUtil, PhoneValidationResult } from '../../../shared/utils/phone.util';
 
 type ProductInstance = typeof Product.prototype;
 
 export class CustomerService {
-  async mobileExists(payload: { hostId: number; mobile: string }): Promise<boolean> {
-    const match = /^(?:\+91|0)?([6-9]\d{9})$/.exec(payload.mobile);
-    const mobiles = match
-      ? [match[1], `+91${match[1]}`, `0${match[1]}`]
-      : [payload.mobile];
+  async mobileExists(payload: {
+    hostId: number;
+    mobile: string;
+    countryIsoCode?: string | null;
+  }): Promise<boolean> {
+    const countryIsoCode = payload.countryIsoCode?.trim().toUpperCase() || 'IN';
+    if (!isSupportedCountry(countryIsoCode)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'User countryIsoCode is not supported.');
+    }
+
+    let validation: PhoneValidationResult;
+    try {
+      validation = PhoneUtil.validate(payload.mobile, countryIsoCode);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Only mobile numbers are allowed.') {
+        throw createConfiguredError('VALIDATION_ERROR', error.message);
+      }
+      throw error;
+    }
+    if (!validation.success) {
+      throw createConfiguredError('VALIDATION_ERROR', validation.message);
+    }
+    if (validation.country !== countryIsoCode) {
+      throw createConfiguredError('VALIDATION_ERROR', 'Mobile number does not match the user country.');
+    }
+    let mobiles = [payload.mobile];
+    if (countryIsoCode === 'IN') {
+      if (!validation.e164 || !validation.nationalNumber || !validation.national) {
+        throw createConfiguredError('VALIDATION_ERROR', 'Unable to normalize mobile number.');
+      }
+      mobiles = [...new Set([
+        payload.mobile,
+        payload.mobile.trim(),
+        validation.e164,
+        validation.nationalNumber,
+        validation.national.replace(/\D/g, ''),
+      ])];
+    }
     return customerRepository.mobileExists({ hostId: payload.hostId, mobiles });
   }
 

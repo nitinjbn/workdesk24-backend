@@ -183,12 +183,13 @@ test('authentication populates the leader flag from the current user record', as
   });
   t.mock.method(userRepository, 'findById', async () => ({
     id: 11, hostId: 7, email: 'admin@example.com', roleId: 1,
-    isAdminUser: 0, isTeamLeader: 1, accountStatus: 'ACTIVE',
+    isAdminUser: 0, isTeamLeader: 1, accountStatus: 'ACTIVE', countryIsoCode: 'US',
   }));
   const token = jwt.sign({ userId: 11, tokenType: 'access' }, process.env.JWT_SECRET);
   const req = { headers: { authorization: `Bearer ${token}` }, cookies: {} };
   await authMiddleware(req, {}, (error) => assert.ifError(error));
   assert.equal(req.user.isTeamLeader, 1);
+  assert.equal(req.user.countryIsoCode, 'US');
 });
 
 test('the protected admin router preserves JSON and multipart bodies while setting context', async (t) => {

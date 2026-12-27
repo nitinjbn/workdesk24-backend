@@ -98,6 +98,7 @@ test('switch access token resolves current host from session state and keeps ori
     isSuperAdmin: 1,
     isTeamLeader: 1,
     accountStatus: 'ACTIVE',
+    countryIsoCode: 'GB',
   }));
   context.mock.method(switchSessionRepository, 'findBySwitchSessionId', async () => ({
     switchSessionId: 'switch-uuid',
@@ -124,6 +125,7 @@ test('switch access token resolves current host from session state and keeps ori
   assert.equal(request.user.hostId, 42);
   assert.equal(request.user.isSuperAdmin, 1);
   assert.equal(request.user.isTeamLeader, 1);
+  assert.equal(request.user.countryIsoCode, 'GB');
   assert.equal(request.authContext.originalHostId, 5);
   assert.equal(request.authContext.currentHostId, 42);
   assert.equal(request.authContext.accessMode, 'SUPPORT_READ_ONLY');

@@ -5,6 +5,7 @@ export interface AuthUser {
   hostId: number;
   email: string;
   name?: string;
+  countryIsoCode?: string | null;
   roleId: number;
   isFieldAppUser?: number;
   isAdminUser?: number;

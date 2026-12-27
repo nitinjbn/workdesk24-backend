@@ -133,6 +133,7 @@ export class CustomerController {
       const exists = await customerService.mobileExists({
         hostId: req.user.hostId,
         mobile: parsed.data.mobile,
+        countryIsoCode: req.user.countryIsoCode,
       });
 
       if (exists) {

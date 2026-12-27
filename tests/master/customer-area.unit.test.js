@@ -13,10 +13,10 @@ const { Op } = require('sequelize');
 const moment = require('moment-timezone');
 const { CONFIG } = require('../../src/config/constants');
 
-async function request(controller, action, body, hostId = 1) {
+async function request(controller, action, body, hostId = 1, countryIsoCode) {
   let response;
   await controller[action](
-    { body, user: { id: 2, hostId } },
+    { body, user: { id: 2, hostId, countryIsoCode } },
     { json: (payload) => { response = payload; } },
     (error) => { throw error; }
   );
@@ -66,10 +66,44 @@ test('customer mobile validation preserves host, deletion, and non-Indian matchi
     { success: true, message: 'Mobile number is available.', data: { exists: false } }
   );
   await assert.rejects(
-    request(customerController, 'validateMobile', { hostId: 1, mobile: '+12025550123' }),
+    request(customerController, 'validateMobile', { hostId: 1, mobile: '+12025550123' }, 1, 'US'),
     { statusCode: 400, code: 'DUPLICATE_MOBILE_NUMBER' }
   );
   assert.deepEqual(find.mock.calls[1].arguments[0].where.mobile[Op.in], ['+12025550123']);
+});
+
+test('customer mobile validation applies equivalent formats only for India', async (t) => {
+  const find = t.mock.method(Customer, 'findOne', async () => null);
+  for (const [country, mobile, variants] of [
+    ['US', '2025550123', ['2025550123']],
+    ['US', '+12025550123', ['+12025550123']],
+    ['DE', '015123456789', ['015123456789']],
+    ['DE', '+4915123456789', ['+4915123456789']],
+    ['IN', '8826019950', ['8826019950', '+918826019950', '08826019950']],
+    [null, '8826019950', ['8826019950', '+918826019950', '08826019950']],
+  ]) {
+    const result = await request(customerController, 'validateMobile', {
+      hostId: 1, mobile, countryIsoCode: 'US',
+    }, 1, country);
+    assert.deepEqual(result.data, { exists: false });
+    assert.deepEqual(find.mock.calls.at(-1).arguments[0].where.mobile[Op.in], variants);
+  }
+});
+
+test('customer mobile validation rejects invalid numbers and unsupported user countries', async (t) => {
+  const find = t.mock.method(Customer, 'findOne', async () => null);
+  for (const [mobile, country, message] of [
+    ['123', 'IN', 'Mobile number is not possible.'],
+    ['01123456789', 'IN', 'Only mobile numbers are allowed.'],
+    ['+12025550123', 'IN', 'Mobile number does not match the user country.'],
+    ['8826019950', 'ZZ', 'User countryIsoCode is not supported.'],
+  ]) {
+    await assert.rejects(
+      request(customerController, 'validateMobile', { hostId: 1, mobile }, 1, country),
+      { statusCode: 400, code: 'VALIDATION_ERROR', message }
+    );
+  }
+  assert.equal(find.mock.callCount(), 0);
 });
 
 test('customer mobile validation rejects invalid requests and other hosts before querying', async (t) => {
@@ -106,6 +140,76 @@ test('customer mobile validation propagates database errors', async (t) => {
     request(customerController, 'validateMobile', { hostId: 1, mobile: '9876543210' }),
     error
   );
+});
+
+test('app and admin mobile routes apply country-specific duplicate matching', async (t) => {
+  const express = require('express');
+  const jwt = require('jsonwebtoken');
+  const cookieParser = require('cookie-parser');
+  const { once } = require('node:events');
+  const userRepository = require('../../src/modules/auth/repositories/user.repository').default;
+  const appRoutes = require('../../src/routes/v1/app').default;
+  const adminRoutes = require('../../src/routes/v1/admin').default;
+  const { errorHandler } = require('../../src/shared/middleware/error-handler.middleware');
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'customer-mobile-test-secret';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(userRepository, 'findById', async (id) => ({
+    id, hostId: 1, accountStatus: 'ACTIVE', countryIsoCode: id === 3 || id === 5 ? 'IN' : 'US',
+    isAdminUser: id === 3 || id === 4 ? 1 : 0, isFieldAppUser: 1,
+  }));
+  const find = t.mock.method(Customer, 'findOne', async ({ where }) =>
+    ['+12025550123', '08826019950'].some((mobile) => where.mobile[Op.in].includes(mobile))
+      ? { id: 4 } : null);
+  const app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+  app.use('/api/v1/app', appRoutes);
+  app.use('/api/v1/admin', adminRoutes);
+  app.use(errorHandler);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve, reject) =>
+    server.close((error) => error ? reject(error) : resolve())));
+  await once(server, 'listening');
+  const token = jwt.sign({ userId: 2, tokenType: 'access' }, process.env.JWT_SECRET);
+  async function post(body, authorization = `Bearer ${token}`, scope = 'app') {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/${scope}/customers/validateMobile`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', authorization,
+        'x-csrf-token': 'test-csrf', cookie: 'wd24_admin_csrf=test-csrf',
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  assert.equal((await post({ hostId: 1, mobile: '2025550123' }, '')).status, 401);
+  assert.equal((await post({ hostId: 2, mobile: '2025550123' })).status, 403);
+  const duplicate = await post({ hostId: 1, mobile: '+12025550123' });
+  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.body.code, 'DUPLICATE_MOBILE_NUMBER');
+  const available = await post({ hostId: 1, mobile: '2025550123' });
+  assert.equal(available.status, 200);
+  assert.deepEqual(available.body.data, { exists: false });
+  assert.deepEqual(find.mock.calls[0].arguments[0].where, {
+    hostId: 1, isDeleted: 0, mobile: { [Op.in]: ['+12025550123'] },
+  });
+
+  const indianAppToken = jwt.sign({ userId: 5, tokenType: 'access' }, process.env.JWT_SECRET);
+  assert.equal((await post({ hostId: 1, mobile: '+918826019950' }, `Bearer ${indianAppToken}`)).body.code,
+    'DUPLICATE_MOBILE_NUMBER');
+  const indianAdminToken = jwt.sign({ userId: 3, tokenType: 'access' }, process.env.JWT_SECRET);
+  assert.equal((await post({ hostId: 1, mobile: '8826019950' }, `Bearer ${indianAdminToken}`, 'admin')).body.code,
+    'DUPLICATE_MOBILE_NUMBER');
+  const usAdminToken = jwt.sign({ userId: 4, tokenType: 'access' }, process.env.JWT_SECRET);
+  const adminAvailable = await post({ hostId: 1, mobile: '2025550123' }, `Bearer ${usAdminToken}`, 'admin');
+  assert.equal(adminAvailable.status, 200);
+  assert.deepEqual(adminAvailable.body.data, { exists: false });
 });
 
 function mockCustomerWrites(t) {
