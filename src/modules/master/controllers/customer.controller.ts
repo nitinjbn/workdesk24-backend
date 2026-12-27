@@ -130,14 +130,21 @@ export class CustomerController {
         throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
       }
 
-      const exists = await customerService.mobileExists({
+      const match = await customerService.findMobileMatch({
         hostId: req.user.hostId,
         mobile: parsed.data.mobile,
         countryIsoCode: req.user.countryIsoCode,
       });
 
-      if (exists) {
-        throw createConfiguredError('DUPLICATE_MOBILE_NUMBER');
+      if (match) {
+        const error = createConfiguredError('DUPLICATE_MOBILE_NUMBER');
+        res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          message: error.message,
+          data: { exists: true, ...match },
+        });
+        return;
       }
 
       res.json({

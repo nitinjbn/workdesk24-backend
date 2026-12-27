@@ -39,12 +39,14 @@ import CustomerUserAssignment from '../../../models/schemas/CustomerUserAssignme
 //type ProductInstance = typeof Product.prototype;
 
 export class customerRepository {
-  async mobileExists({ hostId, mobiles }: { hostId: number; mobiles: string[] }): Promise<boolean> {
-    const customer = await Customer.findOne({
+  async findCustomerByMobile({
+    hostId, mobiles,
+  }: { hostId: number; mobiles: string[] }): Promise<typeof Customer.prototype | null> {
+    return Customer.findOne({
       attributes: ['id'],
       where: { hostId, mobile: { [Op.in]: mobiles }, isDeleted: 0 },
+      order: [['id', 'ASC']],
     });
-    return customer !== null;
   }
 
   async getCustomerTypes(params: {

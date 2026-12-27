@@ -32,11 +32,11 @@ import { PhoneUtil, PhoneValidationResult } from '../../../shared/utils/phone.ut
 type ProductInstance = typeof Product.prototype;
 
 export class CustomerService {
-  async mobileExists(payload: {
+  async findMobileMatch(payload: {
     hostId: number;
     mobile: string;
     countryIsoCode?: string | null;
-  }): Promise<boolean> {
+  }): Promise<{ customer: unknown } | null> {
     const countryIsoCode = payload.countryIsoCode?.trim().toUpperCase() || 'IN';
     if (!isSupportedCountry(countryIsoCode)) {
       throw createConfiguredError('VALIDATION_ERROR', 'User countryIsoCode is not supported.');
@@ -70,7 +70,11 @@ export class CustomerService {
         validation.national.replace(/\D/g, ''),
       ])];
     }
-    return customerRepository.mobileExists({ hostId: payload.hostId, mobiles });
+    const { hostId } = payload;
+    const match = await customerRepository.findCustomerByMobile({ hostId, mobiles });
+    if (!match) return null;
+
+    return this.getCustomerDetails({ hostId, customerId: match.id }, { hostId });
   }
 
   async lockCustomerForAssignment(hostId: number, customerId: number, transaction: Transaction): Promise<void> {
