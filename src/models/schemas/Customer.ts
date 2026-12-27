@@ -91,6 +91,12 @@ class Customer
       constraints: false,
     });
 
+    Customer.belongsTo(models.User, {
+      foreignKey: 'createdByUserId',
+      as: 'createdByUser',
+      constraints: false,
+    });
+
     Customer.hasMany(models.CustomerMedia, {
       foreignKey: 'customerId',
       as: 'customerMedia',

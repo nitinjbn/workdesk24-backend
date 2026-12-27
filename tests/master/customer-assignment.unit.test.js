@@ -73,6 +73,8 @@ test('paginated customers select customer type and area with host-scoped left jo
   assert.match(selectSql, /`Customer`\.`areaId`/);
   assert.match(selectSql, /`areaDetails`\.`name` AS `areaName`/);
   assert.match(selectSql, /LEFT OUTER JOIN `wd_areas` AS `areaDetails` ON `Customer`\.`areaId` = `areaDetails`\.`id` AND `areaDetails`\.`hostId` = 1/);
+  assert.match(selectSql, /`createdByUser`\.`name` AS `createdByUserName`/);
+  assert.match(selectSql, /LEFT OUTER JOIN `wd_users` AS `createdByUser` ON `Customer`\.`createdByUserId` = `createdByUser`\.`id`/);
   assert.match(
     selectSql,
     /ORDER BY `Customer`\.`createdAt` DESC, `Customer`\.`updatedAt` DESC/
@@ -84,8 +86,10 @@ test('customer list serializes assigned users', async () => {
   const originalFindAll = Customer.findAll;
   const customer = Customer.build({ id: 1, hostId: 1, customerName: 'Test customer', areaId: 9 });
   customer.setDataValue('areaName', 'Central');
+  customer.setDataValue('createdByUserName', 'Creator');
   const noArea = Customer.build({ id: 2, hostId: 1, customerName: 'No area', areaId: null });
   noArea.setDataValue('areaName', null);
+  noArea.setDataValue('createdByUserName', null);
   customer.setDataValue('customerUserAssignments', [
     { userId: 7, user: { id: 7, name: 'Test user', employeeCode: 'E007' } },
   ]);
@@ -101,12 +105,32 @@ test('customer list serializes assigned users', async () => {
   const [serializedCustomer, serializedNoArea] = JSON.parse(JSON.stringify(result.data));
   assert.equal(serializedCustomer.areaId, 9);
   assert.equal(serializedCustomer.areaName, 'Central');
+  assert.equal(serializedCustomer.createdByUserName, 'Creator');
   assert.equal(serializedNoArea.areaId, null);
   assert.equal(serializedNoArea.areaName, null);
+  assert.equal(serializedNoArea.createdByUserName, null);
   assert.deepEqual(serializedCustomer.assignedUsers, [
     { userId: 7, employeeName: 'Test user', employeeCode: 'E007' },
   ]);
   assert.equal('customerUserAssignments' in serializedCustomer, false);
+});
+
+test('customer download selects creator name without applying pagination', async (t) => {
+  const select = t.mock.method(Customer.sequelize, 'query', async () => []);
+  const count = t.mock.method(Customer, 'count', async () => 0);
+
+  const result = await customerRepository.getCustomers({
+    hostId: 7, page: 2, limit: 10, download: true, filter: { approvalStatus: 'PENDING' },
+  });
+
+  assert.deepEqual(result, { data: [] });
+  assert.equal(count.mock.callCount(), 0);
+  const [sql] = select.mock.calls[0].arguments;
+  assert.match(sql, /`createdByUser`\.`name` AS `createdByUserName`/);
+  assert.match(sql, /LEFT OUTER JOIN `wd_users` AS `createdByUser`/);
+  assert.match(sql, /`Customer`\.`hostId` = 7/);
+  assert.match(sql, /`Customer`\.`approvalStatus` = 'PENDING'/);
+  assert.doesNotMatch(sql, /\bLIMIT\b/);
 });
 
 async function requestCustomerNames(body, hostId = 7) {

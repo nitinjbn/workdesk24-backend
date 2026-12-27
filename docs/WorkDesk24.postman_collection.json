@@ -4354,13 +4354,23 @@
                                                                     },
                                                                     {
                                                                         "name":  "Get Customers",
-                                                                    "description":  "Returns areaId and areaName for each customer; both are null when no area is assigned. By default, customers are sorted by createdAt descending, then updatedAt descending.",
+                                                                    "description":  "Returns createdByUserName for each customer, or null when the creator is unavailable. Returns areaId and areaName; both are null when no area is assigned. By default, customers are sorted by createdAt descending, then updatedAt descending.",
                                                                         "request":  {
                                                                                         "method":  "POST",
                                                                                         "header":  [
                                                                                                        {
+                                                                                                           "key":  "Authorization",
+                                                                                                           "value":  "Bearer {{ADMIN_TOKEN}}",
+                                                                                                           "type":  "text"
+                                                                                                       },
+                                                                                                       {
                                                                                                            "key":  "x-csrf-token",
-                                                                                                           "value":  "{{ADMIN_TOKEN}}",
+                                                                                                           "value":  "{{ADMIN_CSRF_TOKEN}}",
+                                                                                                           "type":  "text"
+                                                                                                       },
+                                                                                                       {
+                                                                                                           "key":  "Cookie",
+                                                                                                           "value":  "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}",
                                                                                                            "type":  "text"
                                                                                                        },
                                                                                                        {

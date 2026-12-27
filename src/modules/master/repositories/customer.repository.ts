@@ -262,11 +262,18 @@ export class customerRepository {
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerTypeName'],
           [db.Sequelize.col('areaDetails.name'), 'areaName'],
+          [db.Sequelize.col('createdByUser.name'), 'createdByUserName'],
         ],
         exclude: ['id', 'hostId', 'isDeleted', 'deletedAt'],
       },
       where,
       include: [
+        {
+          model: db.User,
+          as: 'createdByUser',
+          attributes: [],
+          required: false,
+        },
         {
           model: Area,
           as: 'areaDetails',
