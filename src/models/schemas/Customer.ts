@@ -10,6 +10,8 @@ interface CustomerCreationAttributes extends Optional<
   | 'customerName'
   | 'customerTypeId'
   | 'areaId'
+  | 'otherAreaName'
+  | 'distanceMeters'
   | 'contactPerson'
   | 'mobile'
   | 'alternateMobile'
@@ -47,6 +49,8 @@ class Customer
   public customerName!: string;
   public customerTypeId?: number;
   public areaId?: number | null;
+  public otherAreaName?: string | null;
+  public distanceMeters?: number | null;
   public contactPerson?: string;
   public mobile?: string;
   public alternateMobile?: string;
@@ -148,6 +152,16 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       },
       areaId: {
         type: DataTypes.BIGINT,
+        allowNull: true,
+        defaultValue: null,
+      },
+      otherAreaName: {
+        type: DataTypes.STRING(30),
+        allowNull: true,
+        defaultValue: null,
+      },
+      distanceMeters: {
+        type: DataTypes.INTEGER,
         allowNull: true,
         defaultValue: null,
       },

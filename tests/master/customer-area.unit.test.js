@@ -10,6 +10,8 @@ const customerRepository = require('../../src/modules/master/repositories/custom
 const migration = require('../../src/migrations/20261210190000-add-customer-area');
 const dailySummaryMigration = require('../../src/migrations/20261215220000-add-total-customers-created-to-daily-summary');
 const creatorMigration = require('../../src/migrations/20261226110000-add-customer-type-creator');
+const otherAreaMigration = require('../../src/migrations/20261228100000-add-customer-other-area-name');
+const distanceMigration = require('../../src/migrations/20261228110000-add-customer-distance-meters');
 const { Op } = require('sequelize');
 const moment = require('moment-timezone');
 const { CONFIG } = require('../../src/config/constants');
@@ -269,6 +271,56 @@ test('admin and app create save an optional tenant-scoped area', async (t) => {
   assert.equal(create.mock.calls[1].arguments[0].createdByUserType, 'USER');
 });
 
+test('app customer creation saves the optional other area independently of areaId', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  const body = { hostId: 1, customerName: 'Customer' };
+  const response = await request(syncController, 'createCustomer', {
+    ...body, areaId: 9, otherAreaName: '  Other locality  ',
+  });
+  await request(syncController, 'createCustomer', { ...body, otherAreaName: 'A'.repeat(150) });
+  await request(syncController, 'createCustomer', { ...body, otherAreaName: null });
+  await request(syncController, 'createCustomer', body);
+
+  assert.deepEqual(response.data, { customerId: 4 });
+  assert.equal(create.mock.calls[0].arguments[0].areaId, 9);
+  assert.deepEqual(create.mock.calls.map((call) => call.arguments[0].otherAreaName), [
+    'Other locality', 'A'.repeat(150), null, undefined,
+  ]);
+});
+
+test('app customer creation rejects invalid other area names without writing', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  for (const otherAreaName of ['', '   ', 'A'.repeat(151), 42, {}, []]) {
+    await assert.rejects(request(syncController, 'createCustomer', {
+      hostId: 1, customerName: 'Customer', otherAreaName,
+    }), { code: 'VALIDATION_ERROR' });
+  }
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('app customer creation saves optional distanceMeters including zero and the six-digit limit', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  const body = { hostId: 1, customerName: 'Customer' };
+  for (const distanceMeters of [0, 1, 999999, null]) {
+    const response = await request(syncController, 'createCustomer', { ...body, distanceMeters });
+    assert.deepEqual(response.data, { customerId: 4 });
+  }
+  await request(syncController, 'createCustomer', body);
+  assert.deepEqual(create.mock.calls.map((call) => call.arguments[0].distanceMeters), [
+    0, 1, 999999, null, undefined,
+  ]);
+});
+
+test('app customer creation rejects invalid distanceMeters without writing', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  for (const distanceMeters of [-1, 1000000, 1.5, '100', true, {}, NaN, Infinity]) {
+    await assert.rejects(request(syncController, 'createCustomer', {
+      hostId: 1, customerName: 'Customer', distanceMeters,
+    }), { code: 'VALIDATION_ERROR' });
+  }
+  assert.equal(create.mock.callCount(), 0);
+});
+
 test('admin customer creation records the authenticated creator instead of a client value', async (t) => {
   const { create } = mockCustomerWrites(t);
   const result = await request(customerController, 'createCustomer', {
@@ -377,6 +429,49 @@ test('customer area migration creates a nullable, host-scoped foreign key and to
   assert.equal(calls[0][3].allowNull, true);
   assert.deepEqual(calls[1][2], ['hostId', 'areaId']);
   assert.deepEqual(calls[2][2].references, { table: 'wd_areas', fields: ['hostId', 'id'] });
+});
+
+test('other area name migration adds a nullable customer column only once', async () => {
+  const calls = [];
+  let exists = false;
+  const queryInterface = {
+    describeTable: async (table) => {
+      assert.equal(table, 'wd_customers');
+      return exists ? { otherAreaName: {} } : {};
+    },
+    addColumn: async (...args) => { calls.push(args); exists = true; },
+  };
+  await otherAreaMigration.up(queryInterface);
+  await otherAreaMigration.up(queryInterface);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'wd_customers');
+  assert.equal(calls[0][1], 'otherAreaName');
+  assert.equal(calls[0][2].type.options.length, 150);
+  assert.equal(calls[0][2].allowNull, true);
+  assert.equal(Customer.rawAttributes.otherAreaName.type.options.length, 150);
+  await assert.rejects(otherAreaMigration.down(), /Cannot automatically remove/);
+});
+
+test('customer distance migration adds a nullable integer only once', async () => {
+  const calls = [];
+  let exists = false;
+  const queryInterface = {
+    describeTable: async (table) => {
+      assert.equal(table, 'wd_customers');
+      return exists ? { distanceMeters: {} } : {};
+    },
+    addColumn: async (...args) => { calls.push(args); exists = true; },
+  };
+  await distanceMigration.up(queryInterface);
+  await distanceMigration.up(queryInterface);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'wd_customers');
+  assert.equal(calls[0][1], 'distanceMeters');
+  assert.equal(calls[0][2].type.key, 'INTEGER');
+  assert.equal(calls[0][2].allowNull, true);
+  assert.equal(calls[0][2].defaultValue, null);
+  assert.equal(Customer.rawAttributes.distanceMeters.type.key, 'INTEGER');
+  await assert.rejects(distanceMigration.down(), /Cannot automatically remove/);
 });
 
 test('app customer creation recalculates the creator count in the same transaction', async (t) => {

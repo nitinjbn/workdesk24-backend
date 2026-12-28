@@ -618,6 +618,8 @@ export interface CustomerAttributes {
   customerName: string;
   customerTypeId?: number;
   areaId?: number | null;
+  otherAreaName?: string | null;
+  distanceMeters?: number | null;
   contactPerson?: string;
   mobile?: string;
   alternateMobile?: string;

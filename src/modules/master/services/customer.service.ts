@@ -471,6 +471,23 @@ export class CustomerService {
 
     // Validate required fields
     this.validateCustomer(payload);
+    const otherAreaName: unknown = otherPayload.otherAreaName;
+    if (otherAreaName != null && (
+      typeof otherAreaName !== 'string' ||
+      !otherAreaName.trim() ||
+      Array.from(otherAreaName.trim()).length > 150
+    )) {
+      throw createConfiguredError('VALIDATION_ERROR', 'otherAreaName must contain 1 to 150 characters or be null');
+    }
+    const distanceMeters: unknown = otherPayload.distanceMeters;
+    if (distanceMeters != null && (
+      typeof distanceMeters !== 'number' ||
+      !Number.isInteger(distanceMeters) ||
+      distanceMeters < 0 ||
+      distanceMeters > 999999
+    )) {
+      throw createConfiguredError('VALIDATION_ERROR', 'distanceMeters must be an integer between 0 and 999999 or null');
+    }
     await this.validateArea(otherPayload.hostId, otherPayload.areaId);
 
     const createCustomerResult = await customerRepository.createCustomer({
@@ -480,6 +497,8 @@ export class CustomerService {
       customerName: otherPayload.customerName,
       customerTypeId: otherPayload.customerTypeId,
       areaId: otherPayload.areaId,
+      otherAreaName: typeof otherAreaName === 'string' ? otherAreaName.trim() : otherAreaName,
+      distanceMeters,
       contactPerson: otherPayload.contactPerson,
       email: otherPayload.email,
       mobile: otherPayload.mobile,

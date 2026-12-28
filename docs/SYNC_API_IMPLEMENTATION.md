@@ -41,7 +41,19 @@ All sync endpoints require JWT authentication via Bearer token and use POST meth
 
 Each customer includes numeric `areaId` and `areaName`. Both are null when no
 area is assigned; `areaName` is null if the assigned area cannot be found in
-the requested host.
+the requested host. `otherAreaName` is a separate nullable free-text value.
+Each customer also includes nullable `distanceMeters`.
+
+#### Create Customer
+**POST** `/api/v1/app/sync/createCustomer`
+
+The optional `otherAreaName` is a string of 1–150 characters after trimming, or
+null. It is saved on the customer and may be supplied alongside `areaId`; it
+does not create an area or change the assigned `areaId`. The response remains
+`{ "success": true, "message": "Customer created successfully", "data": { "customerId": 4 } }`.
+The optional `distanceMeters` is a whole number from 0 to 999999 or null, stored
+on the customer; omitting it stores null. Run the customer other-area-name and
+distance migrations before deploying this change.
 
 #### 1. Sync Attendance
 **POST** `/api/v1/app/sync/attendance`
