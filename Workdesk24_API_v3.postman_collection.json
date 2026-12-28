@@ -313,9 +313,17 @@
               "host": ["{{BASE_URL}}"],
               "path": ["api", "v1", "app", "areas", "list"]
             },
-            "description": "Returns all enabled, non-deleted areas for the authenticated user's host without pagination. Each area contains only id, hostId and name. Legacy pagination and filters are ignored."
+            "description": "Returns all enabled, non-deleted areas for the authenticated user's host without pagination. Each area contains id, hostId, name and boundaryType. RADIUS areas include latitude, longitude and radiusMeters; POLYGON areas include polygons ordered by sequence and ID, each with id, sequence and GeoJSON boundary. Legacy pagination and filters are ignored."
           },
-          "response": []
+          "response": [
+            {
+              "name": "Radius and polygon areas",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Area request completed successfully\",\n  \"data\": {\n    \"areas\": [\n      { \"id\": 1, \"hostId\": 12, \"name\": \"Radius area\", \"boundaryType\": \"RADIUS\", \"latitude\": 28.5, \"longitude\": 77.2, \"radiusMeters\": 300 },\n      { \"id\": 2, \"hostId\": 12, \"name\": \"Polygon area\", \"boundaryType\": \"POLYGON\", \"polygons\": [{ \"id\": 8, \"sequence\": 1, \"boundary\": { \"type\": \"Polygon\", \"coordinates\": [[[77, 28], [78, 28], [78, 29], [77, 29], [77, 28]]] } }] }\n    ]\n  }\n}"
+            }
+          ]
         },
 {
   "name": "Beat Plans",

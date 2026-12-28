@@ -230,7 +230,10 @@ customer, for example:
 
 `POST /api/v1/app/areas/list` returns all enabled, non-deleted areas for the
 authenticated user's host, without pagination. Each area contains only `id`,
-`hostId`, and `name`. Send `{}`; legacy pagination and filter fields are ignored.
+`hostId`, `name`, and `boundaryType`. Radius areas also contain `latitude`,
+`longitude`, and `radiusMeters`. Polygon areas contain `polygons`, ordered by
+sequence and ID, with each polygon's `id`, `sequence`, and GeoJSON `boundary`.
+Send `{}`; legacy pagination and filter fields are ignored.
 The admin area-list API includes boundary type and radius fields. Area-based
 customer matching includes customers inside a radius area (including its edge),
 while explicit customer area assignments retain priority. Customers without

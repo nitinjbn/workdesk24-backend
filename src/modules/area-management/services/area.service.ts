@@ -369,7 +369,30 @@ export class AreaService {
     positiveInteger(actor.id, 'userId');
     if (!isRecord(body)) throw fail('Request body must be an object');
     const areas = await this.repo.listAppAreas(actor.hostId);
-    return { areas: areas.map(({ id, hostId, name }) => ({ id, hostId, name })) };
+    const polygonAreaIds = areas
+      .filter((area) => area.boundaryType === 'POLYGON')
+      .map((area) => Number(area.id));
+    const polygons = polygonAreaIds.length
+      ? await this.repo.listAppPolygons(actor.hostId, polygonAreaIds)
+      : [];
+    const polygonsByArea = new Map<number, Array<{ id: number; sequence: number; boundary: AreaPolygon['coordinates'] }>>();
+    for (const polygon of polygons) {
+      const areaId = Number(polygon.areaId);
+      const group = polygonsByArea.get(areaId) ?? [];
+      group.push({ id: polygon.id, sequence: polygon.sequence, boundary: polygon.coordinates });
+      polygonsByArea.set(areaId, group);
+    }
+    return {
+      areas: areas.map(({ id, hostId, name, boundaryType, latitude, longitude, radiusMeters }) => ({
+        id,
+        hostId,
+        name,
+        boundaryType,
+        ...(boundaryType === 'RADIUS'
+          ? { latitude, longitude, radiusMeters }
+          : { polygons: polygonsByArea.get(Number(id)) ?? [] }),
+      })),
+    };
   }
 
   private async listForActor(actor: AreaActor, body: Body) {

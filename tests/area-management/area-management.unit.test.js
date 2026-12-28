@@ -5,7 +5,7 @@ process.env.NODE_ENV = 'test';
 process.env.DB_NAME_TEST = 'wd_area_management_unit_test';
 
 const { UniqueConstraintError, Op } = require('sequelize');
-const { sequelize, Area } = require('../../src/models');
+const { sequelize, Area, AreaPolygon } = require('../../src/models');
 const areaService = require('../../src/modules/area-management/services/area.service');
 const { AreaService } = areaService;
 const { AreaRepository } = require('../../src/modules/area-management/repositories/area.repository');
@@ -690,38 +690,86 @@ test('admin getAllAreas forwards the authenticated actor and returns the expecte
   assert.equal(error, failure);
 });
 
-test('app area list returns all limited fields for the authenticated host without granting admin access', async () => {
+test('app area list returns boundary-specific fields for the authenticated host without granting admin access', async () => {
   const calls = [];
   const areas = Array.from({ length: 125 }, (_, index) => ({
     id: index + 1, hostId: 12, name: `Area ${index + 1}`, description: 'Private detail',
+    boundaryType: index < 2 ? 'POLYGON' : 'RADIUS',
+    latitude: 28.5, longitude: 77.2, radiusMeters: 300,
   }));
   const service = new AreaService(repository({
     listAppAreas: async (hostId) => {
       calls.push(hostId);
       return areas;
     },
+    listAppPolygons: async (hostId, areaIds) => {
+      calls.push([hostId, areaIds]);
+      return [
+        { id: 8, areaId: 1, sequence: 1, coordinates: polygon() },
+        { id: 9, areaId: 1, sequence: 2, coordinates: polygon(1) },
+      ];
+    },
   }), async () => { throw new Error('App list must not request date settings'); });
   const body = { hostId: 999, page: 2, limit: 5, filters: { search: 'North', isEnabled: 0 } };
   const employee = { ...actor, isAdmin: false };
   const appResult = await service.appList(employee, body);
   assert.equal(appResult.areas.length, 125);
-  assert.deepEqual(appResult.areas[0], { id: 1, hostId: 12, name: 'Area 1' });
+  assert.deepEqual(appResult.areas[0], {
+    id: 1, hostId: 12, name: 'Area 1', boundaryType: 'POLYGON',
+    polygons: [
+      { id: 8, sequence: 1, boundary: polygon() },
+      { id: 9, sequence: 2, boundary: polygon(1) },
+    ],
+  });
+  assert.deepEqual(appResult.areas[1], {
+    id: 2, hostId: 12, name: 'Area 2', boundaryType: 'POLYGON', polygons: [],
+  });
+  assert.deepEqual(appResult.areas[2], {
+    id: 3, hostId: 12, name: 'Area 3', boundaryType: 'RADIUS',
+    latitude: 28.5, longitude: 77.2, radiusMeters: 300,
+  });
   assert.deepEqual(Object.keys(appResult), ['areas']);
-  assert.deepEqual(calls, [12]);
+  assert.deepEqual(calls, [12, [12, [1, 2]]]);
   await assert.rejects(() => service.list(employee, body), { statusCode: 403 });
   await assert.rejects(() => service.create(employee, {}), { statusCode: 403 });
   await assert.rejects(() => service.appList({ ...employee, hostId: 0 }, body), { statusCode: 400 });
   await assert.rejects(() => service.appList(employee, null), { statusCode: 400 });
 });
 
+test('app area list skips polygon lookup when no polygon areas exist', async () => {
+  const service = new AreaService(repository({
+    listAppAreas: async () => [{
+      id: 1, hostId: 12, name: 'Radius', boundaryType: 'RADIUS',
+      latitude: 0, longitude: 0, radiusMeters: 10,
+    }],
+    listAppPolygons: async () => { throw new Error('Unexpected polygon query'); },
+  }));
+  assert.deepEqual(await service.appList(actor, {}), {
+    areas: [{
+      id: 1, hostId: 12, name: 'Radius', boundaryType: 'RADIUS',
+      latitude: 0, longitude: 0, radiusMeters: 10,
+    }],
+  });
+});
+
 test('app area query selects only enabled non-deleted areas for the host without pagination', async (t) => {
   const findAll = t.mock.method(Area, 'findAll', async () => []);
   await new AreaRepository().listAppAreas(12);
   assert.deepEqual(findAll.mock.calls[0].arguments[0], {
-    attributes: ['id', 'hostId', 'name'],
+    attributes: ['id', 'hostId', 'name', 'boundaryType', 'latitude', 'longitude', 'radiusMeters'],
     where: { hostId: 12, isEnabled: 1, isDeleted: 0 },
     order: [['createdAt', 'DESC'], ['id', 'DESC']],
     raw: true,
+  });
+});
+
+test('app polygon query selects active polygons for the host and requested areas in order', async (t) => {
+  const findAll = t.mock.method(AreaPolygon, 'findAll', async () => []);
+  await new AreaRepository().listAppPolygons(12, [1, 2]);
+  assert.deepEqual(findAll.mock.calls[0].arguments[0], {
+    attributes: ['id', 'areaId', 'sequence', 'coordinates'],
+    where: { hostId: 12, areaId: { [Op.in]: [1, 2] }, isDeleted: 0 },
+    order: [['sequence', 'ASC'], ['id', 'ASC']],
   });
 });
 

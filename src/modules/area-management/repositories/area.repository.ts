@@ -131,10 +131,18 @@ export class AreaRepository {
 
   listAppAreas(hostId: number) {
     return Area.findAll({
-      attributes: ['id', 'hostId', 'name'],
+      attributes: ['id', 'hostId', 'name', 'boundaryType', 'latitude', 'longitude', 'radiusMeters'],
       where: { hostId, isEnabled: 1, isDeleted: 0 },
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
       raw: true,
+    });
+  }
+
+  listAppPolygons(hostId: number, areaIds: number[]) {
+    return AreaPolygon.findAll({
+      attributes: ['id', 'areaId', 'sequence', 'coordinates'],
+      where: { hostId, areaId: { [Op.in]: areaIds }, isDeleted: 0 },
+      order: [['sequence', 'ASC'], ['id', 'ASC']],
     });
   }
 
