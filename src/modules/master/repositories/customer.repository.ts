@@ -1,4 +1,4 @@
-import { FindAndCountOptions, Op, Transaction } from 'sequelize';
+import { FindAndCountOptions, Op, Transaction, UniqueConstraintError } from 'sequelize';
 import db, {
   Product,
   ProductAttribute,
@@ -38,7 +38,25 @@ import CustomerUserAssignment from '../../../models/schemas/CustomerUserAssignme
 
 //type ProductInstance = typeof Product.prototype;
 
+export class CustomerCreateUniqueError extends Error {
+  constructor(public readonly original: UniqueConstraintError) {
+    super('Customer creation encountered a unique constraint');
+  }
+}
+
 export class customerRepository {
+  transaction<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
+    return db.sequelize.transaction(work);
+  }
+
+  findSyncedCustomer(hostId: number, localId: string) {
+    return Customer.findOne({
+      attributes: ['id'],
+      where: { hostId, localId, isDeleted: 0 },
+      raw: true,
+    });
+  }
+
   async findCustomerByMobile({
     hostId, mobiles,
   }: { hostId: number; mobiles: string[] }): Promise<typeof Customer.prototype | null> {
@@ -531,7 +549,7 @@ export class customerRepository {
     };
   }
 
-  async saveCustomerMedia(params: SaveCustomerMediaPayload): Promise<any> {
+  async saveCustomerMedia(params: SaveCustomerMediaPayload, transaction?: Transaction): Promise<any> {
     const {
       hostId,
       customerId,
@@ -559,21 +577,22 @@ export class customerRepository {
       sortOrder,
       isEnabled,
       createdAt,
-    });
+    }, { transaction });
 
     return newMedia;
   }
 
-  async updateCustomerMedia(params: any): Promise<any> {
+  async updateCustomerMedia(params: any, transaction?: Transaction): Promise<any> {
     const { updatePayload, where } = params;
     const updateResult = await CustomerMedia.update(updatePayload, {
       where,
+      transaction,
     });
 
     return updateResult;
   }
 
-  async saveCustomerAttributes(params: SaveCustomerAttributesPayload): Promise<any[]> {
+  async saveCustomerAttributes(params: SaveCustomerAttributesPayload, transaction?: Transaction): Promise<any[]> {
     const { hostId, customerId, attributes, createdAt } = params;
 
     if (!attributes?.length) {
@@ -593,10 +612,10 @@ export class customerRepository {
       createdAt,
     }));
 
-    return CustomerAttribute.bulkCreate(rows);
+    return CustomerAttribute.bulkCreate(rows, { transaction });
   }
 
-  async createCustomer(params: any): Promise<any> {
+  async createCustomer(params: any, transaction?: Transaction): Promise<any> {
     const {
       localId,
       hostId,
@@ -668,13 +687,21 @@ export class customerRepository {
     const reportDay = moment.unix(data.createdAt).tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
     const reportDate = reportDay.unix();
     const nextReportDate = reportDay.clone().add(1, 'day').unix();
-    return db.sequelize.transaction(async (transaction) => {
+    const createAppCustomer = async (transaction: Transaction) => {
       const summary = await UserDailySummary.findOne({
         where: { hostId, userId: createdByUserId, reportDate, isDeleted: 0 },
         transaction,
         lock: transaction.LOCK.UPDATE,
       });
-      const customer = await Customer.create(data, { transaction });
+      let customer;
+      try {
+        customer = await Customer.create(data, { transaction });
+      } catch (error) {
+        if (error instanceof UniqueConstraintError && typeof localId === 'string' && localId.length > 0) {
+          throw new CustomerCreateUniqueError(error);
+        }
+        throw error;
+      }
       if (summary) {
         const totalCustomersCreated = await Customer.count({
           where: {
@@ -692,7 +719,8 @@ export class customerRepository {
         );
       }
       return customer;
-    });
+    };
+    return transaction ? createAppCustomer(transaction) : db.sequelize.transaction(createAppCustomer);
   }
 
   async getCustomerMediaById(params: { hostId: number; mediaId: number }): Promise<any> {

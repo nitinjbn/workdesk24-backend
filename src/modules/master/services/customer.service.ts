@@ -1,4 +1,4 @@
-import customerRepository from '../repositories/customer.repository';
+import customerRepository, { CustomerCreateUniqueError } from '../repositories/customer.repository';
 import { Transaction } from 'sequelize';
 import { isSupportedCountry } from 'libphonenumber-js/max';
 import {
@@ -465,7 +465,26 @@ export class CustomerService {
     return customerRepository.getCustomerByLocalId(localId);
   }
 
-  async createCustomer(payload: any): Promise<any> {
+  async createAppCustomer(payload: any): Promise<any> {
+    this.validateCustomer(payload);
+    const localId = typeof payload.localId === 'string' && payload.localId.length > 0
+      ? payload.localId
+      : null;
+    try {
+      return await customerRepository.transaction((transaction) => this.createCustomer(payload, transaction));
+    } catch (error) {
+      if (error instanceof CustomerCreateUniqueError) {
+        if (localId !== null) {
+          const existing = await customerRepository.findSyncedCustomer(payload.hostId, localId);
+          if (existing) return existing;
+        }
+        throw error.original;
+      }
+      throw error;
+    }
+  }
+
+  async createCustomer(payload: any, transaction?: Transaction): Promise<any> {
     const { customerMedia, customerAttribute, assignedUserIds, ...otherPayload } = payload;
     const currentUnixTime = DateTimeFormatUtil.getCurrentUnixTime();
 
@@ -521,7 +540,7 @@ export class CustomerService {
       approvalStatus: otherPayload.approvalStatus || 'APPROVED',
       latitude: otherPayload.latitude,
       longitude: otherPayload.longitude,
-    });
+    }, transaction);
 
     if (createCustomerResult?.id) {
       if (customerMedia && Array.isArray(customerMedia)) {
@@ -538,7 +557,7 @@ export class CustomerService {
               sortOrder: media.sortOrder || 0,
               isEnabled: media.isEnabled !== undefined ? media.isEnabled : 1,
               createdAt: currentUnixTime,
-            });
+            }, transaction);
           } else {
             await customerRepository.updateCustomerMedia({
               updatePayload: {
@@ -550,7 +569,7 @@ export class CustomerService {
                 id: media.mediaId,
                 hostId: otherPayload.hostId,
               },
-            });
+            }, transaction);
           }
         }
       }
@@ -562,7 +581,7 @@ export class CustomerService {
           customerId: createCustomerResult.id,
           attributes: customerAttribute,
           createdAt: currentUnixTime,
-        });
+        }, transaction);
       }
 
       if (assignedUserIds && Array.isArray(assignedUserIds)) {
@@ -572,7 +591,7 @@ export class CustomerService {
           customerId: createCustomerResult.id,
           userIds: assignedUserIds,
           createdAt: currentUnixTime,
-        });
+        }, transaction);
       }
     }
 

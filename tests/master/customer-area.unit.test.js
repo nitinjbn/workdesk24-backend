@@ -12,7 +12,8 @@ const dailySummaryMigration = require('../../src/migrations/20261215220000-add-t
 const creatorMigration = require('../../src/migrations/20261226110000-add-customer-type-creator');
 const otherAreaMigration = require('../../src/migrations/20261228100000-add-customer-other-area-name');
 const distanceMigration = require('../../src/migrations/20261228110000-add-customer-distance-meters');
-const { Op } = require('sequelize');
+const customerLocalIdMigration = require('../../src/migrations/20261228120000-unique-customer-host-local-id');
+const { Op, UniqueConstraintError } = require('sequelize');
 const moment = require('moment-timezone');
 const { CONFIG } = require('../../src/config/constants');
 
@@ -271,6 +272,150 @@ test('admin and app create save an optional tenant-scoped area', async (t) => {
   assert.equal(create.mock.calls[1].arguments[0].createdByUserType, 'USER');
 });
 
+test('app customer creation stores only the first 20 mobile characters', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  const body = { hostId: 1, customerName: 'Customer' };
+  for (const mobile of [
+    '1234567890\n1234567890\nextra details',
+    '12345678901234567890',
+    '12345',
+    null,
+    '😀'.repeat(21),
+  ]) {
+    await request(syncController, 'createCustomer', { ...body, mobile });
+  }
+  await request(customerController, 'createCustomer', { ...body, mobile: '123456789012345678901' });
+  assert.deepEqual(create.mock.calls.map((call) => call.arguments[0].mobile), [
+    '1234567890\n123456789',
+    '12345678901234567890',
+    '12345',
+    null,
+    '😀'.repeat(20),
+    '123456789012345678901',
+  ]);
+});
+
+test('app customer retry returns the existing host customer without repeating related writes', async (t) => {
+  const { create } = mockCustomerWrites(t);
+  create.mock.mockImplementation(async () => { throw new UniqueConstraintError(); });
+  const lookup = t.mock.method(Customer, 'findOne', async ({ where }) => {
+    assert.deepEqual(where, { hostId: 1, localId: 'local-1', isDeleted: 0 });
+    return { id: 45 };
+  });
+  const media = t.mock.method(customerRepository, 'saveCustomerMedia', async () => {});
+  const response = await request(syncController, 'createCustomer', {
+    hostId: 1, localId: 'local-1', customerName: 'Customer',
+    customerMedia: [{ mediaUrl: 'image' }], assignedUserIds: [2],
+  });
+  assert.deepEqual(response, {
+    success: true, message: 'Customer created successfully', data: { customerId: 45 },
+  });
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(create.mock.callCount(), 1);
+  assert.equal(media.mock.callCount(), 0);
+  assert.equal(customerRepository.saveCustomerUserAssignments.mock.callCount(), 0);
+});
+
+test('app customer creation commits related records once and retries return the same ID', async (t) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  t.mock.method(sequelize, 'transaction', async (work) => work(transaction));
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
+  let saved = null;
+  t.mock.method(Customer, 'findOne', async ({ where }) => {
+    assert.deepEqual(where, { hostId: 1, localId: 'local-1', isDeleted: 0 });
+    return saved;
+  });
+  const create = t.mock.method(Customer, 'create', async (_values, options) => {
+    assert.equal(options.transaction, transaction);
+    if (saved) throw new UniqueConstraintError();
+    saved = { id: 45 };
+    return { id: 45, get: () => saved };
+  });
+  const writes = [];
+  for (const method of ['saveCustomerMedia', 'updateCustomerMedia', 'saveCustomerAttributes', 'saveCustomerUserAssignments']) {
+    t.mock.method(customerRepository, method, async (_values, tx) => {
+      assert.equal(tx, transaction);
+      writes.push(method);
+    });
+  }
+  const body = {
+    hostId: 1, localId: 'local-1', customerName: 'Customer',
+    customerMedia: [{ mediaUrl: 'image' }, { mediaId: 8 }],
+    customerAttribute: [{ attributeName: 'Type', attributeValue: 'A' }],
+    assignedUserIds: [2],
+  };
+  const first = await request(syncController, 'createCustomer', body);
+  assert.equal(Customer.findOne.mock.callCount(), 0);
+  const retry = await request(syncController, 'createCustomer', body);
+  assert.deepEqual(first, retry);
+  assert.deepEqual(first.data, { customerId: 45 });
+  assert.equal(create.mock.callCount(), 2);
+  assert.equal(Customer.findOne.mock.callCount(), 1);
+  assert.deepEqual(writes, ['saveCustomerMedia', 'updateCustomerMedia', 'saveCustomerAttributes', 'saveCustomerUserAssignments']);
+});
+
+test('app customer retry after a competing create returns the committed customer', async (t) => {
+  let rolledBack = false;
+  t.mock.method(sequelize, 'transaction', async (work) => {
+    try { return await work({ LOCK: { UPDATE: 'UPDATE' } }); }
+    catch (error) { rolledBack = true; throw error; }
+  });
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
+  let lookups = 0;
+  t.mock.method(Customer, 'findOne', async ({ where }) => {
+    assert.deepEqual(where, { hostId: 1, localId: 'local-1', isDeleted: 0 });
+    lookups += 1;
+    return { id: 45 };
+  });
+  t.mock.method(Customer, 'create', async () => { throw new UniqueConstraintError(); });
+  const response = await request(syncController, 'createCustomer', {
+    hostId: 1, localId: 'local-1', customerName: 'Customer',
+  });
+  assert.equal(rolledBack, true);
+  assert.equal(lookups, 1);
+  assert.deepEqual(response.data, { customerId: 45 });
+});
+
+test('app customer create propagates unique conflicts without an active customer in the host', async (t) => {
+  t.mock.method(sequelize, 'transaction', async (work) => work({ LOCK: { UPDATE: 'UPDATE' } }));
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
+  const lookup = t.mock.method(Customer, 'findOne', async ({ where }) => {
+    assert.deepEqual(where, { hostId: 1, localId: 'local-1', isDeleted: 0 });
+    return null;
+  });
+  const conflict = new UniqueConstraintError();
+  t.mock.method(Customer, 'create', async () => { throw conflict; });
+  await assert.rejects(request(syncController, 'createCustomer', {
+    hostId: 1, localId: 'local-1', customerName: 'Customer',
+  }), (error) => error === conflict);
+  assert.equal(lookup.mock.callCount(), 1);
+});
+
+test('app customer related writes share the creation transaction and failures roll it back', async (t) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  let rolledBack = false;
+  t.mock.method(sequelize, 'transaction', async (work) => {
+    try { return await work(transaction); } catch (error) { rolledBack = true; throw error; }
+  });
+  t.mock.method(UserDailySummary, 'findOne', async () => null);
+  t.mock.method(Customer, 'findOne', async () => null);
+  t.mock.method(Customer, 'create', async (_values, options) => {
+    assert.equal(options.transaction, transaction);
+    return { id: 4, get: () => ({ id: 4 }) };
+  });
+  const conflict = new UniqueConstraintError();
+  t.mock.method(customerRepository, 'saveCustomerMedia', async (_values, tx) => {
+    assert.equal(tx, transaction);
+    throw conflict;
+  });
+  await assert.rejects(request(syncController, 'createCustomer', {
+    hostId: 1, localId: 'local-1', customerName: 'Customer',
+    customerMedia: [{ mediaUrl: 'image' }],
+  }), (error) => error === conflict);
+  assert.equal(rolledBack, true);
+  assert.equal(Customer.findOne.mock.callCount(), 0);
+});
+
 test('app customer creation saves the optional other area independently of areaId', async (t) => {
   const { create } = mockCustomerWrites(t);
   const body = { hostId: 1, customerName: 'Customer' };
@@ -472,6 +617,26 @@ test('customer distance migration adds a nullable integer only once', async () =
   assert.equal(calls[0][2].defaultValue, null);
   assert.equal(Customer.rawAttributes.distanceMeters.type.key, 'INTEGER');
   await assert.rejects(distanceMigration.down(), /Cannot automatically remove/);
+});
+
+test('customer localId migration adds a tenant unique index and rejects existing duplicates', async () => {
+  let indexes = [];
+  let duplicates = [];
+  const calls = [];
+  const queryInterface = {
+    showIndex: async () => indexes,
+    sequelize: { query: async () => duplicates },
+    addIndex: async (...args) => { calls.push(args); indexes = [{ name: 'uq_customers_host_local_id' }]; },
+  };
+  duplicates = [{ hostId: 1 }];
+  await assert.rejects(customerLocalIdMigration.up(queryInterface), /Duplicate customer localIds/);
+  assert.equal(calls.length, 0);
+  duplicates = [];
+  await customerLocalIdMigration.up(queryInterface);
+  await customerLocalIdMigration.up(queryInterface);
+  assert.deepEqual(calls, [[
+    'wd_customers', ['hostId', 'localId'], { name: 'uq_customers_host_local_id', unique: true },
+  ]]);
 });
 
 test('app customer creation recalculates the creator count in the same transaction', async (t) => {

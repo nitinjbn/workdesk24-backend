@@ -539,7 +539,7 @@ export class SyncController {
       if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
         throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
       }
-      const result = await customerService.createCustomer({
+      const result = await customerService.createAppCustomer({
         hostId,
         localId,
         customerCode,
@@ -550,7 +550,7 @@ export class SyncController {
         distanceMeters,
         contactPerson,
         email,
-        mobile,
+        mobile: typeof mobile === 'string' ? Array.from(mobile).slice(0, 20).join('') : mobile,
         alternateMobile,
         gstNumber,
         panNumber,

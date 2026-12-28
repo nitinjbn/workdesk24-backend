@@ -289,6 +289,7 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       timestamps: false,
       indexes: [
         { fields: ['hostId'] },
+        { name: 'uq_customers_host_local_id', unique: true, fields: ['hostId', 'localId'] },
         { name: 'idx_customers_host_area', fields: ['hostId', 'areaId'] },
         { fields: ['parentCustomerId'] },
         { fields: ['customerCode'] },

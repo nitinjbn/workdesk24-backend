@@ -47,6 +47,18 @@ Each customer also includes nullable `distanceMeters`.
 #### Create Customer
 **POST** `/api/v1/app/sync/createCustomer`
 
+String `mobile` values longer than 20 characters are saved as their first
+20 characters, including whitespace and line breaks.
+
+For a non-empty `localId`, retrying an existing non-deleted customer in the
+authenticated host returns the original `customerId` with the normal success
+response after the insert encounters a unique-key conflict. The customer lookup
+is only performed after such a conflict. A retry does not update the customer or recreate media, attributes, or
+assignments. Existing customers created before this change are not repaired by a
+retry. New customer records and related writes are committed together.
+Deploy the customer host/localId unique-index migration before enabling retries;
+it fails if existing duplicate non-null localIds in a host need resolution.
+
 The optional `otherAreaName` is a string of 1–150 characters after trimming, or
 null. It is saved on the customer and may be supplied alongside `areaId`; it
 does not create an area or change the assigned `areaId`. The response remains
