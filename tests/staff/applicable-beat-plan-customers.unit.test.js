@@ -443,9 +443,9 @@ test('cache hit returns cache true', async () => {
   assert.equal(result.cache, true);
 });
 
-test('cached results from the temporary all-customer query are not reused', async () => {
+test('cached results without the areas array are not reused', async () => {
   const previousKey = buildTenantCacheKey({
-    version: 'v9',
+    version: 'v10',
     module: 'staff',
     resource: 'beat-plan-customers',
     hostId: 7,
@@ -505,7 +505,7 @@ test('applicable customers returns recurrence details from effective revisions a
       assert.equal(hostId, 7);
       assert.deepEqual(scheduleIds, [70, 71, 72]);
       return [
-        { scheduleId: 70, areaId: 3, areaName: 'North' },
+        { scheduleId: 70, areaId: '3', areaName: 'North' },
         { scheduleId: 70, areaId: 4, areaName: 'South' },
         { scheduleId: 71, areaId: 4, areaName: 'South' },
       ];
@@ -544,6 +544,7 @@ test('applicable customers returns recurrence details from effective revisions a
   assert.equal('dayOfWeek' in fresh.beatPlans[0], false);
   assert.equal('dayName' in fresh.beatPlans[0], false);
   assert.equal(fresh.beatPlans[0].areaName, '');
+  assert.deepEqual(fresh.beatPlans[0].areas, []);
   assert.equal('areaNames' in fresh.beatPlans[0], false);
   assert.deepEqual(fresh.beatPlans.filter(({ scheduleId }) => scheduleId >= 70)
     .map(({ scheduleId, areaName }) => ({ scheduleId, areaName })), [
@@ -551,7 +552,13 @@ test('applicable customers returns recurrence details from effective revisions a
     { scheduleId: 71, areaName: 'South' },
     { scheduleId: 72, areaName: '' },
   ]);
-  assert.match(keys[0], /v10/);
+  assert.deepEqual(fresh.beatPlans.filter(({ scheduleId }) => scheduleId >= 70)
+    .map(({ scheduleId, areas }) => ({ scheduleId, areas })), [
+    { scheduleId: 70, areas: [{ areaId: 3, areaName: 'North' }, { areaId: 4, areaName: 'South' }] },
+    { scheduleId: 71, areas: [{ areaId: 4, areaName: 'South' }] },
+    { scheduleId: 72, areas: [] },
+  ]);
+  assert.match(keys[0], /v11/);
   const cached = await service.applicableCustomers(actor, request);
   assert.equal(cached.cache, true);
   assert.deepEqual(cached.beatPlans, fresh.beatPlans);

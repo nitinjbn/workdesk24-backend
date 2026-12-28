@@ -249,6 +249,9 @@ revision (Monday is 1 and Sunday is 7) and the English `dayName`, such as
 `"Thursday"`; interval plans omit both fields.
 Each schedule also has `areaName`, a comma-separated string of its assigned,
 enabled, non-deleted area names. Schedules without assigned areas return `""`.
+Its `areas` array contains `{ "areaId": 3, "areaName": "North" }` objects for
+the same schedule memberships, ordered by area ID. It is empty for schedules
+without assigned areas, including customer-selection schedules.
 
 When a customer's `lastVisit.feedback` exists, its `mediaUrl` contains the
 feedback attachment URL or `null` if there is no attachment.

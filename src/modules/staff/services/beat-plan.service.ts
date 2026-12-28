@@ -1490,7 +1490,7 @@ export class BeatPlanService {
     const hostDate = moment.tz(Date.now(), hostSettings.timeZone).format('YYYY-MM-DD');
     const normalizedDate = reportDate ?? hostDate;
     const cacheKey = buildTenantCacheKey({
-      version: 'v10',
+      version: 'v11',
       module: 'staff',
       resource: 'beat-plan-customers',
       hostId: actor.hostId,
@@ -1899,11 +1899,14 @@ export class BeatPlanService {
         schedulePolygons,
         scheduleRadii,
       );
+      const areas = [...(areaNamesBySchedule.get(scheduleId) ?? new Map<number, string>())]
+        .map(([areaId, areaName]) => ({ areaId, areaName }));
       return {
         beatPlanId: Number(plan.beatPlanId),
         beatPlanName: plan.beatPlanName,
         scheduleId,
-        areaName: [...(areaNamesBySchedule.get(scheduleId)?.values() ?? [])].join(', '),
+        areaName: areas.map((area) => area.areaName).join(', '),
+        areas,
         frequency: plan.recurrenceType,
         ...(plan.recurrenceType === 'INTERVAL' ? { intervalDays: Number(plan.intervalDays) } : {}),
         ...(plan.recurrenceType === 'WEEKLY'
