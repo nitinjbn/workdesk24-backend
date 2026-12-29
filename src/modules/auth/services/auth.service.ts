@@ -997,6 +997,14 @@ export class AuthService {
     };
   }
 
+  async forceLogoutAppUser(hostId: number, userId: number): Promise<number> {
+    const user = await userRepository.findById(userId);
+    if (!user || Number(user.hostId) !== hostId || Number(user.isFieldAppUser) !== 1) {
+      throw createConfiguredError('USER_NOT_FOUND');
+    }
+    return userRefreshTokenRepository.revokeActiveAndroidForUser(hostId, userId);
+  }
+
   async logoutAdminSession(refreshToken?: string, accessToken?: string): Promise<void> {
     if (refreshToken) {
       try {

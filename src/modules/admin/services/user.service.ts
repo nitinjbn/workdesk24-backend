@@ -3,8 +3,16 @@ import { PaginationParams } from '../../../shared/types/base.types';
 import userDirectoryService from '../../auth/services/user-directory.service';
 import { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import authService from '../../auth/services/auth.service';
+import userNotificationService from '../../notifications/master/userNotificationService';
 
 export class UserService {
+  async forceLogoutAppUser(hostId: number, userId: number) {
+    const revokedSessions = await authService.forceLogoutAppUser(hostId, userId);
+    const push = await userNotificationService.sendForceLogout(hostId, userId);
+    return { userId, revokedSessions, push };
+  }
+
   async getUserFilterOptions(hostId: number, userAccess: UserAccessScope, filter: unknown = {}) {
     if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
       throw createConfiguredError('VALIDATION_ERROR', 'filter must be an object');

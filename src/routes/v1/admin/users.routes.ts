@@ -18,6 +18,7 @@ router.post(
 );
 router.post('/users/getUserDetails', userController.getUserDetails.bind(userController));
 router.post('/users/getDeviceHealth', userController.getDeviceHealth.bind(userController));
+router.post('/users/forceLogout', adminUserController.forceLogoutAppUser.bind(adminUserController));
 
 router.post(
   '/users/checkCreateAppUserEligibility',

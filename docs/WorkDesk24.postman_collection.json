@@ -3672,6 +3672,26 @@
                                                                                      ]
                                                                     },
                                                                     {
+                                                                        "name": "Force Logout App User",
+                                                                        "request": {
+                                                                          "method": "POST",
+                                                                          "header": [
+                                                                            { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text" },
+                                                                            { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}", "type": "text" },
+                                                                            { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}", "type": "text" },
+                                                                            { "key": "Content-Type", "value": "application/json" }
+                                                                          ],
+                                                                          "body": { "mode": "raw", "raw": "{\n  \"userId\": 47\n}" },
+                                                                          "url": {
+                                                                            "raw": "{{BASE_URL}}/api/v1/admin/users/forceLogout",
+                                                                            "host": ["{{BASE_URL}}"],
+                                                                            "path": ["api", "v1", "admin", "users", "forceLogout"]
+                                                                          },
+                                                                          "description": "Admin or full-support session only: revokes the target user's Android refresh sessions in the authenticated host and sends a silent FORCE_LOGOUT push to each active device token. data.push.status is SENT, PARTIAL, FAILED, or NO_DEVICE; sent and failed count provider attempts. FAILED with zero attempts indicates recipient lookup failure. SENT means accepted by FCM, not confirmed delivered. Refresh sessions stay revoked if push fails. Already-issued access tokens remain usable until expiry. The push has no custom TTL or session identifier, so delayed delivery can also log out a subsequent login."
+                                                                        },
+                                                                        "response": []
+                                                                    },
+                                                                    {
                                                                         "name":  "Get User Details",
                                                                         "request":  {
                                                                                         "method":  "POST",

@@ -302,6 +302,15 @@ export class UserRefreshTokenRepository {
     );
   }
 
+  async revokeActiveAndroidForUser(hostId: number, userId: number): Promise<number> {
+    const now = Math.floor(Date.now() / 1000);
+    const [count] = await UserRefreshToken.update(
+      { isRevoked: 1, revokedAt: now, revokedReason: 'FORCE_LOGOUT', updatedAt: now },
+      { where: { hostId, userId, deviceType: 'ANDROID', isRevoked: 0 } }
+    );
+    return count;
+  }
+
   async revokeActiveForFamily(
     userId: number,
     tokenFamily: string,
