@@ -209,20 +209,76 @@ test('logging failures do not change the API response or enqueue orphan updates'
   assert.equal(finalized.length, 0);
 });
 
-test('device health requests and responses never enter API logs', async (context) => {
+test('app device health requests and responses are logged with sensitive fields masked', async (context) => {
   for (const configuration of [null, '[7]']) {
     const { req, res, created, finalized, finish } = await makeHarness(context, configuration, {
       originalUrl: '/API/v1/app/sync/devicehealth/?test=1',
-      headers: { 'x-device-id': 'sensitive-device' },
-      body: { deviceId: 'sensitive-device', trackingDiagnostics: { trackingStatus: 'sensitive-health' } },
+      headers: { 'x-device-id': 'device-1', authorization: 'Bearer private-access-token' },
+      body: {
+        deviceId: 'device-1', trackingDiagnostics: { trackingStatus: 'ACTIVE' },
+        nested: { fcmToken: 'private-fcm', 'x-refresh-token': 'private-refresh', clientSecret: 'private-secret' },
+        items: [{ newPassword: 'private-password', api_key: 'private-api-key' }],
+      },
     });
     req.user = { id: 2, hostId: 1 };
-    res.json({ success: true, data: { details: 'sensitive-health' } });
+    res.json({
+      success: true, data: { status: 'created', sessionId: 'private-session', token: 'private-token' },
+      stack: 'private-stack',
+    });
     await finish();
     assert.equal(created.length, 1);
-    assert.equal(created[0].deviceId, undefined);
-    assert.equal(created[0].requestBody, '[device health body omitted]');
-    assert.equal(finalized[0].responseBody, '[device health response omitted]');
-    assert.doesNotMatch(JSON.stringify({ created, finalized }), /sensitive-device|sensitive-health/);
+    assert.equal(created[0].deviceId, 'device-1');
+    assert.deepEqual(created[0].requestBody, {
+      deviceId: 'device-1', trackingDiagnostics: { trackingStatus: 'ACTIVE' },
+      nested: { fcmToken: '[masked]', 'x-refresh-token': '[masked]', clientSecret: '[masked]' },
+      items: [{ newPassword: '[masked]', api_key: '[masked]' }],
+    });
+    assert.deepEqual(finalized[0].responseBody, {
+      success: true, data: { status: 'created', sessionId: '[masked]', token: '[masked]' },
+      stack: '[masked]',
+    });
+    assert.doesNotMatch(JSON.stringify({ created, finalized }), /private-/);
+  }
+});
+
+test('app device health logging still honors excluded hosts and protects error details', async (context) => {
+  const excluded = await makeHarness(context, '[7]', {
+    originalUrl: '/api/v1/app/sync/deviceHealth',
+    body: { deviceId: 'device-1' },
+  });
+  excluded.req.user = { id: 2, hostId: 7 };
+  excluded.res.json({ success: true });
+  await excluded.finish();
+  assert.equal(excluded.created.length, 0);
+
+  const included = await makeHarness(context, '[7]', {
+    originalUrl: '/api/v1/app/sync/deviceHealth',
+    body: { deviceId: 'device-1' },
+  });
+  included.req.user = { id: 2, hostId: 1 };
+  included.res.statusCode = 400;
+  createApiLoggingErrorMiddleware()(new Error('private-error'), included.req, included.res, () => {});
+  included.res.json({ success: false, code: 'DEVICE_HEALTH_INVALID_PAYLOAD', message: 'Invalid payload' });
+  await included.finish();
+  assert.deepEqual(included.finalized[0].responseBody, {
+    success: false, code: 'DEVICE_HEALTH_INVALID_PAYLOAD', message: 'Invalid payload',
+  });
+  assert.equal(included.finalized[0].errorMessage, undefined);
+});
+
+test('app device health logging masks JSON sent as text and omits unstructured responses', async (context) => {
+  for (const [body, expected] of [
+    ['{"success":true,"data":{"fcm_token":"private-token","status":"updated"}}',
+      { success: true, data: { fcm_token: '[masked]', status: 'updated' } }],
+    ['private-token', '[unstructured device health response omitted]'],
+    ['"private-token"', '[unstructured device health response omitted]'],
+  ]) {
+    const harness = await makeHarness(context, null, {
+      originalUrl: '/api/v1/app/sync/deviceHealth',
+      body: { deviceId: 'device-1' },
+    });
+    harness.res.send(body);
+    await harness.finish();
+    assert.deepEqual(harness.finalized[0].responseBody, expected);
   }
 });

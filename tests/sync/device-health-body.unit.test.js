@@ -41,23 +41,34 @@ test('device health body limit applies before global parsing, including chunked 
 
 test('app route requires a verified access token before accepting a device health request', async (t) => {
   const jwt = require('jsonwebtoken');
+  const { createApiLoggingMiddleware } = require('../../src/modules/api-logs/middleware/api-logging.middleware');
   const userRepository = require('../../src/modules/auth/repositories/user.repository').default;
   const service = require('../../src/modules/sync/services/device-health.service').default;
   const appRoutes = require('../../src/routes/v1/app').default;
   const previous = process.env.JWT_SECRET;
+  const previousSkippedHosts = process.env.API_LOG_SKIP_HOST_IDS;
   process.env.JWT_SECRET = 'device-health-test-secret';
+  delete process.env.API_LOG_SKIP_HOST_IDS;
   t.after(() => {
     if (previous === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = previous;
+    if (previousSkippedHosts === undefined) delete process.env.API_LOG_SKIP_HOST_IDS;
+    else process.env.API_LOG_SKIP_HOST_IDS = previousSkippedHosts;
   });
   t.mock.method(userRepository, 'findById', async () => ({
     id: '2', hostId: '1', accountStatus: 'ACTIVE', roleId: 1,
   }));
   const sync = t.mock.method(service, 'sync', async () => 'created');
   const app = express();
+  const createdLogs = [];
+  const finalizedLogs = [];
   app.use(requireDeviceHealthJson);
   app.use(handleDeviceHealthBodyError);
   app.use(express.json());
+  app.use(createApiLoggingMiddleware({
+    async createProcessingLog(input) { createdLogs.push(input); return createdLogs.length; },
+    async queueFinalizeLog(input) { finalizedLogs.push(input); },
+  }));
   app.use('/api/v1/app', appRoutes);
   app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ success: false }));
   const server = app.listen(0, '127.0.0.1');
@@ -82,6 +93,11 @@ test('app route requires a verified access token before accepting a device healt
   const token = jwt.sign({ userId: 2, tokenType: 'access' }, process.env.JWT_SECRET);
   const response = await post(`Bearer ${token}`);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).data.status, 'created');
+  const responseBody = await response.json();
+  assert.equal(responseBody.data.status, 'created');
   assert.deepEqual(sync.mock.calls[0].arguments[0], { hostId: 1, id: 2 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(createdLogs[1].requestBody, body);
+  assert.deepEqual(finalizedLogs[1].responseBody, responseBody);
+  assert.equal(createdLogs[1].deviceId, 'registered');
 });

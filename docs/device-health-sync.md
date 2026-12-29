@@ -23,6 +23,14 @@ snapshot does not write or change `receivedAt`. A lower `collectedAt` returns
 `DEVICE_HEALTH_DELETED`. Invalid or unsupported payloads return 400, an identity
 or registration mismatch returns 403, and database failures return 500.
 
+For requests that pass body parsing, API logs capture the sync request and
+response, including the device ID and health diagnostics. Token, password,
+secret, credential, cookie and other sensitive fields are masked, and raw
+exception details remain omitted. Normal API-log host exclusions, body-size
+limits and asynchronous logging failures still apply. Requests rejected by the
+body parser before API logging begins are not recorded by that middleware.
+Unstructured responses are omitted because they cannot be reliably masked.
+
 Android currently treats 409 as a permanent failure: it blocks that pending
 snapshot rather than acknowledging it. A later meaningful state change can
 stage another request. A 2xx response must not be used to silently acknowledge

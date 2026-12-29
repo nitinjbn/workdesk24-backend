@@ -85,6 +85,7 @@ Masked keys (case-insensitive):
 - authorization
 - accessToken
 - refreshToken
+- fcmToken
 - token
 
 Notes:
@@ -92,6 +93,9 @@ Notes:
 - Circular references are handled safely.
 - Buffer values are reduced to a short descriptor.
 - Oversized request/response bodies are truncated to a preview payload.
+- App device-health sync logs request and response bodies with additional masking
+  for token, password, secret, credential, cookie, session and stack fields.
+  Admin device-health lookup bodies remain omitted.
 
 ## Route Category and Module Strategy
 Category and module are passed explicitly by route middleware using apiLogRouteContext.
