@@ -1483,7 +1483,7 @@
                                                    },
                                                    {
                                                        "name":  "Refresh Token",
-                                                       "description":  "Successful responses include the app-allowed host settings and effective dashboard quick links in data.hostSettings.quickLinks; unset ordinary settings are null.",
+                                                       "description":  "Supply the refresh token in x-refresh-token. The request body may be {} or contain optional deviceDetails. Valid fields update the refresh session's device; invalid fields are ignored. If deviceId is invalid or does not match the session, device details are ignored. These validation issues do not prevent refresh. Successful responses include app host settings and dashboard quick links.",
                                                        "event":  [
                                                                      {
                                                                          "listen":  "test",
@@ -1525,7 +1525,7 @@
                                                                                   ],
                                                                        "body":  {
                                                                                     "mode":  "raw",
-                                                                                    "raw":  "{}"
+                                                                                    "raw":  "{\n  \"deviceDetails\": {\n    \"deviceId\": \"{{DEVICE_ID}}\",\n    \"deviceName\": \"Example device\",\n    \"deviceModel\": \"Example model\",\n    \"manufacturer\": \"Example\",\n    \"brand\": \"Example\",\n    \"device\": \"example\",\n    \"product\": \"example\",\n    \"hardware\": \"example\",\n    \"osVersion\": \"15\",\n    \"sdkInt\": 35,\n    \"appVersion\": \"1.0.0\",\n    \"storageTotalBytes\": 0,\n    \"storageAvailableBytes\": 0,\n    \"storageUsedBytes\": 0,\n    \"fcmToken\": \"{{FCM_TOKEN}}\"\n  }\n}"
                                                                                 },
                                                                        "url":  {
                                                                                    "raw":  "{{BASE_URL}}/api/v1/auth/refresh",

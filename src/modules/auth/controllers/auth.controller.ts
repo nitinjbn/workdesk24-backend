@@ -354,7 +354,7 @@ export class AuthController {
         return;
       }
 
-      const result = await authService.refreshAppSession(refreshToken);
+      const result = await authService.refreshAppSession(refreshToken, req.body?.deviceDetails);
 
       res.json({
         success: true,

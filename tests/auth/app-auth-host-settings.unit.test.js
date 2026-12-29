@@ -176,6 +176,50 @@ test('login and refresh return host settings from the current authenticated host
   );
 });
 
+test('app refresh succeeds with invalid device details and forwards only valid fields', async (context) => {
+  const user = createUser(17);
+  mockAppAuthDependencies(context, user);
+  context.mock.method(authService, 'verifyRefreshToken', () => ({
+    userId: user.id, tokenFamily: 'family-47', tokenType: 'refresh',
+  }));
+  const rotation = context.mock.method(authService, 'rotateUserSessionTokens', async () => tokens);
+  context.mock.method(models.HostSettings, 'findAll', async () => []);
+  const warn = context.mock.method(logger, 'warn', () => logger);
+  const fullDetails = {
+    deviceId: 'device-47', deviceName: 'Name', deviceModel: 'Model', manufacturer: 'Maker',
+    brand: 'Brand', device: 'Device', product: 'Product', hardware: 'Hardware',
+    osVersion: '15', sdkInt: 35, appVersion: '1.2', storageTotalBytes: 0,
+    storageAvailableBytes: 0, storageUsedBytes: 0, fcmToken: 'test-token',
+  };
+  const cases = [
+    [undefined, undefined],
+    [{}, {}],
+    [fullDetails, fullDetails],
+    [null, undefined],
+    [[], undefined],
+    [{ deviceId: '', appVersion: '1.0' }, undefined],
+    [{
+      deviceId: 'device-47', appVersion: '1.2', sdkInt: -1,
+      storageTotalBytes: 1.5, fcmToken: 'a'.repeat(256), extra: 'ignored',
+    }, { deviceId: 'device-47', appVersion: '1.2' }],
+    [{ hostId: 99, deviceName: 'Name' }, { deviceName: 'Name' }],
+  ];
+
+  for (const [deviceDetails, expected] of cases) {
+    const response = createResponse();
+    await authController.refresh(
+      { headers: { 'x-refresh-token': 'refresh-token' }, body: { deviceDetails } },
+      response,
+      (error) => { if (error) throw error; }
+    );
+    assert.equal(response.body.success, true);
+    assert.equal(response.body.data.refreshToken, tokens.refreshToken);
+    assert.deepEqual(rotation.mock.calls.at(-1).arguments[4], expected);
+  }
+  assert.ok(warn.mock.callCount() >= 4);
+  assert.equal(JSON.stringify(warn.mock.calls.map((call) => call.arguments)).includes('test-token'), false);
+});
+
 test('app host settings are host-scoped and return a stable nullable shape', async (context) => {
   const keyValueRecords = new Map([
     [

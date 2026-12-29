@@ -41,6 +41,57 @@ import {
 import hostService from '../../master/services/host.service';
 import { JwtPayload } from '../../../shared/types/auth.types';
 import { hasAdminPortalAccess } from '../../../shared/utils/admin-portal-access.util';
+import { z } from 'zod';
+import { logger } from '../../../config/database';
+
+const refreshDeviceDetailsSchema = z.object({
+  deviceId: z.string().min(1).max(255).optional(),
+  deviceName: z.string().max(100).optional(),
+  deviceModel: z.string().max(100).optional(),
+  manufacturer: z.string().max(100).optional(),
+  brand: z.string().max(100).optional(),
+  device: z.string().max(100).optional(),
+  product: z.string().max(100).optional(),
+  hardware: z.string().max(255).nullable().optional(),
+  osVersion: z.string().max(50).optional(),
+  sdkInt: z.number().int().min(0).max(32767).optional(),
+  appVersion: z.string().max(20).nullable().optional(),
+  storageTotalBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  storageAvailableBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  storageUsedBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  fcmToken: z.string().max(255).nullable().optional(),
+});
+
+type RefreshDeviceDetails = z.infer<typeof refreshDeviceDetailsSchema>;
+
+function parseRefreshDeviceDetails(value: unknown): RefreshDeviceDetails | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    logger.warn('Ignoring invalid refresh device details');
+    return undefined;
+  }
+
+  const input = value as Record<string, unknown>;
+  const validFields: Record<string, unknown> = {};
+  const invalidFields: string[] = [];
+  for (const [field, schema] of Object.entries(refreshDeviceDetailsSchema.shape)) {
+    if (!Object.prototype.hasOwnProperty.call(input, field)) continue;
+    const result = schema.safeParse(input[field]);
+    if (result.success) validFields[field] = result.data;
+    else invalidFields.push(field);
+  }
+  if (invalidFields.length) {
+    logger.warn('Ignoring invalid refresh device detail fields', { fields: invalidFields });
+  }
+  if (invalidFields.includes('deviceId')) return undefined;
+
+  const result = refreshDeviceDetailsSchema.safeParse(validFields);
+  if (!result.success) {
+    logger.warn('Ignoring invalid refresh device details');
+    return undefined;
+  }
+  return result.data;
+}
 
 interface RegisterDto {
   hostId?: number;
@@ -1190,7 +1241,7 @@ export class AuthService {
     );
   }
 
-  async refreshAppSession(refreshToken: string): Promise<AuthResponse> {
+  async refreshAppSession(refreshToken: string, deviceDetails?: unknown): Promise<AuthResponse> {
     const payload = this.verifyRefreshToken(refreshToken);
     if (payload.switchSessionId) {
       throw createConfiguredError('INVALID_REFRESH_TOKEN');
@@ -1218,7 +1269,8 @@ export class AuthService {
       refreshToken,
       payload,
       user,
-      'ANDROID'
+      'ANDROID',
+      parseRefreshDeviceDetails(deviceDetails)
     );
     const permissionsByModule = await this.getPermissionsByModuleForUser(
       user.hostId,
@@ -1617,34 +1669,58 @@ export class AuthService {
     refreshToken: string,
     payload: RefreshTokenPayload,
     user: AuthUser,
-    deviceType: 'WEB' | 'ANDROID' | 'IOS'
+    deviceType: 'WEB' | 'ANDROID' | 'IOS',
+    deviceDetails?: RefreshDeviceDetails
   ): Promise<AdminSessionTokens> {
     const tokenHash = this.hashToken(refreshToken);
     const now = Math.floor(Date.now() / 1000);
-    const result = await userRefreshTokenRepository.rotateByTokenHash(
-      tokenHash,
-      { userId: payload.userId, tokenFamily: payload.tokenFamily },
-      (current) => {
-        const bundle = this.generateUserSessionTokenBundle({
+    const rotate = async (transaction?: Transaction) => {
+      const result = await userRefreshTokenRepository.rotateByTokenHash(
+        tokenHash,
+        { userId: payload.userId, tokenFamily: payload.tokenFamily },
+        (current) => {
+          const bundle = this.generateUserSessionTokenBundle({
+            hostId: user.hostId,
+            userId: user.id,
+            tokenFamily: payload.tokenFamily,
+            deviceType,
+            deviceId: current.deviceId,
+            passwordChangedAt: user.passwordChangedAt ?? 0,
+          });
+
+          return {
+            data: {
+              ...bundle.refreshTokenRecord,
+              updatedAt: now,
+              revokedAt: now,
+              revokedReason: 'ROTATED',
+            },
+            value: bundle,
+          };
+        },
+        transaction
+      );
+
+      if (result.status === 'ROTATED') {
+        const deviceId = result.value.refreshTokenRecord.deviceId;
+        const mismatchedDevice = deviceDetails?.deviceId !== undefined && deviceDetails.deviceId !== deviceId;
+        if (mismatchedDevice) {
+          logger.warn('Ignoring refresh device details with a mismatched device ID');
+        }
+        const { deviceId: _deviceId, ...details } = mismatchedDevice ? {} : deviceDetails ?? {};
+        await userRepository.updateUserDeviceDetails({
           hostId: user.hostId,
           userId: user.id,
-          tokenFamily: payload.tokenFamily,
-          deviceType,
-          deviceId: current.deviceId,
-          passwordChangedAt: user.passwordChangedAt ?? 0,
-        });
-
-        return {
-          data: {
-            ...bundle.refreshTokenRecord,
-            updatedAt: now,
-            revokedAt: now,
-            revokedReason: 'ROTATED',
-          },
-          value: bundle,
-        };
+          ...details,
+          deviceId,
+          sessionId: result.value.sessionTokens.sessionId,
+        }, transaction);
       }
-    );
+      return result;
+    };
+    const result = deviceType === 'ANDROID'
+      ? await sequelize.transaction((transaction) => rotate(transaction))
+      : await rotate();
 
     if (result.status === 'REPLAY') {
       throw createConfiguredError('REFRESH_TOKEN_REUSE_DETECTED');
@@ -1655,13 +1731,6 @@ export class AuthService {
     if (result.status !== 'ROTATED') {
       throw createConfiguredError('INVALID_REFRESH_TOKEN');
     }
-
-    await userRepository.updateUserDeviceDetails({
-      hostId: user.hostId,
-      userId: user.id,
-      deviceId: result.value.refreshTokenRecord.deviceId,
-      sessionId: result.value.sessionTokens.sessionId,
-    });
 
     return result.value.sessionTokens;
   }

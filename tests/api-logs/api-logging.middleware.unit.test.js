@@ -89,6 +89,18 @@ test('spoofed excluded header/body cannot suppress logging for a non-excluded au
   assert.equal(finalized[0].status, 'SUCCESS');
 });
 
+test('refresh device details mask FCM tokens in request logs', async (context) => {
+  const { created, finish } = await makeHarness(context, null, {
+    originalUrl: '/api/v1/auth/refresh',
+    path: '/api/v1/auth/refresh',
+    body: { deviceDetails: { deviceId: 'device-1', fcmToken: 'private-token' } },
+  });
+  await finish();
+  assert.deepEqual(created[0].requestBody, {
+    deviceDetails: { deviceId: 'device-1', fcmToken: '[masked]' },
+  });
+});
+
 test('header and body host fallbacks are excluded when authentication supplies no host', async (context) => {
   const header = await makeHarness(context, '[7,12]', { headers: { 'x-host-id': '7' } });
   await header.finish();

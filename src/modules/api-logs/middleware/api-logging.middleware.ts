@@ -39,6 +39,7 @@ const SENSITIVE_KEYS = new Set([
   'authorization',
   'accesstoken',
   'refreshtoken',
+  'fcmtoken',
   'token',
 ]);
 

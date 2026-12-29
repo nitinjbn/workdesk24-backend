@@ -380,12 +380,8 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     isActive?: number;
     sessionId?: string;
     createdAt?: number;
-  }): Promise<UserDevice> {
+  }, transaction?: Transaction): Promise<UserDevice> {
     const { hostId, userId, deviceId, ...deviceData } = payload;
-
-    if (!deviceData.createdAt) {
-      deviceData.createdAt = DateTimeFormatUtil.getCurrentUnixTime();
-    }
 
     // Try to find existing device record
     const existingDevice = await UserDevice.findOne({
@@ -394,11 +390,12 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
         userId,
         deviceId,
       },
+      transaction,
     });
 
     if (existingDevice) {
       // Update existing record
-      await existingDevice.update(deviceData);
+      await existingDevice.update(deviceData, { transaction });
       return existingDevice;
     } else {
       // Create new record
@@ -407,7 +404,8 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
         userId,
         deviceId,
         ...deviceData,
-      });
+        createdAt: deviceData.createdAt || DateTimeFormatUtil.getCurrentUnixTime(),
+      }, { transaction });
     }
   }
 
