@@ -1,4 +1,6 @@
-import customerRepository from '../repositories/customer.repository';
+import customerRepository, { CustomerCreateUniqueError } from '../repositories/customer.repository';
+import { Transaction } from 'sequelize';
+import { isSupportedCountry } from 'libphonenumber-js/max';
 import {
   GetProductsPayload,
   GetProductDetailsByIdPayload,
@@ -12,6 +14,9 @@ import {
   ProductAttributesResponse,
   SaveProductMediaPayload,
   SaveCustomerMediaPayload,
+  CustomerNameListItem,
+  GetAllCustomersPayload,
+  UpdateBulkCustomerApprovalPayload,
 } from '../types/master.types';
 import { Product } from '../../../models/schemas';
 import baseReportHelper from '../helpers/base-report.helper';
@@ -21,10 +26,85 @@ import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-
 import { CONFIG } from '../../../config/constants';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import { deleteMediaFromStorage } from '../../../shared/utils/media-storage.util';
+import areaService from '../../area-management/services/area.service';
+import { PhoneUtil, PhoneValidationResult } from '../../../shared/utils/phone.util';
 
 type ProductInstance = typeof Product.prototype;
 
 export class CustomerService {
+  async findMobileMatch(payload: {
+    hostId: number;
+    mobile: string;
+    countryIsoCode?: string | null;
+  }): Promise<{ customer: unknown } | null> {
+    const countryIsoCode = payload.countryIsoCode?.trim().toUpperCase() || 'IN';
+    if (!isSupportedCountry(countryIsoCode)) {
+      throw createConfiguredError('VALIDATION_ERROR', 'User countryIsoCode is not supported.');
+    }
+
+    let validation: PhoneValidationResult;
+    try {
+      validation = PhoneUtil.validate(payload.mobile, countryIsoCode);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Only mobile numbers are allowed.') {
+        throw createConfiguredError('VALIDATION_ERROR', error.message);
+      }
+      throw error;
+    }
+    if (!validation.success) {
+      throw createConfiguredError('VALIDATION_ERROR', validation.message);
+    }
+    if (validation.country !== countryIsoCode) {
+      throw createConfiguredError('VALIDATION_ERROR', 'Mobile number does not match the user country.');
+    }
+    let mobiles = [payload.mobile];
+    if (countryIsoCode === 'IN') {
+      if (!validation.e164 || !validation.nationalNumber || !validation.national) {
+        throw createConfiguredError('VALIDATION_ERROR', 'Unable to normalize mobile number.');
+      }
+      mobiles = [...new Set([
+        payload.mobile,
+        payload.mobile.trim(),
+        validation.e164,
+        validation.nationalNumber,
+        validation.national.replace(/\D/g, ''),
+      ])];
+    }
+    const { hostId } = payload;
+    const match = await customerRepository.findCustomerByMobile({ hostId, mobiles });
+    if (!match) return null;
+
+    return this.getCustomerDetails({ hostId, customerId: match.id }, { hostId });
+  }
+
+  async lockCustomerForAssignment(hostId: number, customerId: number, transaction: Transaction): Promise<void> {
+    const customer = await customerRepository.lockCustomerForAssignment(hostId, customerId, transaction);
+    if (!customer) {
+      throw createConfiguredError('NOT_FOUND', 'Customer not found', 404);
+    }
+  }
+
+  async assignUserIfCustomerRestricted(
+    hostId: number,
+    customerId: number,
+    userId: number,
+    transaction: Transaction,
+    authorizeAssignment?: () => Promise<void>
+  ): Promise<void> {
+    await this.lockCustomerForAssignment(hostId, customerId, transaction);
+    const assignments = await customerRepository.getCustomerUserAssignments(
+      { hostId, customerId },
+      transaction
+    );
+    if (assignments.length > 0 && !assignments.some((assignment) => Number(assignment.userId) === userId)) {
+      await authorizeAssignment?.();
+      await customerRepository.saveCustomerUserAssignments(
+        { hostId, customerId, userIds: [userId], createdAt: DateTimeFormatUtil.getCurrentUnixTime() },
+        transaction
+      );
+    }
+  }
+
   resolveCustomerUserAssignmentChanges(
     existingUserIds: number[],
     incomingUserIds: number[]
@@ -89,10 +169,11 @@ export class CustomerService {
       page?: number;
       limit?: number;
       sorting?: CommonReportSorting;
+      download?: boolean;
     },
     scope: ReportScope
   ): Promise<{ customers: any[]; pagination?: any }> {
-    const { hostId, filter, page, limit } = payload;
+    const { hostId, filter, page, limit, download } = payload;
     const sorting = this.normalizeCommonSorting(payload);
 
     const report = await customerRepository.getCustomers({
@@ -100,6 +181,7 @@ export class CustomerService {
       page,
       limit,
       filter,
+      download,
       sortBy: sorting?.sortBy,
       sortOrder: sorting?.sortOrder,
     });
@@ -111,8 +193,14 @@ export class CustomerService {
 
     return {
       customers: formatDateTimeFieldsBySettings(plainData, dateTimeSettings),
-      pagination: report.pagination,
+      ...(download === true ? {} : { pagination: report.pagination }),
     };
+  }
+
+  async getAllCustomers(
+    payload: GetAllCustomersPayload
+  ): Promise<ReportResponse<CustomerNameListItem, 'customers'>> {
+    return customerRepository.getAllCustomers(payload);
   }
 
   async getCustomerDetails(
@@ -365,16 +453,61 @@ export class CustomerService {
     }
   }
 
+  private async validateArea(hostId: number, areaId: unknown): Promise<void> {
+    if (areaId === undefined || areaId === null) return;
+    if (typeof areaId !== 'number' || !Number.isSafeInteger(areaId) || areaId <= 0) {
+      throw createConfiguredError('VALIDATION_ERROR', 'areaId must be a positive integer or null');
+    }
+    await areaService.assertCustomerArea(hostId, areaId);
+  }
+
   async getCustomerByLocalId(localId: string): Promise<any> {
     return customerRepository.getCustomerByLocalId(localId);
   }
 
-  async createCustomer(payload: any): Promise<any> {
+  async createAppCustomer(payload: any): Promise<any> {
+    this.validateCustomer(payload);
+    const localId = typeof payload.localId === 'string' && payload.localId.length > 0
+      ? payload.localId
+      : null;
+    try {
+      return await customerRepository.transaction((transaction) => this.createCustomer(payload, transaction));
+    } catch (error) {
+      if (error instanceof CustomerCreateUniqueError) {
+        if (localId !== null) {
+          const existing = await customerRepository.findSyncedCustomer(payload.hostId, localId);
+          if (existing) return existing;
+        }
+        throw error.original;
+      }
+      throw error;
+    }
+  }
+
+  async createCustomer(payload: any, transaction?: Transaction): Promise<any> {
     const { customerMedia, customerAttribute, assignedUserIds, ...otherPayload } = payload;
     const currentUnixTime = DateTimeFormatUtil.getCurrentUnixTime();
 
     // Validate required fields
     this.validateCustomer(payload);
+    const otherAreaName: unknown = otherPayload.otherAreaName;
+    if (otherAreaName != null && (
+      typeof otherAreaName !== 'string' ||
+      !otherAreaName.trim() ||
+      Array.from(otherAreaName.trim()).length > 150
+    )) {
+      throw createConfiguredError('VALIDATION_ERROR', 'otherAreaName must contain 1 to 150 characters or be null');
+    }
+    const distanceMeters: unknown = otherPayload.distanceMeters;
+    if (distanceMeters != null && (
+      typeof distanceMeters !== 'number' ||
+      !Number.isInteger(distanceMeters) ||
+      distanceMeters < 0 ||
+      distanceMeters > 999999
+    )) {
+      throw createConfiguredError('VALIDATION_ERROR', 'distanceMeters must be an integer between 0 and 999999 or null');
+    }
+    await this.validateArea(otherPayload.hostId, otherPayload.areaId);
 
     const createCustomerResult = await customerRepository.createCustomer({
       localId: otherPayload.localId,
@@ -382,6 +515,9 @@ export class CustomerService {
       customerCode: otherPayload.customerCode,
       customerName: otherPayload.customerName,
       customerTypeId: otherPayload.customerTypeId,
+      areaId: otherPayload.areaId,
+      otherAreaName: typeof otherAreaName === 'string' ? otherAreaName.trim() : otherAreaName,
+      distanceMeters,
       contactPerson: otherPayload.contactPerson,
       email: otherPayload.email,
       mobile: otherPayload.mobile,
@@ -404,7 +540,7 @@ export class CustomerService {
       approvalStatus: otherPayload.approvalStatus || 'APPROVED',
       latitude: otherPayload.latitude,
       longitude: otherPayload.longitude,
-    });
+    }, transaction);
 
     if (createCustomerResult?.id) {
       if (customerMedia && Array.isArray(customerMedia)) {
@@ -421,7 +557,7 @@ export class CustomerService {
               sortOrder: media.sortOrder || 0,
               isEnabled: media.isEnabled !== undefined ? media.isEnabled : 1,
               createdAt: currentUnixTime,
-            });
+            }, transaction);
           } else {
             await customerRepository.updateCustomerMedia({
               updatePayload: {
@@ -433,7 +569,7 @@ export class CustomerService {
                 id: media.mediaId,
                 hostId: otherPayload.hostId,
               },
-            });
+            }, transaction);
           }
         }
       }
@@ -445,7 +581,7 @@ export class CustomerService {
           customerId: createCustomerResult.id,
           attributes: customerAttribute,
           createdAt: currentUnixTime,
-        });
+        }, transaction);
       }
 
       if (assignedUserIds && Array.isArray(assignedUserIds)) {
@@ -455,7 +591,7 @@ export class CustomerService {
           customerId: createCustomerResult.id,
           userIds: assignedUserIds,
           createdAt: currentUnixTime,
-        });
+        }, transaction);
       }
     }
 
@@ -502,12 +638,14 @@ export class CustomerService {
     if (!existingCustomer || !existingCustomer.data) {
       throw createConfiguredError('CUSTOMER_NOT_FOUND', 'Customer not found.');
     }
+    await this.validateArea(otherPayload.hostId, otherPayload.areaId);
 
     const updateCustomerResult = await customerRepository.updateCustomer({
       updatePayload: {
         customerCode: otherPayload.customerCode,
         customerName: otherPayload.customerName,
         customerTypeId: otherPayload.customerTypeId,
+        ...(otherPayload.areaId !== undefined ? { areaId: otherPayload.areaId } : {}),
         contactPerson: otherPayload.contactPerson,
         email: otherPayload.email,
         mobile: otherPayload.mobile,
@@ -828,8 +966,8 @@ export class CustomerService {
     return true;
   }
 
-  async addCustomerType(payload: { hostId: number; customerType: string }): Promise<any> {
-    const { hostId, customerType } = payload;
+  async addCustomerType(payload: { hostId: number; customerType: string; createdByUserId: number }): Promise<any> {
+    const { hostId, customerType, createdByUserId } = payload;
 
     // Check if the designation already exists for the host
     const existingCustomerType = await customerRepository.getCustomerTypes({
@@ -843,6 +981,7 @@ export class CustomerService {
     const result = await customerRepository.addCustomerType({
       hostId,
       customerType,
+      createdByUserId,
     });
 
     if (!result) {
@@ -908,6 +1047,13 @@ export class CustomerService {
     }
 
     return result;
+  }
+
+  async updateBulkApprovalStatus(
+    payload: UpdateBulkCustomerApprovalPayload
+  ): Promise<{ updatedCount: number }> {
+    const updatedCount = await customerRepository.updateBulkCustomerApproval(payload);
+    return { updatedCount };
   }
 }
 

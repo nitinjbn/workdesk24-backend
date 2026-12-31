@@ -1,3 +1,16 @@
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
+export interface CreateAttendanceSitePayload {
+  hostId: number;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  siteName: string;
+  isEnabled: boolean;
+  siteUsers?: number[];
+  createdByUserId: number;
+}
+
 export interface ReportPaginationParams {
   page?: number;
   limit?: number;
@@ -6,6 +19,7 @@ export interface ReportPaginationParams {
 export interface ReportScope {
   hostId: number;
   requestUserId?: number;
+  userAccess: UserAccessScope;
 }
 
 export type ReportSortDirectionInput = 'ASC' | 'DESC' | 'asc' | 'desc';

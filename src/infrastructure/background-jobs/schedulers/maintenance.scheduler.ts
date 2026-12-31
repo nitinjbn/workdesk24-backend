@@ -19,19 +19,21 @@ export async function registerMaintenanceSchedulers(): Promise<void> {
       opts: {
         attempts: 5, // Number of retry attempts (if the job fails)
         backoff: {
-            type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
-            delay: 60000, // Initial delay in milliseconds (60 seconds)
+          type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
+          delay: 60000, // Initial delay in milliseconds (60 seconds)
         },
-        removeOnComplete: { // Remove completed jobs after a certain age or count
+        removeOnComplete: {
+          // Remove completed jobs after a certain age or count
           age: 24 * 60 * 60,
           count: 100,
         },
-        removeOnFail: { // Remove failed jobs after a certain age or count
+        removeOnFail: {
+          // Remove failed jobs after a certain age or count
           age: 7 * 24 * 60 * 60,
           count: 1000,
         },
       },
-    },
+    }
   );
   console.log('[Scheduler] Registered: ensure-api-log-partition');
 
@@ -52,19 +54,21 @@ export async function registerMaintenanceSchedulers(): Promise<void> {
       opts: {
         attempts: 5, // Number of retry attempts (if the job fails)
         backoff: {
-            type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
-            delay: 60000, // Initial delay in milliseconds (60 seconds)
+          type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
+          delay: 60000, // Initial delay in milliseconds (60 seconds)
         },
-        removeOnComplete: { // Remove completed jobs after a certain age or count
+        removeOnComplete: {
+          // Remove completed jobs after a certain age or count
           age: 24 * 60 * 60,
           count: 100,
         },
-        removeOnFail: { // Remove failed jobs after a certain age or count
+        removeOnFail: {
+          // Remove failed jobs after a certain age or count
           age: 7 * 24 * 60 * 60,
           count: 1000,
         },
       },
-    },
+    }
   );
   console.log('[Scheduler] Registered: ensure-activity-log-partition');
 
@@ -85,19 +89,40 @@ export async function registerMaintenanceSchedulers(): Promise<void> {
       opts: {
         attempts: 5, // Number of retry attempts (if the job fails)
         backoff: {
-            type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
-            delay: 60000, // Initial delay in milliseconds (60 seconds)
+          type: 'exponential', // Backoff strategy (exponential), means the delay increases after each failure.
+          delay: 60000, // Initial delay in milliseconds (60 seconds)
         },
-        removeOnComplete: { // Remove completed jobs after a certain age or count
+        removeOnComplete: {
+          // Remove completed jobs after a certain age or count
           age: 24 * 60 * 60,
           count: 100,
         },
-        removeOnFail: { // Remove failed jobs after a certain age or count
+        removeOnFail: {
+          // Remove failed jobs after a certain age or count
           age: 7 * 24 * 60 * 60,
           count: 1000,
         },
       },
-    },
+    }
   );
   console.log('[Scheduler] Registered: ensure-gps-history-partition');
+
+  await maintenanceQueue.upsertJobScheduler(
+    'generate-beat-plans',
+    {
+      pattern: CronHelper.toCron({ frequency: 'daily', time: '4:00 AM' }),
+      tz: 'Asia/Kolkata',
+    },
+    {
+      name: 'generate-beat-plans',
+      data: {},
+      opts: {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 60000 },
+        removeOnComplete: { age: 24 * 60 * 60, count: 100 },
+        removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
+      },
+    }
+  );
+  console.log('[Scheduler] Registered: generate-beat-plans');
 }

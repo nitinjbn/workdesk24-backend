@@ -18,3 +18,5 @@ Redis failures are non-blocking. If invalidation cannot update the version key, 
 ## Scope
 
 Invalidation is scoped to the affected tenant's dashboard overview cache only. It does not flush Redis, delete all tenant cache entries, or touch independently refreshed APIs such as activity feed or last locations.
+
+Overview cache keys also include the resolved employee scope. Unrestricted, empty, and distinct permitted-user sets use separate keys; changes to a team leader's allowed users therefore select a different cached overview.

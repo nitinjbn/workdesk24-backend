@@ -2,14 +2,21 @@ import { Response, NextFunction } from 'express';
 import reportService from '../services/report.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   AdminGpsHistoryJourneyPayload,
   AdminGpsHistoryPayload,
   AttendanceReportPayload,
   GpsHistoryReportPayload,
+  EmployeePerformanceReportPayload,
+  ReportScope,
 } from '../types/report.types';
 
 export class ReportController {
+  private adminScope(req: AuthRequest): ReportScope {
+    return { hostId: req.user!.hostId, userAccess: resolveUserAccessScope(req.context) };
+  }
+
   async getAdminGpsHistoryJourney(
     req: AuthRequest,
     res: Response,
@@ -18,7 +25,7 @@ export class ReportController {
     try {
       const result = await reportService.getAdminGpsHistoryJourneyReport(
         req.body as AdminGpsHistoryJourneyPayload,
-        { hostId: req.user!.hostId }
+        this.adminScope(req)
       );
 
       res.json({
@@ -35,7 +42,7 @@ export class ReportController {
     try {
       const result = await reportService.getAdminGpsHistoryReport(
         req.body as AdminGpsHistoryPayload,
-        { hostId: req.user!.hostId }
+        this.adminScope(req)
       );
 
       res.json({
@@ -89,7 +96,7 @@ export class ReportController {
     next: NextFunction,
     handler: (
       payload: Record<string, unknown>,
-      scope: { hostId: number; requestUserId?: number }
+      scope: ReportScope
     ) => Promise<unknown>,
     successMessage: string,
     restrictToSelf = false
@@ -98,6 +105,7 @@ export class ReportController {
       const result = await handler(req.body as Record<string, unknown>, {
         hostId: req.user!.hostId,
         requestUserId: restrictToSelf ? req.user!.id : undefined,
+        ...(restrictToSelf ? {} : { userAccess: resolveUserAccessScope(req.context) }),
       });
 
       res.json({
@@ -113,7 +121,7 @@ export class ReportController {
   async getVisits(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getVisitsReport(payload);
+      const result = await reportService.getVisitsReport(payload, this.adminScope(req));
 
       res.json({
         success: true,
@@ -128,7 +136,7 @@ export class ReportController {
   async getOrders(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getOrdersReport(payload);
+      const result = await reportService.getOrdersReport(payload, this.adminScope(req));
 
       res.json({
         success: true,
@@ -143,7 +151,7 @@ export class ReportController {
   async getPayments(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getPaymentsReport(payload);
+      const result = await reportService.getPaymentsReport(payload, this.adminScope(req));
 
       res.json({
         success: true,
@@ -158,7 +166,7 @@ export class ReportController {
   async getFeedbacks(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getFeedbacksReport(payload);
+      const result = await reportService.getFeedbacksReport(payload, this.adminScope(req));
 
       res.json({
         success: true,
@@ -173,7 +181,7 @@ export class ReportController {
   async getImages(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getImagesReport(payload);
+      const result = await reportService.getImagesReport(payload, this.adminScope(req));
 
       res.json({
         success: true,
@@ -188,7 +196,7 @@ export class ReportController {
   async getAllActivities(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getAllActivitiesReport(payload);
+      const result = await reportService.getAllActivitiesReport(payload, this.adminScope(req));
       res.json({
         success: true,
         message: 'All activities report retrieved successfully',
@@ -202,7 +210,7 @@ export class ReportController {
   async getLastLocations(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getLastLocationsReport(payload);
+      const result = await reportService.getLastLocationsReport(payload, this.adminScope(req));
       res.json({
         success: true,
         message: 'Last locations report retrieved successfully',
@@ -215,7 +223,7 @@ export class ReportController {
   async getActivityTrend(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getActivityTrendReport(payload);
+      const result = await reportService.getActivityTrendReport(payload, this.adminScope(req));
       res.json({
         success: true,
         message: 'Activity trend report retrieved successfully',
@@ -229,10 +237,25 @@ export class ReportController {
   async getMonthlyAttendance(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = req.body;
-      const result = await reportService.getMonthlyAttendanceReport(payload);
+      const result = await reportService.getMonthlyAttendanceReport(payload, this.adminScope(req));
       res.json({
         success: true,
         message: 'Monthly attendance report retrieved successfully',
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getEmployeePerformance(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const payload = req.body as EmployeePerformanceReportPayload;
+      const result = await reportService.getEmployeePerformanceReport(payload, this.adminScope(req));
+
+      res.json({
+        success: true,
+        message: 'Employee performance report retrieved successfully',
         data: result,
       } as ApiResponse);
     } catch (error) {

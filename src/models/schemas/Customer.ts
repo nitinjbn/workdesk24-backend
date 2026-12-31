@@ -9,6 +9,9 @@ interface CustomerCreationAttributes extends Optional<
   | 'customerCode'
   | 'customerName'
   | 'customerTypeId'
+  | 'areaId'
+  | 'otherAreaName'
+  | 'distanceMeters'
   | 'contactPerson'
   | 'mobile'
   | 'alternateMobile'
@@ -45,6 +48,9 @@ class Customer
   public customerCode?: string;
   public customerName!: string;
   public customerTypeId?: number;
+  public areaId?: number | null;
+  public otherAreaName?: string | null;
+  public distanceMeters?: number | null;
   public contactPerson?: string;
   public mobile?: string;
   public alternateMobile?: string;
@@ -81,6 +87,18 @@ class Customer
     Customer.belongsTo(models.CustomerType, {
       foreignKey: 'customerTypeId',
       as: 'customerTypeDetails',
+    });
+
+    Customer.belongsTo(models.Area, {
+      foreignKey: 'areaId',
+      as: 'areaDetails',
+      constraints: false,
+    });
+
+    Customer.belongsTo(models.User, {
+      foreignKey: 'createdByUserId',
+      as: 'createdByUser',
+      constraints: false,
     });
 
     Customer.hasMany(models.CustomerMedia, {
@@ -131,6 +149,21 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       customerTypeId: {
         type: DataTypes.BIGINT,
         allowNull: true,
+      },
+      areaId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
+        defaultValue: null,
+      },
+      otherAreaName: {
+        type: DataTypes.STRING(30),
+        allowNull: true,
+        defaultValue: null,
+      },
+      distanceMeters: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        defaultValue: null,
       },
       contactPerson: {
         type: DataTypes.STRING(100),
@@ -256,6 +289,8 @@ export function initCustomer(sequelize: Sequelize): typeof Customer {
       timestamps: false,
       indexes: [
         { fields: ['hostId'] },
+        { name: 'uq_customers_host_local_id', unique: true, fields: ['hostId', 'localId'] },
+        { name: 'idx_customers_host_area', fields: ['hostId', 'areaId'] },
         { fields: ['parentCustomerId'] },
         { fields: ['customerCode'] },
         { fields: ['customerName'] },

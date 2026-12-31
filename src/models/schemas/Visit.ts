@@ -8,6 +8,8 @@ class Visit extends Model<VisitAttributes, VisitCreationAttributes> implements V
   public hostId!: number;
   public userId!: number;
   public localId?: string;
+  public beatPlanId?: number | null;
+  public visitPlanId?: number | null;
   public customerId!: number;
   public customerName!: string;
   public customerPhone?: string;
@@ -92,6 +94,14 @@ export function initVisit(sequelize: Sequelize): typeof Visit {
       },
       localId: {
         type: DataTypes.STRING(100),
+        allowNull: true
+      },
+      beatPlanId: {
+        type: DataTypes.BIGINT,
+        allowNull: true
+      },
+      visitPlanId: {
+        type: DataTypes.BIGINT,
         allowNull: true
       },
       customerId: {
@@ -253,6 +263,7 @@ export function initVisit(sequelize: Sequelize): typeof Visit {
         { fields: ['checkInTime'] },
         { fields: ['checkOutTime'] },
         { fields: ['visitDuration'] },
+        { name: 'idx_visits_host_user_checkin_customer', fields: ['hostId', 'userId', 'checkInTime', 'customerId'] },
       ],
     }
   );

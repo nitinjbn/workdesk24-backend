@@ -10,6 +10,13 @@ import type {
   JsonValue,
 } from '../types/api-log.types';
 import { CONFIG } from '../../../config/constants';
+import { deviceHealthPath } from '../../../shared/utils/device-health-path.util';
+
+const isAdminDeviceHealthEndpoint = (path: string): boolean =>
+  /^\/api\/v1\/admin\/users\/getDeviceHealth\/?$/i.test(path);
+
+const isDeviceHealthEndpoint = (path: string): boolean =>
+  deviceHealthPath.test(path) || isAdminDeviceHealthEndpoint(path);
 
 const SKIP_PATH_SUFFIXES = new Set(['/health', '/ping']);
 const SKIP_EXACT_PATHS = new Set(['/favicon.ico']);
@@ -35,8 +42,34 @@ const SENSITIVE_KEYS = new Set([
   'authorization',
   'accesstoken',
   'refreshtoken',
+  'fcmtoken',
   'token',
 ]);
+
+const DEVICE_HEALTH_SENSITIVE_KEYS = new Set([
+  'authorization', 'cookie', 'setcookie', 'apikey', 'privatekey',
+  'credential', 'credentials', 'otp', 'pin', 'passcode', 'sessionid', 'stack', 'stacktrace',
+]);
+
+function isSensitiveKey(key: string, deviceHealth: boolean): boolean {
+  if (SENSITIVE_KEYS.has(key.toLowerCase())) return true;
+  if (!deviceHealth) return false;
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return DEVICE_HEALTH_SENSITIVE_KEYS.has(normalized) ||
+    normalized.includes('token') || normalized.includes('password') || normalized.includes('secret') ||
+    normalized.includes('credential') || normalized.endsWith('authorization') ||
+    normalized.endsWith('apikey') || normalized.endsWith('privatekey');
+}
+
+function parseDeviceHealthResponse(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'string' ? '[unstructured device health response omitted]' : parsed;
+  } catch {
+    return '[unstructured device health response omitted]';
+  }
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -106,7 +139,11 @@ function inferSource(req: ApiLoggingRequest): ApiLogSource {
   return 'WEB';
 }
 
-function maskSensitiveData(value: unknown, visited: WeakSet<object> = new WeakSet()): JsonValue {
+function maskSensitiveData(
+  value: unknown,
+  visited: WeakSet<object> = new WeakSet(),
+  deviceHealth = false
+): JsonValue {
   if (value === null) {
     return null;
   }
@@ -124,7 +161,7 @@ function maskSensitiveData(value: unknown, visited: WeakSet<object> = new WeakSe
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => maskSensitiveData(item, visited));
+    return value.map((item) => maskSensitiveData(item, visited, deviceHealth));
   }
 
   if (!isPlainObject(value)) {
@@ -138,12 +175,12 @@ function maskSensitiveData(value: unknown, visited: WeakSet<object> = new WeakSe
 
   const masked: JsonObject = {};
   for (const [key, childValue] of Object.entries(value)) {
-    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+    if (isSensitiveKey(key, deviceHealth)) {
       masked[key] = '[masked]';
       continue;
     }
 
-    masked[key] = maskSensitiveData(childValue, visited);
+    masked[key] = maskSensitiveData(childValue, visited, deviceHealth);
   }
 
   return masked;
@@ -402,6 +439,9 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
         next();
         return;
       }
+      const isDeviceHealth = isDeviceHealthEndpoint(endpoint);
+      const isAppDeviceHealth = deviceHealthPath.test(endpoint);
+      const omitDeviceHealth = isAdminDeviceHealthEndpoint(endpoint);
 
       const startTime = process.hrtime.bigint();
       const requestTime = Math.floor(Date.now() / 1000);
@@ -411,7 +451,9 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
           ? DEFAULT_MAX_BODY_BYTES
           : 32768;
 
-      const maskedRequestBody = ensureSizeBound(maskSensitiveData(req.body), maxBodyBytes);
+      const maskedRequestBody = omitDeviceHealth
+        ? '[device health body omitted]'
+        : ensureSizeBound(maskSensitiveData(req.body, new WeakSet(), isAppDeviceHealth), maxBodyBytes);
       const requestSize = getRequestSize(req, maskedRequestBody);
 
       const { category, module } = resolveCategoryAndModule(req, endpoint);
@@ -420,7 +462,7 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
         .createProcessingLog({
           hostId: resolveHostId(req),
           userId: resolveUserId(req),
-          deviceId: resolveDeviceId(req),
+          deviceId: omitDeviceHealth ? undefined : resolveDeviceId(req),
           source: inferSource(req),
           category,
           module,
@@ -484,7 +526,12 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
           const maskedResponseBody =
             capturedResponseBody === undefined
               ? undefined
-              : ensureSizeBound(maskSensitiveData(capturedResponseBody), maxBodyBytes);
+              : omitDeviceHealth ? '[device health response omitted]'
+                : ensureSizeBound(maskSensitiveData(
+                  isAppDeviceHealth ? parseDeviceHealthResponse(capturedResponseBody) : capturedResponseBody,
+                  new WeakSet(),
+                  isAppDeviceHealth
+                ), maxBodyBytes);
           const responseSize = getResponseSize(res, maskedResponseBody);
           const locals = res.locals as ApiLoggingLocals;
 
@@ -496,7 +543,7 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
             responseSize,
             responseTime,
             durationMilliseconds,
-            errorMessage: locals.apiLoggingErrorMessage,
+            errorMessage: isDeviceHealth ? undefined : locals.apiLoggingErrorMessage,
             // Re-resolve at finish time: auth middleware has run by now,
             // so req.user is available for routes that don't send hostId/userId in the body (e.g. /sync).
             hostId: resolveHostId(req),
@@ -548,7 +595,7 @@ export function apiLogRouteContext(category: string, module: string): RequestHan
 
 export function createApiLoggingErrorMiddleware(): ErrorRequestHandler {
   return (error: unknown, req: ApiLoggingRequest, res: Response, next: NextFunction): void => {
-    if (req.apiLoggingDisabled !== true) {
+    if (req.apiLoggingDisabled !== true && !isDeviceHealthEndpoint(getEndpoint(req))) {
       const locals = res.locals as ApiLoggingLocals;
       locals.apiLoggingErrorMessage = errorMessageFromUnknown(error);
     }

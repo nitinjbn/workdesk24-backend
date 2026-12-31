@@ -1,3 +1,5 @@
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
 export type DashboardDatePreset = 'today' | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month';
 export type DashboardTrendGranularity = 'day' | 'month';
 
@@ -74,6 +76,7 @@ export interface DashboardTrendPoint {
 export interface DashboardOverviewContext {
   hostId: number;
   requestUserId: number;
+  userAccess: UserAccessScope;
   request: DashboardOverviewRequest;
 }
 

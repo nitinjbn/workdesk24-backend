@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions } from 'sequelize';
+import { Transaction } from 'sequelize';
 import { BaseRepository } from '../../../shared/repositories/base.repository';
 import UserDailySummary from '../../../models/schemas/UserDailySummary';
 
@@ -13,10 +13,10 @@ export class UserDailySummaryRepository extends BaseRepository<typeof UserDailyS
     reportDate: number,
     transaction?: Transaction
   ): Promise<typeof UserDailySummary.prototype | null> {
-    return this.findOne({
-      hostId,
-      userId,
-      reportDate,
-    } as WhereOptions<typeof UserDailySummary.prototype>, transaction);
+    return UserDailySummary.findOne({
+      where: { hostId, userId, reportDate, isDeleted: 0 },
+      transaction,
+      lock: transaction ? transaction.LOCK.UPDATE : undefined,
+    });
   }
 }

@@ -6,6 +6,7 @@ import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-
 import leaveBalanceService from './leave-balance.service';
 import leaveRequestApprovalRepository from '../repositories/leave-request-approval.repository';
 import dashboardCacheInvalidationService from '../../dashboard/services/dashboard-cache-invalidation.service';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type LeaveStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'WITHDRAWN';
 
@@ -71,6 +72,7 @@ export class LeaveRequestApprovalService {
 
   async listLeaveRequests(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     filter?: Record<string, unknown>;
@@ -79,11 +81,12 @@ export class LeaveRequestApprovalService {
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
   }): Promise<any> {
-    const { hostId, approverUserId, approverRoleId, filter, page, limit, sortBy, sortOrder } =
+    const { hostId, approverUserId, approverRoleId, filter, page, limit, sortBy, sortOrder, userAccess } =
       payload;
 
     const report = await leaveRequestApprovalRepository.getPendingLeaveRequests({
       hostId,
+      userAccess,
       filter,
       page,
       limit,
@@ -104,15 +107,17 @@ export class LeaveRequestApprovalService {
 
   async getLeaveRequestDetails(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
   }): Promise<any> {
-    const { hostId, approverUserId, approverRoleId, leaveRequestId } = payload;
+    const { hostId, approverUserId, approverRoleId, leaveRequestId, userAccess } = payload;
 
     const request = await leaveRequestApprovalRepository.getLeaveRequestById(
       hostId,
-      leaveRequestId
+      leaveRequestId,
+      userAccess
     );
     if (!request) {
       throw createConfiguredError('LEAVE_REQUEST_NOT_FOUND', 'Leave request not found', 404);
@@ -155,6 +160,7 @@ export class LeaveRequestApprovalService {
 
   private async transitionRequest(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -164,6 +170,7 @@ export class LeaveRequestApprovalService {
   }): Promise<any> {
     const {
       hostId,
+      userAccess,
       approverUserId,
       approverRoleId,
       leaveRequestId,
@@ -178,7 +185,8 @@ export class LeaveRequestApprovalService {
       const request = await leaveRequestApprovalRepository.getLeaveRequestByIdForUpdate(
         hostId,
         leaveRequestId,
-        transaction
+        transaction,
+        userAccess
       );
 
       if (!request) {
@@ -199,6 +207,7 @@ export class LeaveRequestApprovalService {
         await transaction.commit();
         return this.getLeaveRequestDetails({
           hostId,
+          userAccess,
           approverUserId,
           approverRoleId,
           leaveRequestId,
@@ -211,6 +220,7 @@ export class LeaveRequestApprovalService {
 
       await leaveRequestApprovalRepository.updateLeaveRequestStatus({
         hostId,
+        userAccess,
         leaveRequestId,
         status: targetStatus,
         approvedAt: targetStatus === 'APPROVED' ? now : undefined,
@@ -303,6 +313,7 @@ export class LeaveRequestApprovalService {
 
       return this.getLeaveRequestDetails({
         hostId,
+        userAccess,
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -315,6 +326,7 @@ export class LeaveRequestApprovalService {
 
   private async transitionRequestV1(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -324,6 +336,7 @@ export class LeaveRequestApprovalService {
   }): Promise<any> {
     const {
       hostId,
+      userAccess,
       approverUserId,
       approverRoleId,
       leaveRequestId,
@@ -338,7 +351,8 @@ export class LeaveRequestApprovalService {
       const request = await leaveRequestApprovalRepository.getLeaveRequestByIdForUpdate(
         hostId,
         leaveRequestId,
-        transaction
+        transaction,
+        userAccess
       );
 
       if (!request) {
@@ -359,6 +373,7 @@ export class LeaveRequestApprovalService {
         await transaction.commit();
         return this.getLeaveRequestDetails({
           hostId,
+          userAccess,
           approverUserId,
           approverRoleId,
           leaveRequestId,
@@ -371,6 +386,7 @@ export class LeaveRequestApprovalService {
 
       await leaveRequestApprovalRepository.updateLeaveRequestStatus({
         hostId,
+        userAccess,
         leaveRequestId,
         status: targetStatus,
         approvedAt: targetStatus === 'APPROVED' ? now : undefined,
@@ -403,6 +419,7 @@ export class LeaveRequestApprovalService {
 
       return this.getLeaveRequestDetails({
         hostId,
+        userAccess,
         approverUserId,
         approverRoleId,
         leaveRequestId,
@@ -415,6 +432,7 @@ export class LeaveRequestApprovalService {
 
   async approveLeaveRequest(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -429,6 +447,7 @@ export class LeaveRequestApprovalService {
 
   async rejectLeaveRequest(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -443,6 +462,7 @@ export class LeaveRequestApprovalService {
 
   async approveLeaveRequestV1(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -457,6 +477,7 @@ export class LeaveRequestApprovalService {
 
   async rejectLeaveRequestV1(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -471,6 +492,7 @@ export class LeaveRequestApprovalService {
 
   async cancelLeaveRequest(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
@@ -485,15 +507,17 @@ export class LeaveRequestApprovalService {
 
   async viewApprovalHistory(payload: {
     hostId: number;
+    userAccess: UserAccessScope;
     approverUserId: number;
     approverRoleId: number;
     leaveRequestId: number;
   }): Promise<any> {
-    const { hostId, approverUserId, approverRoleId, leaveRequestId } = payload;
+    const { hostId, approverUserId, approverRoleId, leaveRequestId, userAccess } = payload;
 
     const request = await leaveRequestApprovalRepository.getLeaveRequestById(
       hostId,
-      leaveRequestId
+      leaveRequestId,
+      userAccess
     );
     if (!request) {
       throw createConfiguredError('LEAVE_REQUEST_NOT_FOUND', 'Leave request not found', 404);

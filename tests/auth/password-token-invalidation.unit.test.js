@@ -274,6 +274,24 @@ test('adminLogin threads the validated password hash and generation into session
   assert.equal(capturedPayload.passwordChangedAt, 555);
 });
 
+test('admin login accepts team leaders and rejects users without either portal flag', async (context) => {
+  const user = {
+    id: USER_ID, hostId: 3, roleId: 2, isAdminUser: 0, isTeamLeader: 1,
+    password: 'validated-hash', toJSON: () => ({ id: USER_ID }),
+  };
+  context.mock.method(authService, 'validateCredentials', async () => user);
+  context.mock.method(authService, 'getSubscriptionStatusForHost', async () => ({}));
+  context.mock.method(authService, 'getPermissionsByModuleForUser', async () => []);
+  context.mock.method(authService, 'createUserSessionTokens', async () => ({
+    accessToken: 'a', refreshToken: 'r', csrfToken: 'c',
+  }));
+  const result = await authService.adminLogin({ email: 'user@example.com', password: 'password' });
+  assert.equal(result.user.id, USER_ID);
+  user.isTeamLeader = 0;
+  await assert.rejects(authService.adminLogin({ email: 'user@example.com', password: 'password' }),
+    { code: 'ADMIN_PORTAL_ACCESS_DENIED' });
+});
+
 test('old password is rejected and new password accepted after a change', async (context) => {
   const bcrypt = require('bcryptjs');
   const user = {

@@ -1,3 +1,5 @@
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
 export interface ReportPaginationParams {
   page?: number;
   limit?: number;
@@ -80,6 +82,7 @@ export interface CreatedAtRangeFilter {
 
 export interface UserScopedReportFilter {
   userId?: number | string;
+  teamId?: number | string;
   createdAt?: number | string | CreatedAtRangeFilter;
   [key: string]: unknown;
 }
@@ -239,6 +242,7 @@ export interface MonthlyAttendanceReportPayload extends ReportPaginationParams {
   hostId: number;
   filter: {
     userId?: number[];
+    teamId?: number | string;
     attendanceTime?: AttendanceTimeRangeFilter | MonthlyAttendanceMonthFilter;
   };
 }
@@ -269,12 +273,14 @@ export interface MonthlyAttendanceReportResponse {
 export interface ReportScope {
   hostId: number;
   requestUserId?: number;
+  userAccess?: UserAccessScope;
 }
 
 export interface GetVisitsReportPayload extends ReportPaginationParams, ReportSortParams {
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     checkInTime?: {
@@ -299,6 +305,7 @@ export interface GetOrdersReportPayload extends ReportPaginationParams, ReportSo
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     orderTime?: {
@@ -320,6 +327,7 @@ export interface GetPaymentsReportPayload extends ReportPaginationParams, Report
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     paymentCaptureTime?: {
@@ -341,6 +349,7 @@ export interface GetFeedbacksReportPayload extends ReportPaginationParams, Repor
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     feedbackTime?: {
@@ -362,6 +371,7 @@ export interface GetImagesReportPayload extends ReportPaginationParams, ReportSo
   hostId: number;
   filter?: {
     userId?: number;
+    teamId?: number | string;
     customerId?: number;
     customerName?: string;
     capturedAt?: {
@@ -377,4 +387,71 @@ export interface GetImagesReportPayload extends ReportPaginationParams, ReportSo
     order?: ReportSortDirectionInput;
   };
   download?: boolean;
+}
+
+export interface EmployeePerformanceFilters {
+  startDate: string;
+  endDate: string;
+  teamId?: number | null;
+  userId?: number | null;
+}
+
+export interface EmployeePerformanceReportPayload extends ReportPaginationParams {
+  hostId?: number;
+  filters: EmployeePerformanceFilters;
+  download?: boolean;
+  sortBy?: EmployeePerformanceSortBy;
+  sortOrder?: ReportSortDirectionInput;
+  sort?: {
+    by?: EmployeePerformanceSortBy;
+    order?: ReportSortDirectionInput;
+  };
+}
+
+export type EmployeePerformanceSortBy =
+  | 'customersCreated'
+  | 'totalVisits'
+  | 'totalOrders'
+  | 'orderAmount'
+  | 'totalPayments'
+  | 'paymentAmount'
+  | 'totalFeedbacks'
+  | 'totalImages'
+  | 'workingMinutes'
+  | 'travelDistance';
+
+export interface EmployeePerformanceEmployee {
+  userId: number;
+  employeeName: string;
+  employeeCode: string;
+  customersCreated: number;
+  totalVisits: number;
+  totalOrders: number;
+  orderAmount: number;
+  totalPayments: number;
+  paymentAmount: number;
+  totalFeedbacks: number;
+  totalImages: number;
+  workingMinutes: number;
+  travelDistance: number;
+}
+
+export interface EmployeePerformanceSummary {
+  totalEmployees: number;
+  customersCreated: number;
+  totalOrders: number;
+  orderAmount: number;
+  totalVisits: number;
+  totalPayments: number;
+  paymentAmount: number;
+  totalFeedbacks: number;
+  totalImages: number;
+  workingMinutes: number;
+  travelDistance: number;
+}
+
+export interface EmployeePerformanceReportResponse {
+  summary: EmployeePerformanceSummary;
+  employees: EmployeePerformanceEmployee[];
+  pagination?: ReportPaginationMeta;
 }

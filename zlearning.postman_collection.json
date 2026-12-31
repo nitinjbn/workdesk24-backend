@@ -527,7 +527,7 @@
                         "visits"
                       ]
                     },
-                    "description": "Sync customer visit records"
+                    "description": "Sync customer visit records. Optionally include visitPlanId on each record to link a plan; check-in without checkout sets it to IN_PROGRESS, and checkout sets it to COMPLETED."
                   },
                   "response": []
                 }

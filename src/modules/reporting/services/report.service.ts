@@ -34,6 +34,8 @@ import {
 import { GpsHistory, Attendance, User } from '../../../models/schemas';
 import baseReportHelper from '../helpers/base-report.helper';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { isUserInAccessScope } from '../../../shared/utils/user-access-scope.util';
+import { resolveTeamFilter } from '../../auth/services/team-filter.service';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
 import { formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { CONFIG } from '../../../config/constants';
@@ -46,6 +48,14 @@ import activityLogsReportRepository from '../repositories/activity-logs-report.r
 import { resolveActivityEnrichment } from '../helpers/activity-log.helper';
 import moment from 'moment-timezone';
 import activityTrendReportRepository from '../repositories/activity-trend-report.repository';
+import employeePerformanceReportRepository from '../repositories/employee-performance-report.repository';
+import {
+  EmployeePerformanceReportPayload,
+  EmployeePerformanceReportResponse,
+  EmployeePerformanceEmployee,
+  EmployeePerformanceSortBy,
+  EmployeePerformanceSummary,
+} from '../types/report.types';
 
 type GpsHistoryInstance = typeof GpsHistory.prototype;
 type AttendanceInstance = typeof Attendance.prototype;
@@ -69,6 +79,7 @@ export class ReportService {
         'VALIDATION_ERROR'
       );
     }
+    this.requireUserAccess(scope, userId);
 
     const startTime = baseReportHelper.parseNumber(
       payload.filter?.createdAt?.from ?? payload.filter?.createdAt?.from
@@ -123,6 +134,7 @@ export class ReportService {
         'VALIDATION_ERROR'
       );
     }
+    this.requireUserAccess(scope, userId);
 
     const fromDate = baseReportHelper.parseNumber(payload.filter?.reportTime.from);
     const tillDate = baseReportHelper.parseNumber(payload.filter?.reportTime.to);
@@ -148,6 +160,7 @@ export class ReportService {
     const report = await gpsHistoryReportRepository.getAdminGpsHistoryReport({
       hostId,
       userId,
+      userAccess: scope.userAccess,
       fromDate,
       tillDate,
     });
@@ -197,6 +210,9 @@ export class ReportService {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
     const filter = this.normalizeAttendanceFilter(payload);
     const hostId = this.resolveRequiredHostId(payload.hostId, scope.hostId);
+    const userAccess = scope.requestUserId === undefined
+      ? await resolveTeamFilter(hostId, filter.teamId, scope.userAccess)
+      : scope.userAccess;
     const userId = this.resolveEffectiveUserId(filter, scope);
     const enforceActiveUsersOnly = userId === undefined;
     const sorting = this.normalizeCommonSorting(payload);
@@ -208,6 +224,7 @@ export class ReportService {
       limit,
       filter,
       userId,
+      userAccess,
       enforceActiveUsersOnly,
       sortBy: sorting.sortBy,
       sortOrder: sorting.sortOrder,
@@ -271,6 +288,12 @@ export class ReportService {
     return normalizedHostId;
   }
 
+  private requireUserAccess(scope: ReportScope, userId: number): void {
+    if (scope.userAccess && !isUserInAccessScope(scope.userAccess, userId)) {
+      throw createConfiguredError('USER_NOT_FOUND', 'Employee not found in this host', 404, 'USER_NOT_FOUND');
+    }
+  }
+
   private normalizeCommonSorting(payload: UserScopedReportPayload): CommonReportSorting {
     const requestedSortBy = payload.sort?.by || payload.sortBy;
     const requestedSortOrder = payload.sort?.order || payload.sortOrder;
@@ -293,13 +316,17 @@ export class ReportService {
   }
 
   async getVisitsReport(
-    payload: GetVisitsReportPayload
+    payload: GetVisitsReportPayload,
+    scope?: ReportScope
   ): Promise<{ visits: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await visitsReportRepository.getVisitsReport({
       hostId,
+      userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -320,13 +347,17 @@ export class ReportService {
   }
 
   async getOrdersReport(
-    payload: GetOrdersReportPayload
+    payload: GetOrdersReportPayload,
+    scope?: ReportScope
   ): Promise<{ orders: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await ordersReportRepository.getOrdersReport({
       hostId,
+      userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -347,13 +378,17 @@ export class ReportService {
   }
 
   async getPaymentsReport(
-    payload: GetPaymentsReportPayload
+    payload: GetPaymentsReportPayload,
+    scope?: ReportScope
   ): Promise<{ payments: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await paymentsReportRepository.getPaymentsReport({
       hostId,
+      userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -373,13 +408,17 @@ export class ReportService {
   }
 
   async getFeedbacksReport(
-    payload: GetFeedbacksReportPayload
+    payload: GetFeedbacksReportPayload,
+    scope?: ReportScope
   ): Promise<{ feedbacks: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await feedbacksReportRepository.getFeedbacksReport({
       hostId,
+      userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -400,13 +439,17 @@ export class ReportService {
   }
 
   async getImagesReport(
-    payload: GetImagesReportPayload
+    payload: GetImagesReportPayload,
+    scope?: ReportScope
   ): Promise<{ images: any[]; pagination: any }> {
     const { page, limit } = baseReportHelper.normalizePagination(payload);
-    const { hostId, filter, download } = payload;
+    const { filter, download } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await imagesReportRepository.getImagesReport({
       hostId,
+      userAccess: scope?.userAccess,
+      teamAccess: await resolveTeamFilter(hostId, filter?.teamId),
       page,
       limit,
       filter,
@@ -434,11 +477,13 @@ export class ReportService {
     sort?: { by?: string; order?: 'ASC' | 'DESC' };
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
-  }): Promise<{ activities: any[]; pagination: any }> {
-    const { hostId, filter, page, limit, sort, sortBy, sortOrder } = payload;
+  }, scope?: ReportScope): Promise<{ activities: any[]; pagination: any }> {
+    const { filter, page, limit, sort, sortBy, sortOrder } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const report = await activityLogsReportRepository.getAllActivitiesReport({
       hostId,
+      userAccess: await resolveTeamFilter(hostId, filter?.teamId, scope?.userAccess),
       page,
       limit,
       filter,
@@ -470,8 +515,9 @@ export class ReportService {
   async getLastLocationsReport(payload: {
     hostId: number;
     filter?: Record<string, any>;
-  }): Promise<{ lastLocations: any[] }> {
-    const { hostId, filter } = payload;
+  }, scope?: ReportScope): Promise<{ lastLocations: any[] }> {
+    const { filter } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
 
     const dateTimeSettings = await getHostDateTimeSettings(hostId);
 
@@ -487,6 +533,7 @@ export class ReportService {
 
     const report = await gpsHistoryReportRepository.getLastLocationsReport({
       hostId,
+      userAccess: await resolveTeamFilter(hostId, filter?.teamId, scope?.userAccess),
       filter: {
         ...filter,
         createdAt: {
@@ -506,9 +553,10 @@ export class ReportService {
   }
 
   async getActivityTrendReport(
-    payload: ActivityTrendReportPayload
+    payload: ActivityTrendReportPayload,
+    scope?: ReportScope
   ): Promise<{ activityTrend: ActivityTrendPoint[] }> {
-    const hostId = this.resolveRequiredHostId(payload.hostId);
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
     const dateTimeSettings = await getHostDateTimeSettings(hostId);
     const timeZone = dateTimeSettings.timeZone || CONFIG.REPORTING.TIMEZONE;
     const { fromDateUnix, tillDateUnix } = this.resolveActivityTrendRange(
@@ -520,6 +568,7 @@ export class ReportService {
       hostId,
       fromDateUnix,
       tillDateUnix,
+      ...(scope?.userAccess ? { userAccess: scope.userAccess } : {}),
     });
 
     return {
@@ -600,10 +649,205 @@ export class ReportService {
     return Number.isFinite(numericValue) ? numericValue : 0;
   }
 
+  async getEmployeePerformanceReport(
+    payload: EmployeePerformanceReportPayload,
+    scope: ReportScope
+  ): Promise<EmployeePerformanceReportResponse> {
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope.hostId);
+    if (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters)) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters must be an object',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const startDate = payload.filters.startDate;
+    const endDate = payload.filters.endDate;
+    if (typeof startDate !== 'string' || typeof endDate !== 'string') {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate and filters.endDate are required',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const dateTimeSettings = await getHostDateTimeSettings(hostId);
+    const timeZone = dateTimeSettings.timeZone || CONFIG.REPORTING.TIMEZONE;
+    const start = moment.tz(startDate, 'YYYY-MM-DD', true, timeZone).startOf('day');
+    const end = moment.tz(endDate, 'YYYY-MM-DD', true, timeZone).endOf('day');
+    if (!start.isValid() || !end.isValid()) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate and filters.endDate must be valid YYYY-MM-DD dates',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (start.isAfter(end, 'day')) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'filters.startDate must be less than or equal to filters.endDate',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const teamId = this.normalizeOptionalPositiveInteger(payload.filters.teamId, 'filters.teamId');
+    const userId = this.normalizeOptionalPositiveInteger(payload.filters.userId, 'filters.userId');
+    const employeeRows = await employeePerformanceReportRepository.getEmployees(
+      hostId,
+      userId,
+      await resolveTeamFilter(hostId, teamId, scope.userAccess)
+    );
+    const userIds = employeeRows.map((employee) => Number(employee.id));
+    const [activityRows, customerRows] = await Promise.all([
+      employeePerformanceReportRepository.getDailyActivity(hostId, start.unix(), end.unix(), userIds),
+      employeePerformanceReportRepository.getCustomerCreations(hostId, start.unix(), end.unix(), userIds),
+    ]);
+
+    const activityByUser = new Map(
+      activityRows.map((row) => [Number(row.userId), row])
+    );
+    const customerByUser = new Map(
+      customerRows.map((row) => [Number(row.userId), Number(row.customersCreated)])
+    );
+
+    const employees: EmployeePerformanceEmployee[] = employeeRows.map((employee) => {
+      const id = Number(employee.id);
+      const activity = activityByUser.get(id);
+      return {
+        userId: id,
+        employeeName: employee.name || '',
+        employeeCode: employee.employeeCode || '',
+        customersCreated: customerByUser.get(id) || 0,
+        totalVisits: this.toReportCount(activity?.totalVisits),
+        totalOrders: this.toReportCount(activity?.totalOrders),
+        orderAmount: this.toReportDecimal(activity?.orderAmount),
+        totalPayments: this.toReportCount(activity?.totalPayments),
+        paymentAmount: this.toReportDecimal(activity?.paymentAmount),
+        totalFeedbacks: this.toReportCount(activity?.totalFeedbacks),
+        totalImages: this.toReportCount(activity?.totalImages),
+        workingMinutes: this.toReportCount(activity?.workingMinutes),
+        travelDistance: this.toReportDecimal(activity?.travelDistance),
+      };
+    });
+
+    const sortBy = payload.sort?.by ?? payload.sortBy;
+    const sortOrder = payload.sort?.order ?? payload.sortOrder;
+    if (sortBy !== undefined && !this.isEmployeePerformanceSortBy(sortBy)) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'sortBy must be one of the supported employee performance metrics',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (
+      sortOrder !== undefined &&
+      (typeof sortOrder !== 'string' || !['ASC', 'DESC'].includes(sortOrder.toUpperCase()))
+    ) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        'sortOrder must be ASC or DESC',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (sortBy) {
+      const direction = (sortOrder || 'DESC').toUpperCase() === 'ASC' ? 1 : -1;
+      employees.sort((left, right) => {
+        const difference = left[sortBy] - right[sortBy];
+        return difference === 0
+          ? left.employeeName.localeCompare(right.employeeName) || left.userId - right.userId
+          : difference * direction;
+      });
+    }
+
+    const summary: EmployeePerformanceSummary = {
+      totalEmployees: employees.length,
+      customersCreated: employees.reduce((sum, employee) => sum + employee.customersCreated, 0),
+      totalOrders: employees.reduce((sum, employee) => sum + employee.totalOrders, 0),
+      orderAmount: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.orderAmount, 0)
+      ),
+      totalVisits: employees.reduce((sum, employee) => sum + employee.totalVisits, 0),
+      totalPayments: employees.reduce((sum, employee) => sum + employee.totalPayments, 0),
+      paymentAmount: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.paymentAmount, 0)
+      ),
+      totalFeedbacks: employees.reduce((sum, employee) => sum + employee.totalFeedbacks, 0),
+      totalImages: employees.reduce((sum, employee) => sum + employee.totalImages, 0),
+      workingMinutes: employees.reduce((sum, employee) => sum + employee.workingMinutes, 0),
+      travelDistance: this.toReportDecimal(
+        employees.reduce((sum, employee) => sum + employee.travelDistance, 0)
+      ),
+    };
+
+    const { page, limit, offset } = baseReportHelper.normalizePagination(payload);
+    return {
+      summary,
+      employees: payload.download === true ? employees : employees.slice(offset, offset + limit),
+      ...(payload.download === true
+        ? {}
+        : { pagination: baseReportHelper.buildPagination(employees.length, page, limit) }),
+    };
+  }
+
+  private normalizeOptionalPositiveInteger(
+    value: number | string | null | undefined,
+    field: string
+  ): number | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (
+      (typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) ||
+      !Number.isSafeInteger(Number(value)) ||
+      Number(value) <= 0
+    ) {
+      throw createConfiguredError(
+        'VALIDATION_ERROR',
+        `${field} must be a positive integer`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    return Number(value);
+  }
+
+  private isEmployeePerformanceSortBy(value: string): value is EmployeePerformanceSortBy {
+    return [
+      'customersCreated',
+      'totalVisits',
+      'totalOrders',
+      'orderAmount',
+      'totalPayments',
+      'paymentAmount',
+      'totalFeedbacks',
+      'totalImages',
+      'workingMinutes',
+      'travelDistance',
+    ].includes(value);
+  }
+
+  private toReportCount(value: unknown): number {
+    const numericValue = Number(value ?? 0);
+    return Number.isFinite(numericValue) ? numericValue : 0;
+  }
+
+  private toReportDecimal(value: unknown): number {
+    const numericValue = Number(value ?? 0);
+    return Number.isFinite(numericValue) ? Number(numericValue.toFixed(2)) : 0;
+  }
+
   async getMonthlyAttendanceReport(
-    payload: MonthlyAttendanceReportPayload
+    payload: MonthlyAttendanceReportPayload,
+    scope?: ReportScope
   ): Promise<MonthlyAttendanceReportResponse> {
-    const { hostId, filter } = payload;
+    const { filter } = payload;
+    const hostId = this.resolveRequiredHostId(payload.hostId, scope?.hostId);
     const attendanceTime = filter?.attendanceTime;
     if (!attendanceTime) {
       throw createConfiguredError(
@@ -620,12 +864,14 @@ export class ReportService {
     const report = await attendanceReportRepository.getMonthlyAttendanceReport(
       {
         ...payload,
+        hostId,
         filter: {
           ...filter,
           attendanceTime: normalizedRange,
         },
       },
-      timeZone
+      timeZone,
+      await resolveTeamFilter(hostId, filter.teamId, scope?.userAccess)
     );
     const attendanceByUserAndDate = new Map<string, string>();
     report.attendance.forEach((record) => {
@@ -662,6 +908,8 @@ export class ReportService {
         workingDays: 0,
         attendancePercentage: 0,
       };
+      let elapsedWeekOffDays = 0;
+      let elapsedHolidayDays = 0;
 
       dates.forEach((date) => {
         const dateKey = date.format('YYYY-MM-DD');
@@ -696,12 +944,14 @@ export class ReportService {
                     : 'absent'
           ] += 1;
         }
+        if (!isFuture && status === 'WO') elapsedWeekOffDays += 1;
+        if (!isFuture && status === 'H') elapsedHolidayDays += 1;
       });
 
       summary.workingDays =
         dates.filter((date) => !date.isAfter(today, 'day')).length -
-        summary.weekOff -
-        summary.holiday;
+        elapsedWeekOffDays -
+        elapsedHolidayDays;
       summary.attendancePercentage =
         summary.workingDays > 0
           ? Number(((summary.present / summary.workingDays) * 100).toFixed(2))

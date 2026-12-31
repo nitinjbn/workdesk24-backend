@@ -1,4 +1,4 @@
-import { FindAndCountOptions, Op } from 'sequelize';
+import { FindAndCountOptions, Op, Transaction, UniqueConstraintError } from 'sequelize';
 import db, {
   Product,
   ProductAttribute,
@@ -8,11 +8,17 @@ import db, {
   UOM,
   CustomerType,
   Customer,
+  Area,
   CustomerMedia,
   CustomerAttribute,
+  UserDailySummary,
 } from '../../../models';
+import moment from 'moment-timezone';
+import { CONFIG } from '../../../config/constants';
 import {
   GetCustomersPayload,
+  GetAllCustomersPayload,
+  CustomerNameListItem,
   GetProductDetailsByIdPayload,
   ReportResponse,
   SingleRecordResponse,
@@ -23,6 +29,7 @@ import {
   SaveProductAttributesPayload,
   SaveCustomerMediaPayload,
   SaveCustomerAttributesPayload,
+  UpdateBulkCustomerApprovalPayload,
 } from '../types/master.types';
 import baseReportHelper from '../helpers/base-report.helper';
 import { buildCommonReportOrder } from './user-scoped-report.helper';
@@ -31,7 +38,35 @@ import CustomerUserAssignment from '../../../models/schemas/CustomerUserAssignme
 
 //type ProductInstance = typeof Product.prototype;
 
+export class CustomerCreateUniqueError extends Error {
+  constructor(public readonly original: UniqueConstraintError) {
+    super('Customer creation encountered a unique constraint');
+  }
+}
+
 export class customerRepository {
+  transaction<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
+    return db.sequelize.transaction(work);
+  }
+
+  findSyncedCustomer(hostId: number, localId: string) {
+    return Customer.findOne({
+      attributes: ['id'],
+      where: { hostId, localId, isDeleted: 0 },
+      raw: true,
+    });
+  }
+
+  async findCustomerByMobile({
+    hostId, mobiles,
+  }: { hostId: number; mobiles: string[] }): Promise<typeof Customer.prototype | null> {
+    return Customer.findOne({
+      attributes: ['id'],
+      where: { hostId, mobile: { [Op.in]: mobiles }, isDeleted: 0 },
+      order: [['id', 'ASC']],
+    });
+  }
+
   async getCustomerTypes(params: {
     hostId: number;
     filter?: Record<string, unknown>;
@@ -97,111 +132,183 @@ export class customerRepository {
     }
   }
 
+  async getAllCustomers(
+    params: GetAllCustomersPayload
+  ): Promise<ReportResponse<CustomerNameListItem, 'customers'>> {
+    const { hostId, page, limit, filters } = params;
+    const approvalStatus = filters?.approvalStatus;
+    const query: FindAndCountOptions<InstanceType<typeof Customer>['_attributes']> = {
+      attributes: [
+        'id',
+        'customerName',
+        'customerCode',
+        [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerType'],
+      ],
+      where: {
+        hostId,
+        isDeleted: 0,
+        ...(Array.isArray(approvalStatus)
+          ? { approvalStatus: { [Op.in]: approvalStatus } }
+          : approvalStatus
+            ? { approvalStatus }
+            : {}),
+      },
+      include: [
+        {
+          model: CustomerType,
+          as: 'customerTypeDetails',
+          attributes: [],
+          where: { hostId, isDeleted: 0 },
+          required: false,
+        },
+      ],
+      order: [
+        ['customerName', 'ASC'],
+        ['id', 'ASC'],
+      ],
+    };
+
+    const toListItem = (customer: InstanceType<typeof Customer>): CustomerNameListItem => {
+      const customerType = customer.get('customerType');
+      return {
+        id: customer.id,
+        customerName: customer.customerName,
+        customerCode: customer.customerCode ?? null,
+        customerType: typeof customerType === 'string' ? customerType : null,
+      };
+    };
+
+    if (page === undefined || limit === undefined) {
+      const rows = await Customer.findAll(query);
+      return { customers: rows.map(toListItem) };
+    }
+
+    const pagination = baseReportHelper.normalizePagination({ page, limit });
+    const { rows, count } = await Customer.findAndCountAll({
+      ...query,
+      limit: pagination.limit,
+      offset: pagination.offset,
+    });
+    return {
+      customers: rows.map(toListItem),
+      pagination: baseReportHelper.buildPagination(count, pagination.page, pagination.limit),
+    };
+  }
+
+  private buildCustomerFilterWhere(
+    hostId: number,
+    filter?: GetCustomersPayload['filter'] | UpdateBulkCustomerApprovalPayload['filter']
+  ): any {
+    const where: any = {
+      hostId,
+      isDeleted: 0,
+    };
+    if (!filter) {
+      return where;
+    }
+
+    if (filter.searchKey?.trim()) {
+      const searchKey = filter.searchKey.trim();
+      where[Op.or] = [
+        { customerName: { [Op.like]: `%${searchKey}%` } },
+        { customerCode: { [Op.like]: `%${searchKey}%` } },
+        { contactPerson: { [Op.like]: `%${searchKey}%` } },
+        { email: { [Op.like]: `%${searchKey}%` } },
+        { mobile: { [Op.like]: `%${searchKey}%` } },
+      ];
+    }
+    if (filter.id || filter.customerId) {
+      where.id = filter.customerId || filter.id;
+    }
+    if (filter.customerName) {
+      where.customerName = { [Op.like]: `%${filter.customerName.trim()}%` };
+    }
+    if (filter.customerCode) {
+      where.customerCode = filter.customerCode;
+    }
+    if (filter.customerTypeId) {
+      where.customerTypeId = filter.customerTypeId;
+    }
+    if (filter.approvalStatus && filter.approvalStatus != 'ALL') {
+      where.approvalStatus = filter.approvalStatus;
+    }
+    if (filter.createdByUserType) {
+      where.createdByUserType = filter.createdByUserType;
+    }
+    if (filter.createdByUserId && filter.createdByUserId != -2) {
+      if (filter.createdByUserId == -1) {
+        where.createdByUserType = 'ADMIN';
+      } else {
+        where.createdByUserId = filter.createdByUserId;
+      }
+    }
+    if (filter.approvalAt) {
+      if (filter.approvalAt.from) {
+        where.approvalAt = { ...(where.approvalAt || {}), [Op.gte]: filter.approvalAt.from };
+      }
+      if (filter.approvalAt.to) {
+        where.approvalAt = { ...(where.approvalAt || {}), [Op.lte]: filter.approvalAt.to };
+      }
+    }
+    return where;
+  }
+
+  async updateBulkCustomerApproval(
+    payload: UpdateBulkCustomerApprovalPayload
+  ): Promise<number> {
+    const { hostId, filter, approvalStatus, approvalReason, approvalByUserId } = payload;
+    const where = this.buildCustomerFilterWhere(hostId, filter);
+    where.approvalStatus = 'PENDING';
+
+    const [updatedCount] = await Customer.update(
+      {
+        approvalStatus,
+        approvalReason,
+        approvalByUserId,
+        approvalAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      },
+      { where }
+    );
+    return updatedCount;
+  }
+
   async getCustomers(params: GetCustomersPayload): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder } = params;
+    const { page, limit, filter, hostId, sortBy, sortOrder, download } = params;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
     let order: any = [
-      ['updatedAt', 'DESC'],
       ['createdAt', 'DESC'],
+      ['updatedAt', 'DESC'],
     ];
 
     if (sortBy && sortOrder) {
       order = [[sortBy, sortOrder]];
     }
-    const where: any = {
-      hostId,
-      isDeleted: 0,
-    };
-    if (filter) {
-      if (filter.searchKey?.trim()) {
-        const searchKey = filter.searchKey.trim();
-        where[Op.or] = [
-          {
-            customerName: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            customerCode: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            contactPerson: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            email: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-          {
-            mobile: {
-              [Op.like]: `%${searchKey}%`,
-            },
-          },
-        ];
-      }
-
-      if (filter.id || filter.customerId) {
-        where.id = filter.customerId || filter.id;
-      }
-      if (filter.customerName) {
-        where.customerName = {
-          [Op.like]: `%${(filter.customerName as string).trim()}%`,
-        };
-      }
-      if (filter.customerCode) {
-        where.customerCode = filter.customerCode;
-      }
-      if (filter.customerTypeId) {
-        where.customerTypeId = filter.customerTypeId;
-      }
-
-      // Filter by approval status and created by user type/id
-      if (filter.approvalStatus && filter.approvalStatus != 'ALL') {
-        where.approvalStatus = filter.approvalStatus;
-      }
-
-      if (filter.createdByUserType) {
-        where.createdByUserType = filter.createdByUserType;
-      }
-
-      // If createdByUserId is -1, it indicates an admin user. If -2, it indicates all users. Otherwise, set the createdByUserId in the where clause.
-      if (filter.createdByUserId && filter.createdByUserId != -2) {
-        if (filter.createdByUserId == -1) {
-          where.createdByUserType = 'ADMIN';
-        } else {
-          where.createdByUserId = filter.createdByUserId;
-        }
-      }
-
-      if (filter.approvalAt) {
-        if (filter.approvalAt.from) {
-          where.approvalAt = {
-            ...(where.approvalAt || {}),
-            [Op.gte]: filter.approvalAt.from,
-          };
-        }
-        if (filter.approvalAt.to) {
-          where.approvalAt = {
-            ...(where.approvalAt || {}),
-            [Op.lte]: filter.approvalAt.to,
-          };
-        }
-      }
-    }
+    const where = this.buildCustomerFilterWhere(hostId, filter);
     const query: FindAndCountOptions<any> = {
       attributes: {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerTypeName'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
+          [db.Sequelize.col('createdByUser.name'), 'createdByUserName'],
         ],
         exclude: ['id', 'hostId', 'isDeleted', 'deletedAt'],
       },
       where,
       include: [
+        {
+          model: db.User,
+          as: 'createdByUser',
+          attributes: [],
+          required: false,
+        },
+        {
+          model: Area,
+          as: 'areaDetails',
+          attributes: [],
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -298,7 +405,7 @@ export class customerRepository {
       return customerData;
     };
 
-    if (page && limit) {
+    if (page && limit && download !== true) {
       query.limit = limit;
       query.offset = offset;
 
@@ -331,10 +438,18 @@ export class customerRepository {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerTypeName'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
         ],
       },
       where,
       include: [
+        {
+          model: Area,
+          as: 'areaDetails',
+          attributes: [],
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -434,7 +549,7 @@ export class customerRepository {
     };
   }
 
-  async saveCustomerMedia(params: SaveCustomerMediaPayload): Promise<any> {
+  async saveCustomerMedia(params: SaveCustomerMediaPayload, transaction?: Transaction): Promise<any> {
     const {
       hostId,
       customerId,
@@ -462,21 +577,22 @@ export class customerRepository {
       sortOrder,
       isEnabled,
       createdAt,
-    });
+    }, { transaction });
 
     return newMedia;
   }
 
-  async updateCustomerMedia(params: any): Promise<any> {
+  async updateCustomerMedia(params: any, transaction?: Transaction): Promise<any> {
     const { updatePayload, where } = params;
     const updateResult = await CustomerMedia.update(updatePayload, {
       where,
+      transaction,
     });
 
     return updateResult;
   }
 
-  async saveCustomerAttributes(params: SaveCustomerAttributesPayload): Promise<any[]> {
+  async saveCustomerAttributes(params: SaveCustomerAttributesPayload, transaction?: Transaction): Promise<any[]> {
     const { hostId, customerId, attributes, createdAt } = params;
 
     if (!attributes?.length) {
@@ -496,16 +612,19 @@ export class customerRepository {
       createdAt,
     }));
 
-    return CustomerAttribute.bulkCreate(rows);
+    return CustomerAttribute.bulkCreate(rows, { transaction });
   }
 
-  async createCustomer(params: any): Promise<any> {
+  async createCustomer(params: any, transaction?: Transaction): Promise<any> {
     const {
       localId,
       hostId,
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
+      otherAreaName,
+      distanceMeters,
       contactPerson,
       email,
       mobile,
@@ -528,12 +647,15 @@ export class customerRepository {
       latitude,
       longitude,
     } = params;
-    const newCustomer = await Customer.create({
+    const data = {
       localId,
       hostId,
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
+      otherAreaName,
+      distanceMeters,
       contactPerson,
       email,
       mobile,
@@ -556,9 +678,49 @@ export class customerRepository {
       latitude,
       longitude,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
-    });
+    };
 
-    return newCustomer;
+    if (createdByUserType !== 'USER') {
+      return Customer.create(data);
+    }
+
+    const reportDay = moment.unix(data.createdAt).tz(CONFIG.REPORTING.TIMEZONE).startOf('day');
+    const reportDate = reportDay.unix();
+    const nextReportDate = reportDay.clone().add(1, 'day').unix();
+    const createAppCustomer = async (transaction: Transaction) => {
+      const summary = await UserDailySummary.findOne({
+        where: { hostId, userId: createdByUserId, reportDate, isDeleted: 0 },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      let customer;
+      try {
+        customer = await Customer.create(data, { transaction });
+      } catch (error) {
+        if (error instanceof UniqueConstraintError && typeof localId === 'string' && localId.length > 0) {
+          throw new CustomerCreateUniqueError(error);
+        }
+        throw error;
+      }
+      if (summary) {
+        const totalCustomersCreated = await Customer.count({
+          where: {
+            hostId,
+            createdByUserId,
+            createdByUserType: 'USER',
+            createdAt: { [Op.gte]: reportDate, [Op.lt]: nextReportDate },
+            isDeleted: 0,
+          },
+          transaction,
+        });
+        await summary.update(
+          { totalCustomersCreated, updatedAt: data.createdAt },
+          { transaction }
+        );
+      }
+      return customer;
+    };
+    return transaction ? createAppCustomer(transaction) : db.sequelize.transaction(createAppCustomer);
   }
 
   async getCustomerMediaById(params: { hostId: number; mediaId: number }): Promise<any> {
@@ -601,12 +763,13 @@ export class customerRepository {
     return updateResult;
   }
 
-  async addCustomerType(payload: { hostId: number; customerType: string }): Promise<any> {
-    const { hostId, customerType } = payload;
+  async addCustomerType(payload: { hostId: number; customerType: string; createdByUserId: number }): Promise<any> {
+    const { hostId, customerType, createdByUserId } = payload;
     const result = await CustomerType.create({
       hostId,
       customerTypeName: customerType,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     return result.toJSON();
   }
@@ -639,7 +802,19 @@ export class customerRepository {
     };
   }
 
-  async getCustomerUserAssignments(params: { hostId: number; customerId: number }): Promise<any[]> {
+  async lockCustomerForAssignment(hostId: number, customerId: number, transaction: Transaction) {
+    return Customer.findOne({
+      attributes: ['id'],
+      where: { id: customerId, hostId, isDeleted: 0 },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+  }
+
+  async getCustomerUserAssignments(
+    params: { hostId: number; customerId: number },
+    transaction?: Transaction
+  ): Promise<Array<{ userId: number }>> {
     const { hostId, customerId } = params;
 
     return CustomerUserAssignment.findAll({
@@ -650,15 +825,20 @@ export class customerRepository {
         isDeleted: 0,
       },
       raw: true,
+      transaction,
+      lock: transaction ? transaction.LOCK.UPDATE : undefined,
     });
   }
 
-  async saveCustomerUserAssignments(payload: {
-    hostId: number;
-    customerId: number;
-    userIds: number[];
-    createdAt: number;
-  }): Promise<any> {
+  async saveCustomerUserAssignments(
+    payload: {
+      hostId: number;
+      customerId: number;
+      userIds: number[];
+      createdAt: number;
+    },
+    transaction?: Transaction
+  ): Promise<any> {
     const { hostId, customerId, userIds, createdAt } = payload;
     const result = await CustomerUserAssignment.bulkCreate(
       userIds.map((userId) => ({
@@ -666,7 +846,8 @@ export class customerRepository {
         customerId,
         userId,
         createdAt,
-      }))
+      })),
+      { transaction }
     );
     return result;
   }

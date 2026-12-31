@@ -1,6 +1,6 @@
 {
   "name": "Leave Management",
-  "description": "Self-contained Postman folder for WorkDesk24 leave APIs. Uses implemented backend routes under /api/v1/admin and /api/v1/app/leave.",
+  "description": "Self-contained Postman folder for WorkDesk24 leave APIs. Admin employee configuration, balance, and approval APIs restrict team leaders to their allowed users; admins remain unrestricted. Empty team scope yields an empty approval list and inaccessible employees or requests return 404. Existing approval authorization still applies. Leave policies, years, types, and holidays are shared across the host. App leave APIs retain their existing behavior.",
   "item": [
     {
       "name": "Leave Years",
@@ -1153,9 +1153,9 @@
               "raw": "{\n  \"filter\": {\n    \"status\": \"PENDING\"\n  },\n  \"page\": 1,\n  \"limit\": 20,\n  \"sortBy\": \"submittedAt\",\n  \"sortOrder\": \"DESC\"\n}"
             },
             "url": {
-              "raw": "{{BASE_URL}}/api/v1/admin/getPendingLeaveRequests",
+              "raw": "{{BASE_URL}}/api/v1/admin/getLeaveRequests",
               "host": ["{{BASE_URL}}"],
-              "path": ["api", "v1", "admin", "getPendingLeaveRequests"]
+              "path": ["api", "v1", "admin", "getLeaveRequests"]
             }
           }
         },

@@ -1,4 +1,4 @@
-import { parsePhoneNumberFromString, PhoneNumberType } from 'libphonenumber-js/max';
+import { parsePhoneNumberFromString, PhoneNumberType, CountryCode } from 'libphonenumber-js/max';
 import { CONFIG } from '../../config/constants';
 
 export interface PhoneValidationResult {
@@ -29,7 +29,7 @@ export class PhoneUtil {
      */
     static validate(
         mobile: string,
-        defaultCountry: 'IN' | 'US' | 'GB' | 'AE' = CONFIG.USER.MOBILE.DEFAULT_COUNTRY as 'IN' | 'US' | 'GB' | 'AE',
+        defaultCountry: CountryCode = CONFIG.USER.MOBILE.DEFAULT_COUNTRY as CountryCode,
         allowedTypes: string[] = CONFIG.USER.MOBILE.ALLOWED_TYPES
     ): PhoneValidationResult {
 

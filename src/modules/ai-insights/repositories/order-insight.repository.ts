@@ -18,7 +18,7 @@ export class OrderInsightRepository {
 			},
 		};
 
-		if (params.employeeIds?.length) {
+		if (params.employeeIds !== undefined) {
 			where.userId = { [Op.in]: params.employeeIds };
 		}
 

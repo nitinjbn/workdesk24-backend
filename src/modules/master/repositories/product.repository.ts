@@ -667,11 +667,13 @@ export class productRepository {
       hsnCode,
       purchasePrice,
       sellingPrice,
+      lastSellingPrice,
       mrp,
       taxPercentage,
       remarks,
       isEnabled,
       createdAt,
+      createdByUserId,
     } = params;
     const newProduct = await Product.create({
       hostId,
@@ -686,11 +688,13 @@ export class productRepository {
       hsnCode,
       purchasePrice,
       sellingPrice,
+      lastSellingPrice,
       mrp,
       taxPercentage,
       remarks,
       isEnabled,
       createdAt,
+      createdByUserId,
     });
 
     return newProduct;
@@ -737,11 +741,12 @@ export class productRepository {
   }
 
   async createCategory(params: any): Promise<any> {
-    const { hostId, categoryName, createdAt } = params;
+    const { hostId, categoryName, createdAt, createdByUserId } = params;
     const newCategory = await ProductCategory.create({
       hostId,
       categoryName,
       createdAt,
+      createdByUserId,
     });
     return newCategory.toJSON?.() ?? null;
   }
@@ -775,11 +780,12 @@ export class productRepository {
   }
 
   async createBrand(params: any): Promise<any> {
-    const { hostId, brandName, createdAt } = params;
+    const { hostId, brandName, createdAt, createdByUserId } = params;
     const newBrand = await ProductBrand.create({
       hostId,
       brandName,
       createdAt,
+      createdByUserId,
     });
     return newBrand.toJSON?.() ?? null;
   }

@@ -44,6 +44,15 @@ class GeoFencingValidator {
         throw createConfiguredError('INVALID_PARAMETERS', `${field} is required.`);
       }
     }
+
+    if ((type === 'CREATE' || type === 'UPDATE') && payload.siteUsers != null) {
+      if (!Array.isArray(payload.siteUsers) || payload.siteUsers.some((id: unknown) =>
+        !((typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ||
+          (typeof id === 'string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))))
+      )) {
+        throw createConfiguredError('INVALID_PARAMETERS', 'siteUsers must be an array of positive user IDs.');
+      }
+    }
   }
 }
 

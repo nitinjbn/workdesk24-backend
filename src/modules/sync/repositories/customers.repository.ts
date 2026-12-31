@@ -1,13 +1,48 @@
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import db, {
   Customer,
   CustomerMedia,
   CustomerAttribute,
   CustomerType,
   CustomerUserAssignment,
+  Area,
 } from '../../../models';
 
 export class CustomerRepository {
+  async countCreatedByUser(
+    hostId: number,
+    userId: number,
+    reportDate: number,
+    nextReportDate: number,
+    transaction: Transaction
+  ): Promise<number> {
+    // Use a current read after locking the summary, not an earlier sync transaction snapshot.
+    const customers = await Customer.findAll({
+      attributes: ['id'],
+      where: {
+        hostId,
+        createdByUserId: userId,
+        createdByUserType: 'USER',
+        createdAt: { [Op.gte]: reportDate, [Op.lt]: nextReportDate },
+        isDeleted: 0,
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    return customers.length;
+  }
+
+  async findByLocalId(
+    hostId: number,
+    localId: string,
+    transaction: Transaction
+  ): Promise<typeof Customer.prototype | null> {
+    return Customer.findOne({
+      where: { hostId, localId, isDeleted: 0 },
+      transaction,
+    });
+  }
+
   async getCustomers(payload) {
     const { hostId, userId } = payload;
 
@@ -25,6 +60,7 @@ export class CustomerRepository {
         include: [
           [db.Sequelize.col('Customer.id'), 'customerId'],
           [db.Sequelize.col('customerTypeDetails.customerTypeName'), 'customerType'],
+          [db.Sequelize.col('areaDetails.name'), 'areaName'],
         ],
       },
       where: {
@@ -44,6 +80,13 @@ export class CustomerRepository {
         ],
       },
       include: [
+        {
+          attributes: [],
+          model: Area,
+          as: 'areaDetails',
+          where: { hostId },
+          required: false,
+        },
         {
           attributes: [],
           model: CustomerType,
@@ -112,6 +155,15 @@ export class CustomerRepository {
     const rows = await Customer.findAll(query as any);
     const customers = rows.map((customer: any) => {
       const data = customer.toJSON();
+      if (data.areaId != null) {
+        const areaId = Number(data.areaId);
+        if (!Number.isSafeInteger(areaId) || areaId <= 0) {
+          throw new Error('Customer areaId cannot be represented as a safe positive integer');
+        }
+        data.areaId = areaId;
+      } else {
+        data.areaId = null;
+      }
       data.customerAttribute = this.groupCustomerAttributes(data.customerAttribute);
       return data;
     });

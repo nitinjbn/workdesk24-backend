@@ -27,11 +27,39 @@ import roleRepository from '../repositories/role-report.repository';
 import { CommonUtil } from '../../../shared/utils/common.util';
 import { PhoneUtil } from '../../../shared/utils/phone.util';
 import userNotificationService from '../../notifications/master/userNotificationService';
+import { logger } from '../../../config/database';
+import { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type UserInstance = typeof User.prototype;
 type DesignationInstance = typeof Designation.prototype;
 type RoleInstance = typeof Role.prototype;
 export class UserService {
+  async getDeviceHealth(payload: { hostId: number; userId: number; deviceId?: string }) {
+    try {
+      const { hostId, userId } = payload;
+      const deviceId =
+        payload.deviceId ?? (await usersRepository.findActiveDeviceId(hostId, userId));
+      const deviceHealth = deviceId
+        ? await usersRepository.findDeviceHealth(hostId, userId, deviceId)
+        : null;
+      if (!deviceHealth) {
+        return { deviceHealth: null };
+      }
+      const dateTimeSettings = await getHostDateTimeSettings(hostId);
+      return { deviceHealth: formatDateTimeFieldsBySettings(deviceHealth, dateTimeSettings) };
+    } catch (error: unknown) {
+      logger.error('Device health retrieval failed', {
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      throw createConfiguredError(
+        'DEVICE_HEALTH_UNAVAILABLE',
+        'Device health temporarily unavailable',
+        500,
+        'DEVICE_HEALTH_UNAVAILABLE'
+      );
+    }
+  }
+
   async searchEmployeesForAI(hostId: number, search: string) {
     return usersRepository.searchEmployeesForAI({ hostId, search });
   }
@@ -42,7 +70,8 @@ export class UserService {
 
   async getAppUsers(
     payload: GetUsersPayload,
-    scope: ReportScope
+    scope: ReportScope,
+    userAccess: UserAccessScope
   ): Promise<UsersReportResponse<UserInstance>> {
     //const { page, limit } = baseReportHelper.normalizePagination(payload);
     const sorting = this.normalizeCommonSorting(payload as any);
@@ -59,6 +88,7 @@ export class UserService {
       filter,
       sortBy: sorting.sortBy,
       sortOrder: sorting.sortOrder,
+      userAccess,
     });
     //console.log("#################################### report:", report);
 
@@ -125,6 +155,14 @@ export class UserService {
     // Format datetime fields first, then storage fields
     const formattedByDateTime = formatDateTimeFieldsBySettings(userDetails, dateTimeSettings);
     const user = formatStorageFieldsByConfig(formattedByDateTime);
+    if (Object.keys(userDetails).length > 0) {
+      const { deviceHealth } = await this.getDeviceHealth({
+        hostId,
+        userId,
+        deviceId: user.device?.deviceId,
+      });
+      user.deviceHealth = deviceHealth;
+    }
 
     return {
       user,
@@ -233,6 +271,7 @@ export class UserService {
   async createAppUser(payload: any): Promise<any> {
     const {
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -261,6 +300,7 @@ export class UserService {
       timezone,
       holidayCalendarId,
       leavePolicyId,
+      workLocation,
     } = payload;
 
     let settings = payload.settings;
@@ -277,6 +317,7 @@ export class UserService {
     const currentUnixTime = DateTimeFormatUtil.getCurrentUnixTime();
     const createAppUserResult = await usersRepository.createAppUser({
       hostId,
+      createdByUserId,
       name,
       email,
       enteredMobileNumber,
@@ -306,6 +347,7 @@ export class UserService {
       pinCode,
       timezone,
       isFieldAppUser: 1,
+      workLocation,
       createdAt: currentUnixTime,
     });
 
@@ -399,6 +441,7 @@ export class UserService {
       holidayCalendarId,
       leavePolicyId,
       attendanceSites,
+      workLocation,
     } = payload;
 
     let settings = payload.settings;
@@ -446,6 +489,7 @@ export class UserService {
       city,
       district,
       pinCode,
+      workLocation,
       timezone,
       holidayCalendarId,
       leavePolicyId,
@@ -612,8 +656,8 @@ export class UserService {
     await usersRepository.updateUserDeviceDetails(payload);
   }
 
-  async addDesignation(payload: { hostId: number; designation: string }): Promise<any> {
-    const { hostId, designation } = payload;
+  async addDesignation(payload: { hostId: number; designation: string; createdByUserId: number }): Promise<any> {
+    const { hostId, designation, createdByUserId } = payload;
 
     // Check if the designation already exists for the host
     const existingDesignation = await usersRepository.getDesignations({
@@ -627,6 +671,7 @@ export class UserService {
     const result = await usersRepository.addDesignation({
       hostId,
       designation,
+      createdByUserId,
     });
     return {
       designation: result,

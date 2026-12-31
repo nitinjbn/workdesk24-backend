@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import taskController from '../../../modules/task/controllers/task.controller';
-import taskCategoryController from '../../../modules/task/controllers/task-category.controller';
+import { TaskController } from '../../../modules/task/controllers/task.controller';
+import { TaskCategoryController } from '../../../modules/task/controllers/task-category.controller';
 import taskTagController from '../../../modules/task/controllers/task-tag.controller';
 import {
   taskUpload,
@@ -8,6 +8,8 @@ import {
 } from '../../../modules/task/middleware/task-upload.middleware';
 
 const router = Router();
+const taskController = new TaskController('admin');
+const taskCategoryController = new TaskCategoryController('admin');
 
 router.post('/task-tags/list', taskTagController.list);
 router.post('/task-tags/list-enabled', taskTagController.listEnabled);

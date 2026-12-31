@@ -9,14 +9,77 @@ import { EmailUtil } from '../../../shared/utils/email.util';
 import { CONFIG } from '../../../config/constants';
 import UserValidator from '../helpers/user.validator';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { z } from 'zod';
+import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
+
+const positiveId = z.union([
+  z.number().int().positive().safe(),
+  z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .refine((value) => Number.isSafeInteger(Number(value))),
+]);
+const deviceHealthRequest = z
+  .object({
+    hostId: positiveId,
+    userId: positiveId,
+    deviceId: z
+      .string()
+      .max(255)
+      .refine((value) => value.trim().length > 0)
+      .optional(),
+  })
+  .strict();
 
 export class UserController {
+  async getDeviceHealth(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError(
+          'DEVICE_HEALTH_AUTH_REQUIRED',
+          'Authentication required',
+          401,
+          'AUTH_REQUIRED'
+        );
+      }
+      const parsed = deviceHealthRequest.safeParse(req.body);
+      if (!parsed.success) {
+        throw createConfiguredError(
+          'VALIDATION_ERROR',
+          'Invalid device health request',
+          400,
+          'VALIDATION_ERROR'
+        );
+      }
+      if (String(parsed.data.hostId) !== String(req.user.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope', 403, 'ACCESS_DENIED');
+      }
+      const result = await userService.getDeviceHealth({
+        hostId: Number(parsed.data.hostId),
+        userId: Number(parsed.data.userId),
+        deviceId: parsed.data.deviceId,
+      });
+      res.json({
+        success: true,
+        message: 'Device health retrieved successfully',
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getAppUsers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     await this.executeUserScopedReport(
       req,
       res,
       next,
-      (payload, scope) => userService.getAppUsers(payload as GetUsersPayload, scope),
+      (payload, scope) =>
+        userService.getAppUsers(
+          payload as GetUsersPayload,
+          scope,
+          resolveUserAccessScope(req.context)
+        ),
       'Users retrieved successfully'
     );
   }
@@ -143,6 +206,11 @@ export class UserController {
 
   async createAppUser(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        res.status(401).json({ success: false, message: 'Authentication required' } as ApiResponse);
+        return;
+      }
       const {
         hostId,
         name,
@@ -171,6 +239,7 @@ export class UserController {
         holidayCalendarId,
         leavePolicyId,
         attendanceSites,
+        workLocation = 'FIELD',
       } = req.body;
       const effectiveHostId = req.authContext?.isSupportSession
         ? req.authContext.currentHostId!
@@ -182,7 +251,11 @@ export class UserController {
       const file = req.file as Express.Multer.File | undefined;
 
       //Step 1: Validate the mobile number uniqueness and format using PhoneUtil
-      const mobileValidationResult = await this.validateMobile({ hostId: effectiveHostId, mobile, countryIsoCode });
+      const mobileValidationResult = await this.validateMobile({
+        hostId: effectiveHostId,
+        mobile,
+        countryIsoCode,
+      });
       if (!mobileValidationResult.isValid) {
         throw new Error('Invalid mobile number');
       }
@@ -216,6 +289,7 @@ export class UserController {
 
       const createUserResult = await userService.createAppUser({
         hostId: effectiveHostId,
+        createdByUserId,
         name,
         email: emailValidationResult.email,
         employeeCode,
@@ -227,6 +301,7 @@ export class UserController {
         dateOfBirth,
         reportingManagerId,
         roleId,
+        workLocation,
         designationId,
         profileImageUrl,
         joiningDate,
@@ -357,6 +432,7 @@ export class UserController {
         holidayCalendarId,
         leavePolicyId,
         attendanceSites,
+        workLocation = 'FIELD',
       } = req.body;
       const effectiveHostId = req.authContext?.isSupportSession
         ? req.authContext.currentHostId!
@@ -435,6 +511,7 @@ export class UserController {
         holidayCalendarId,
         leavePolicyId,
         settings,
+        workLocation,
       };
 
       // Update password only if it's provided in the request
@@ -564,6 +641,11 @@ export class UserController {
 
   async addDesignation(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        res.status(401).json({ success: false, message: 'Authentication required' } as ApiResponse);
+        return;
+      }
       const { hostId, designation } = req.body;
 
       if (!hostId || !designation) {
@@ -577,6 +659,7 @@ export class UserController {
       const result = await userService.addDesignation({
         hostId,
         designation,
+        createdByUserId,
       });
 
       res.json({

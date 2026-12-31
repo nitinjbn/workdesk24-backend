@@ -6,10 +6,14 @@ import { createConfiguredError } from './error.util';
 const TIMESTAMP_KEY_PATTERN = /(At|Date|Time|dateOfBirth)$/i;
 
 // Field format configuration: defines how each field should be formatted
-const FIELD_FORMAT_CONFIG: Record<string, 'date' | 'datetime'> = {
+type FieldFormat = 'date' | 'datetime' | 'month';
+
+const FIELD_FORMAT_CONFIG: Record<string, FieldFormat> = {
   // Date-only fields (YYYY-MM-DD)
   dateOfBirth: 'date',
   joiningDate: 'date',
+  reportDate: 'date',
+  reportMonth: 'month',
 
   // DateTime fields (full format)
   createdAt: 'datetime',
@@ -73,7 +77,7 @@ export class DateTimeFormatUtil {
   private static formatUnixValue(
     value: number | string,
     settings?: HostDateTimeSettings,
-    formatType: 'date' | 'datetime' = 'datetime'
+    formatType: FieldFormat = 'datetime'
   ): string | number {
     const unixMs = DateTimeFormatUtil.asUnixMs(value);
     if (unixMs === null) {
@@ -88,22 +92,24 @@ export class DateTimeFormatUtil {
 
     // Use date-only format (YYYY-MM-DD) for date fields, full format for datetime
     const formatPattern =
-      formatType === 'date'
-        ? effectiveSettings.dateFormat || DEFAULT_DATE_TIME_SETTINGS.dateFormat
-        : effectiveSettings.dateTimeFormat || DEFAULT_DATE_TIME_SETTINGS.dateTimeFormat;
+      formatType === 'month'
+        ? 'MMM YYYY'
+        : formatType === 'date'
+          ? effectiveSettings.dateFormat || DEFAULT_DATE_TIME_SETTINGS.dateFormat
+          : effectiveSettings.dateTimeFormat || DEFAULT_DATE_TIME_SETTINGS.dateTimeFormat;
     const dateTime = moment.tz(unixMs, timeZone);
 
     if (!dateTime.isValid()) {
       return value;
     }
 
-    return dateTime.format(formatPattern);
+    return (formatType === 'month' ? dateTime.locale('en') : dateTime).format(formatPattern);
   }
 
   private static cloneAndFormat(
     input: unknown,
     settings?: HostDateTimeSettings,
-    fieldFormatConfig?: Record<string, 'date' | 'datetime'>
+    fieldFormatConfig?: Record<string, FieldFormat>
   ): unknown {
     if (Array.isArray(input)) {
       return input.map((item) =>
@@ -147,7 +153,7 @@ export class DateTimeFormatUtil {
   static formatDateTimeFieldsBySettings<T>(
     data: T,
     settings?: HostDateTimeSettings,
-    fieldFormatConfig?: Record<string, 'date' | 'datetime'>
+    fieldFormatConfig?: Record<string, FieldFormat>
   ): T {
     return DateTimeFormatUtil.cloneAndFormat(data, settings, fieldFormatConfig) as T;
   }
@@ -239,7 +245,7 @@ export class DateTimeFormatUtil {
 export const formatDateTimeFieldsBySettings = <T>(
   data: T,
   settings?: HostDateTimeSettings,
-  fieldFormatConfig?: Record<string, 'date' | 'datetime'>
+  fieldFormatConfig?: Record<string, FieldFormat>
 ): T => {
   return DateTimeFormatUtil.formatDateTimeFieldsBySettings(data, settings, fieldFormatConfig);
 };

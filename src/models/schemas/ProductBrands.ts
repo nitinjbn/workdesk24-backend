@@ -13,6 +13,7 @@ class ProductBrand extends Model<ProductBrandAttributes, ProductBrandCreationAtt
   public isEnabled?: number;
   public isDeleted?: number;
   public createdAt?: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number;
   public deletedAt?: number | null;
 
@@ -57,6 +58,10 @@ export function initProductBrand(sequelize: Sequelize): typeof ProductBrand {
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

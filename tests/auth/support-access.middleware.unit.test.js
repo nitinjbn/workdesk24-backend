@@ -36,6 +36,59 @@ test('read-only support allows known POST query routes', () => {
   assert.equal(response.statusCode, 200);
 });
 
+test('read-only support allows generating order shares', () => {
+  const response = createResponse();
+  let continued = false;
+  requireSupportReadOnlyPolicy(
+    { path: '/reports/orders/share', authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' } },
+    response,
+    () => { continued = true; }
+  );
+  assert.equal(continued, true);
+});
+
+test('read-only support allows visit dashboard but not visit mutations', () => {
+  for (const [path, allowed] of [
+    ['/visits/dashboard', true], ['/visits/schedule', false], ['/visits/cancel', false],
+  ]) {
+    const response = createResponse();
+    let continued = false;
+    requireSupportReadOnlyPolicy({
+      path, authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
+    }, response, () => { continued = true; });
+    assert.equal(continued, allowed);
+    assert.equal(response.statusCode, allowed ? 200 : 403);
+  }
+});
+
+test('read-only support allows the customer report filter lookup', () => {
+  const response = createResponse();
+  let continued = false;
+  requireSupportReadOnlyPolicy(
+    {
+      path: '/customers/getAllCustomers',
+      authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
+    },
+    response,
+    () => { continued = true; }
+  );
+  assert.equal(continued, true);
+});
+
+test('read-only support allows customer mobile validation', () => {
+  const response = createResponse();
+  let continued = false;
+  requireSupportReadOnlyPolicy(
+    {
+      path: '/customers/validateMobile',
+      authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
+    },
+    response,
+    () => { continued = true; }
+  );
+  assert.equal(continued, true);
+});
+
 test('read-only support denies unclassified POST routes by default', () => {
   const response = createResponse();
   let continued = false;
@@ -92,5 +145,23 @@ test('read-only support permits tag reads but rejects tag writes and assignment'
     }, response, () => { continued = true; });
     assert.equal(continued, allowed);
     assert.equal(response.statusCode, allowed ? 200 : 403);
+  }
+});
+
+test('read-only support permits team reads but rejects every team and membership mutation', () => {
+  for (const [path, allowed] of [
+    ['/teams/list', true], ['/teams/getAllTeams', true], ['/teams/hierarchy', true], ['/teams/detail', true], ['/teams/members/list', true],
+    ...['create', 'update', 'delete', 'members/add', 'members/update', 'members/remove'].map((action) => [`/teams/${action}`, false]),
+  ]) {
+    for (const prefix of ['', '/api/v1/admin']) {
+      const response = createResponse();
+      let continued = false;
+      requireSupportReadOnlyPolicy({
+        path: `${prefix}${path}`,
+        authContext: { isSupportSession: true, accessMode: 'SUPPORT_READ_ONLY' },
+      }, response, () => { continued = true; });
+      assert.equal(continued, allowed, path);
+      assert.equal(response.statusCode, allowed ? 200 : 403);
+    }
   }
 });

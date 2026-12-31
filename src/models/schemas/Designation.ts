@@ -1,9 +1,15 @@
 import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 import { DesignationAttributes } from '../../types';
 
-interface DesignationCreationAttributes extends Optional<DesignationAttributes, 'id' | 'name' | 'remarks' | 'isEnabled' | 'isDeleted' | 'createdAt' | 'updatedAt' | 'deletedAt'> {}
+interface DesignationCreationAttributes extends Optional<
+  DesignationAttributes,
+  'id' | 'name' | 'remarks' | 'isEnabled' | 'isDeleted' | 'createdAt' | 'updatedAt' | 'deletedAt'
+> {}
 
-class Designation extends Model<DesignationAttributes, DesignationCreationAttributes> implements DesignationAttributes {
+class Designation
+  extends Model<DesignationAttributes, DesignationCreationAttributes>
+  implements DesignationAttributes
+{
   public id!: number;
   public hostId!: number;
   public name!: string;
@@ -11,6 +17,7 @@ class Designation extends Model<DesignationAttributes, DesignationCreationAttrib
   public isEnabled?: number;
   public isDeleted?: number;
   public createdAt?: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number;
   public deletedAt?: number | null;
 
@@ -56,6 +63,10 @@ export function initDesignation(sequelize: Sequelize): typeof Designation {
         type: DataTypes.BIGINT,
         allowNull: false,
       },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
+      },
       updatedAt: {
         type: DataTypes.BIGINT,
         allowNull: true,
@@ -77,7 +88,7 @@ export function initDesignation(sequelize: Sequelize): typeof Designation {
         { fields: ['isDeleted'] },
         {
           unique: true,
-          fields: ['hostId', 'name']
+          fields: ['hostId', 'name'],
         },
       ],
     }

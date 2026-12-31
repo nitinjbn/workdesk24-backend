@@ -69,6 +69,7 @@ test('concurrency: duplicate approvals do not double-deduct balance', async () =
   const [approveOne, approveTwo] = await Promise.all([
     leaveRequestApprovalService.approveLeaveRequest({
       hostId: ctx.hostId,
+      userAccess: { allowedUserIds: null },
       approverUserId: ctx.adminUserId,
       approverRoleId: ctx.adminRoleId,
       leaveRequestId,
@@ -76,6 +77,7 @@ test('concurrency: duplicate approvals do not double-deduct balance', async () =
     }),
     leaveRequestApprovalService.approveLeaveRequest({
       hostId: ctx.hostId,
+      userAccess: { allowedUserIds: null },
       approverUserId: ctx.adminUserId,
       approverRoleId: ctx.adminRoleId,
       leaveRequestId,
@@ -96,6 +98,7 @@ test('concurrency: duplicate approvals do not double-deduct balance', async () =
 
   const history = await leaveRequestApprovalService.viewApprovalHistory({
     hostId: ctx.hostId,
+    userAccess: { allowedUserIds: null },
     approverUserId: ctx.adminUserId,
     approverRoleId: ctx.adminRoleId,
     leaveRequestId,
@@ -107,6 +110,7 @@ test('concurrency: duplicate approvals do not double-deduct balance', async () =
 
   const cancelled = await leaveRequestApprovalService.cancelLeaveRequest({
     hostId: ctx.hostId,
+    userAccess: { allowedUserIds: null },
     approverUserId: ctx.adminUserId,
     approverRoleId: ctx.adminRoleId,
     leaveRequestId,

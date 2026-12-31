@@ -121,6 +121,8 @@ export interface VisitAttributes {
   hostId: number;
   userId: number;
   localId?: string;
+  beatPlanId?: number | null;
+  visitPlanId?: number | null;
   customerName: string;
   customerCode?: string;
   customerId?: number;
@@ -166,6 +168,8 @@ export interface OrderAttributes {
   userId: number;
   localId?: string;
   orderNumber?: string;
+  isRevised?: number;
+  revisedOrderId?: number | null;
   visitId?: number;
   customerId?: number;
   totalAmount: number;
@@ -206,6 +210,8 @@ export interface OrderProductAttributes {
   description?: string;
   quantity: number;
   mrp?: number;
+  originalSellingPrice?: number;
+  priceModified?: number;
   discountPercentage?: number;
   discountAmount?: number;
   taxAmount?: number;
@@ -231,13 +237,15 @@ export interface ProductAttributes {
   sku?: string;
   barcode?: string;
   hsnCode?: string;
-  purchasePrice?: number;
+  purchasePrice?: number | null;
   sellingPrice?: number;
+  lastSellingPrice?: number | null;
   mrp?: number;
   taxPercentage?: number;
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -418,6 +426,7 @@ export interface ProductCategoryAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -464,6 +473,7 @@ export interface ProductBrandAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -497,6 +507,7 @@ export interface DesignationAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -593,6 +604,7 @@ export interface CustomerTypeAttributes {
   isEnabled?: number;
   isDeleted?: number;
   createdAt?: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
 }
@@ -605,6 +617,9 @@ export interface CustomerAttributes {
   customerCode?: string;
   customerName: string;
   customerTypeId?: number;
+  areaId?: number | null;
+  otherAreaName?: string | null;
+  distanceMeters?: number | null;
   contactPerson?: string;
   mobile?: string;
   alternateMobile?: string;
@@ -823,6 +838,7 @@ export interface UserDailySummaryAttributes {
   paymentAmount?: number;
   totalFeedbacks?: number;
   totalImages?: number;
+  totalCustomersCreated?: number;
   createdAt?: number;
   updatedAt?: number;
   isDeleted?: number;
@@ -838,6 +854,7 @@ export interface AttendanceSiteAttributes {
   radiusMeters?: number;
   isEnabled: number;
   createdAt: number;
+  createdByUserId?: number | null;
   updatedAt?: number;
   deletedAt?: number | null;
   isDeleted: number;

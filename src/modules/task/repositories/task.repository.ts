@@ -3,6 +3,7 @@ import { Customer, sequelize, Task, TaskAttachments, TaskCategory, TaskComments,
 import taskCategoryRepository from './task-category.repository';
 import taskTagRepository from './task-tag.repository';
 import { parseTaskTagIds } from '../services/task-rules.util';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 interface TaskDashboardUserRow {
   userId: number | string;
@@ -27,10 +28,14 @@ interface TaskListScope {
   sortBy: string;
   sortOrder: 'ASC' | 'DESC';
   overdueCutoff: number;
+  userAccess?: UserAccessScope;
 }
 
 export class TaskRepository {
-  async getDashboardStats(hostId: number, overdueCutoff: number) {
+  async getDashboardStats(hostId: number, overdueCutoff: number, userAccess?: UserAccessScope) {
+    const allowedUserIds = userAccess?.allowedUserIds ?? null;
+    const userCondition = allowedUserIds === null ? '' :
+      allowedUserIds.length ? 'AND t.assignedToUserId IN (:allowedUserIds)' : 'AND 1 = 0';
     const rows = await sequelize.query<TaskDashboardUserRow>(
       `SELECT t.assignedToUserId AS userId, u.name, u.profileImageUrl,
               COUNT(*) AS assignedCount,
@@ -45,9 +50,10 @@ export class TaskRepository {
        FROM wd_tasks t
        LEFT JOIN wd_users u ON u.id = t.assignedToUserId AND u.hostId = t.hostId AND u.isDeleted = 0
        WHERE t.hostId = :hostId AND t.isDeleted = 0 AND t.status <> 'CANCELLED'
+       ${userCondition}
        GROUP BY t.assignedToUserId, u.name, u.profileImageUrl
        ORDER BY assignedCount DESC, t.assignedToUserId ASC`,
-      { replacements: { hostId, overdueCutoff }, type: QueryTypes.SELECT }
+      { replacements: { hostId, overdueCutoff, ...(allowedUserIds?.length ? { allowedUserIds } : {}) }, type: QueryTypes.SELECT }
     );
     return rows.map((row) => ({
       userId: Number(row.userId),
@@ -73,9 +79,10 @@ export class TaskRepository {
     return taskCategoryRepository.update(category, { nextTaskNumber, updatedAt: now }, transaction);
   }
 
-  async getTask(hostId: number, taskId: number, transaction?: Transaction, lock = false): Promise<any> {
+  async getTask(hostId: number, taskId: number, transaction?: Transaction, lock = false, userAccess?: UserAccessScope): Promise<any> {
+    const where = { hostId, id: taskId, isDeleted: 0 };
     const task = await Task.findOne({
-      where: { hostId, id: taskId, isDeleted: 0 },
+      where: userAccess ? applyUserAccessScope(where, userAccess, 'assignedToUserId') : where,
       include: lock ? [] : [
         {
           model: TaskCategory,
@@ -183,7 +190,7 @@ export class TaskRepository {
     }
 
     return {
-      where,
+      where: params.userAccess ? applyUserAccessScope(where, params.userAccess, 'assignedToUserId') : where,
       include: [
         { model: TaskCategory, as: 'taskCategory', required: false, where: { hostId }, attributes: ['id', 'name', 'taskNumberPrefix'] },
         { model: User, as: 'assignedToUser', required: false, where: { hostId, isDeleted: 0 }, attributes: ['id', 'name'] },

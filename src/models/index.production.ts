@@ -43,6 +43,7 @@ import { initProductMedia } from './schemas/ProductMedia';
 import { initUOM } from './schemas/UOM';
 import { initUserOTP } from './schemas/UserOTP';
 import { initUserDevice } from './schemas/UserDevices';
+import { initUserDeviceHealth } from './schemas/UserDeviceHealth';
 import { initUserOTPDeliveries } from './schemas/UserOTPDeliveries';
 import { initUserPushNotifications } from './schemas/UserPushNotifications';
 import { initUserDailySummary } from './schemas/UserDailySummary';
@@ -70,12 +71,30 @@ import { initTaskSettings } from './schemas/TaskSettings';
 import { initTaskCategory } from './schemas/TaskCategory';
 import { initTaskTag } from './schemas/TaskTag';
 import { initTaskTagMapping } from './schemas/TaskTagMapping';
+import { initTeam } from './schemas/Team';
+import { initTeamMember } from './schemas/TeamMember';
+import { initTeamAssignmentRule } from './schemas/TeamAssignmentRule';
+import { initEmployeeTarget } from './schemas/EmployeeTarget';
+import { initEmployeeTargetAssignment } from './schemas/EmployeeTargetAssignment';
+import { initEmployeeTargetRevision } from './schemas/EmployeeTargetRevision';
 import { initTaskLogs } from './schemas/TaskLogs';
 import { initTaskComments } from './schemas/TaskComments';
 import { initTaskAttachments } from './schemas/TaskAttachments';
 import { initAppRelease } from './schemas/AppRelease';
 import { initAppUpgradePolicy } from './schemas/AppUpgradePolicy';
 import { initHostFeatures } from './schemas/HostFeatures';
+import { initVisitPlan } from './schemas/VisitPlan';
+import { initVisitPlanHistory } from './schemas/VisitPlanHistory';
+import { initVisitPlanRescheduleOperation } from './schemas/VisitPlanRescheduleOperation';
+import { initBeatPlan } from './schemas/BeatPlan';
+import { initBeatPlanSchedule } from './schemas/BeatPlanSchedule';
+import { initBeatPlanCustomer } from './schemas/BeatPlanCustomer';
+import { initBeatPlanArea } from './schemas/BeatPlanArea';
+import { initBeatPlanOccurrence } from './schemas/BeatPlanOccurrence';
+import { initBeatPlanScheduleRevision } from './schemas/BeatPlanScheduleRevision';
+import { initArea } from './schemas/Area';
+import { initAreaPolygon } from './schemas/AreaPolygon';
+import { initOrderShareTemplate } from './schemas/OrderShareTemplate';
 
 dotenv.config();
 
@@ -141,11 +160,24 @@ const AppRelease = initAppRelease(sequelize);
 const AppUpgradePolicy = initAppUpgradePolicy(sequelize);
 const Permission = initPermission(sequelize);
 const HostFeatures = initHostFeatures(sequelize);
+const VisitPlan = initVisitPlan(sequelize);
+const VisitPlanHistory = initVisitPlanHistory(sequelize);
+const VisitPlanRescheduleOperation = initVisitPlanRescheduleOperation(sequelize);
+const BeatPlan = initBeatPlan(sequelize);
+const BeatPlanSchedule = initBeatPlanSchedule(sequelize);
+const BeatPlanCustomer = initBeatPlanCustomer(sequelize);
+const BeatPlanArea = initBeatPlanArea(sequelize);
+const BeatPlanOccurrence = initBeatPlanOccurrence(sequelize);
+const BeatPlanScheduleRevision = initBeatPlanScheduleRevision(sequelize);
+const Area = initArea(sequelize);
+const AreaPolygon = initAreaPolygon(sequelize);
+const OrderShareTemplate = initOrderShareTemplate(sequelize);
 const RolePermission = initRolePermission(sequelize);
 const UserPermission = initUserPermission(sequelize);
 const User = initUser(sequelize);
 const UserSettings = initUserSettings(sequelize);
 const UserDevice = initUserDevice(sequelize);
+const UserDeviceHealth = initUserDeviceHealth(sequelize);
 const Inquiry = initInquiry(sequelize);
 const UserRefreshToken = initUserRefreshToken(sequelize);
 const UserRefreshTokenHistory = initUserRefreshTokenHistory(sequelize);
@@ -200,6 +232,12 @@ const TaskSettings = initTaskSettings(sequelize);
 const TaskCategory = initTaskCategory(sequelize);
 const TaskTag = initTaskTag(sequelize);
 const TaskTagMapping = initTaskTagMapping(sequelize);
+const Team = initTeam(sequelize);
+const TeamMember = initTeamMember(sequelize);
+const TeamAssignmentRule = initTeamAssignmentRule(sequelize);
+const EmployeeTarget = initEmployeeTarget(sequelize);
+const EmployeeTargetAssignment = initEmployeeTargetAssignment(sequelize);
+const EmployeeTargetRevision = initEmployeeTargetRevision(sequelize);
 const TaskLogs = initTaskLogs(sequelize);
 const TaskComments = initTaskComments(sequelize);
 const TaskAttachments = initTaskAttachments(sequelize);
@@ -244,6 +282,7 @@ const db: any = {
   Sequelize,
   UserOTP,
   UserDevice,
+  UserDeviceHealth,
   UserOTPDeliveries,
   UserPushNotifications,
   UserDailySummary,
@@ -272,12 +311,30 @@ const db: any = {
   TaskCategory,
   TaskTag,
   TaskTagMapping,
+  Team,
+  TeamMember,
+  TeamAssignmentRule,
+  EmployeeTarget,
+  EmployeeTargetAssignment,
+  EmployeeTargetRevision,
   TaskLogs,
   TaskComments,
   TaskAttachments,
   AppRelease,
   AppUpgradePolicy,
   HostFeatures,
+  VisitPlan,
+  VisitPlanHistory,
+  VisitPlanRescheduleOperation,
+  BeatPlan,
+  BeatPlanSchedule,
+  BeatPlanCustomer,
+  BeatPlanArea,
+  BeatPlanOccurrence,
+  BeatPlanScheduleRevision,
+  Area,
+  AreaPolygon,
+  OrderShareTemplate,
 };
 
 // Setup associations
@@ -367,6 +424,7 @@ export {
   UOM,
   UserOTP,
   UserDevice,
+  UserDeviceHealth,
   connectionManager,
   UserOTPDeliveries,
   UserPushNotifications,
@@ -394,12 +452,30 @@ export {
   TaskCategory,
   TaskTag,
   TaskTagMapping,
+  Team,
+  TeamMember,
+  TeamAssignmentRule,
+  EmployeeTarget,
+  EmployeeTargetAssignment,
+  EmployeeTargetRevision,
   TaskLogs,
   TaskComments,
   TaskAttachments,
   AppRelease,
   AppUpgradePolicy,
   HostFeatures,
+  VisitPlan,
+  VisitPlanHistory,
+  VisitPlanRescheduleOperation,
+  BeatPlan,
+  BeatPlanSchedule,
+  BeatPlanCustomer,
+  BeatPlanArea,
+  BeatPlanOccurrence,
+  BeatPlanScheduleRevision,
+  Area,
+  AreaPolygon,
+  OrderShareTemplate,
 };
 
 export default db;

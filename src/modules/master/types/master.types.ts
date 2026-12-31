@@ -3,6 +3,24 @@ export interface ReportPaginationParams {
   limit?: number;
 }
 
+export interface GetAllCustomersPayload extends ReportPaginationParams {
+  hostId: number;
+  filters?: {
+    approvalStatus?:
+      | 'PENDING'
+      | 'APPROVED'
+      | 'REJECTED'
+      | Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+  };
+}
+
+export interface CustomerNameListItem {
+  id: number;
+  customerName: string;
+  customerCode: string | null;
+  customerType: string | null;
+}
+
 export interface ReportScope {
   hostId: number;
   requestUserId?: number;
@@ -165,6 +183,7 @@ export interface GetCustomersPayload {
   hostId: number;
   page?: number;
   limit?: number;
+  download?: boolean;
   filter?: {
     id?: number;
     searchKey?: string;
@@ -172,9 +191,6 @@ export interface GetCustomersPayload {
     customerCode?: string;
     customerName?: string;
     customerTypeId?: number;
-    contactPerson?: string;
-    email?: string;
-    mobile?: string;
     createdByUserType?: 'ADMIN' | 'USER';
     createdByUserId?: number;
     approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
@@ -189,6 +205,28 @@ export interface GetCustomersPayload {
   };
   sortBy?: string;
   sortOrder?: string;
+}
+
+export interface UpdateBulkCustomerApprovalPayload {
+  hostId: number;
+  filter: {
+    id?: number;
+    searchKey?: string;
+    customerId?: number;
+    customerCode?: string;
+    customerName?: string;
+    customerTypeId?: number;
+    createdByUserType?: 'ADMIN' | 'USER';
+    createdByUserId?: number;
+    approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
+    approvalAt?: {
+      from?: number;
+      to?: number;
+    };
+  };
+  approvalStatus: 'APPROVED' | 'REJECTED';
+  approvalReason?: string;
+  approvalByUserId?: number;
 }
 
 export interface GetProductDetailsByIdPayload {

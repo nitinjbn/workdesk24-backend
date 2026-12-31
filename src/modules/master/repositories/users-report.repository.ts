@@ -5,6 +5,7 @@ import db, {
   Role,
   Designation,
   UserDevice,
+  UserDeviceHealth,
   HolidayCalendar,
   UserAttendanceSite,
   AttendanceSite,
@@ -19,6 +20,7 @@ import {
 import baseReportHelper from '../helpers/base-report.helper';
 import { buildCommonReportOrder } from './user-scoped-report.helper';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
+import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 type UserInstance = typeof User.prototype;
 
@@ -40,6 +42,13 @@ function normalizeUserAttendanceSites(userData: any): void {
   });
 
   delete userData.userAttendanceSites;
+}
+
+function normalizeUserDeviceHealth(userData: any): void {
+  userData.deviceHealth = userData.device?.deviceHealth ?? null;
+  if (userData.device) {
+    delete userData.device.deviceHealth;
+  }
 }
 
 function normalizeAttendanceSiteIds(value: unknown): number[] {
@@ -73,9 +82,29 @@ export interface GetUsersQuery {
   filter?: GetUsersFilter;
   sortBy: CommonReportSortBy;
   sortOrder: ReportSortDirection;
+  userAccess: UserAccessScope;
 }
 
 export class usersRepository {
+  async findActiveDeviceId(hostId: number, userId: number): Promise<string | null> {
+    const device = await UserDevice.findOne({
+      attributes: ['deviceId'],
+      where: { hostId, userId, isActive: 1 },
+      order: [['id', 'DESC']],
+      logging: false,
+    });
+    return device?.deviceId ?? null;
+  }
+
+  async findDeviceHealth(hostId: number, userId: number, deviceId: string) {
+    const health = await UserDeviceHealth.findOne({
+      attributes: { exclude: ['isDeleted', 'deletedAt'] },
+      where: { hostId, userId, deviceId, isDeleted: 0 },
+      logging: false,
+    });
+    return health?.deviceId === deviceId ? health.get({ plain: true }) : null;
+  }
+
   async searchEmployeesForAI(params: {
     hostId: number;
     search: string;
@@ -226,7 +255,7 @@ export class usersRepository {
           [db.Sequelize.col('designations.name'), 'designation'],
         ],
       },
-      where,
+      where: applyUserAccessScope(where, params.userAccess, 'id'),
       include: [
         {
           attributes: ['settingName', 'settingValue', 'isEnabled'],
@@ -263,6 +292,36 @@ export class usersRepository {
             isActive: 1,
           },
           required: false,
+          include: [
+            {
+              attributes: { exclude: ['isDeleted', 'deletedAt'] },
+              model: UserDeviceHealth,
+              as: 'deviceHealth',
+              where: {
+                isDeleted: 0,
+              },
+              on: {
+                [Op.and]: [
+                  db.Sequelize.where(
+                    db.Sequelize.fn('BINARY', db.Sequelize.col('device->deviceHealth.deviceId')),
+                    Op.eq,
+                    db.Sequelize.fn('BINARY', db.Sequelize.col('device.deviceId'))
+                  ),
+                  db.Sequelize.where(
+                    db.Sequelize.col('device->deviceHealth.hostId'),
+                    Op.eq,
+                    db.Sequelize.col('device.hostId')
+                  ),
+                  db.Sequelize.where(
+                    db.Sequelize.col('device->deviceHealth.userId'),
+                    Op.eq,
+                    db.Sequelize.col('device.userId')
+                  ),
+                ],
+              },
+              required: false,
+            },
+          ],
         },
         {
           attributes: ['name'],
@@ -326,6 +385,7 @@ export class usersRepository {
         } else {
           jsonRow.device = {};
         }
+        normalizeUserDeviceHealth(jsonRow);
         jsonRow.holidayCalendarName = jsonRow.holidayCalendar?.name || null;
         delete jsonRow.holidayCalendar;
         normalizeUserAttendanceSites(jsonRow);
@@ -355,6 +415,7 @@ export class usersRepository {
         } else {
           jsonRow.device = {};
         }
+        normalizeUserDeviceHealth(jsonRow);
         jsonRow.holidayCalendarName = jsonRow.holidayCalendar?.name || null;
         delete jsonRow.holidayCalendar;
         normalizeUserAttendanceSites(jsonRow);
@@ -558,6 +619,7 @@ export class usersRepository {
   async createAppUser(params: any): Promise<any> {
     const {
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -588,9 +650,11 @@ export class usersRepository {
       holidayCalendarId,
       leavePolicyId,
       isFieldAppUser,
+      workLocation,
     } = params;
     const newUser = await User.create({
       hostId,
+      createdByUserId,
       name,
       employeeCode,
       email,
@@ -621,6 +685,7 @@ export class usersRepository {
       holidayCalendarId,
       leavePolicyId,
       isFieldAppUser,
+      workLocation,
       isDeleted: 0,
       createdAt,
     });
@@ -965,12 +1030,13 @@ export class usersRepository {
     return createdRecords;
   }
 
-  async addDesignation(payload: { hostId: number; designation: string }): Promise<any> {
-    const { hostId, designation } = payload;
+  async addDesignation(payload: { hostId: number; designation: string; createdByUserId: number }): Promise<any> {
+    const { hostId, designation, createdByUserId } = payload;
     const result = await Designation.create({
       hostId,
       name: designation,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     return result.toJSON();
   }

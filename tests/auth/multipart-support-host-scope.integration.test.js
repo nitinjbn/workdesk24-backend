@@ -245,6 +245,7 @@ test('user creation validates, uploads and persists under the switched host', as
       email: 'employee@example.com',
       mobile: '+15555550123',
       countryIsoCode: 'US',
+      createdByUserId: 999,
     },
     user: { id: 7, hostId: 41, roleId: 1, isSuperAdmin: 1, isAdminUser: 0 },
     authContext: { isSupportSession: true, currentHostId: 41 },
@@ -254,6 +255,7 @@ test('user creation validates, uploads and persists under the switched host', as
   assert.equal(eligibleHostId, 41);
   assert.equal(uploadedFolder, '41/users');
   assert.equal(createdPayload.hostId, 41);
+  assert.equal(createdPayload.createdByUserId, 7);
   assert.equal(response.body.data.userId, 700);
 });
 

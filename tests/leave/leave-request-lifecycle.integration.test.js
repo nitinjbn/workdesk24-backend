@@ -41,6 +41,7 @@ test('leave lifecycle: pending->approve->cancel, pending->reject, pending->withd
 
   const approvedA = await leaveRequestApprovalService.approveLeaveRequest({
     hostId: ctx.hostId,
+    userAccess: { allowedUserIds: null },
     approverUserId: ctx.adminUserId,
     approverRoleId: ctx.adminRoleId,
     leaveRequestId: requestAId,
@@ -63,6 +64,7 @@ test('leave lifecycle: pending->approve->cancel, pending->reject, pending->withd
 
   const cancelledA = await leaveRequestApprovalService.cancelLeaveRequest({
     hostId: ctx.hostId,
+    userAccess: { allowedUserIds: null },
     approverUserId: ctx.adminUserId,
     approverRoleId: ctx.adminRoleId,
     leaveRequestId: requestAId,
@@ -95,6 +97,7 @@ test('leave lifecycle: pending->approve->cancel, pending->reject, pending->withd
 
   const rejectedB = await leaveRequestApprovalService.rejectLeaveRequest({
     hostId: ctx.hostId,
+    userAccess: { allowedUserIds: null },
     approverUserId: ctx.adminUserId,
     approverRoleId: ctx.adminRoleId,
     leaveRequestId: requestBId,

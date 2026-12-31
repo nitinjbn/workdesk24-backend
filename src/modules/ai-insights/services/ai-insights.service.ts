@@ -25,6 +25,7 @@ import {
   InsightPermissionService
 } from "../services/insight-permission.service";
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { isUserInAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 interface BaseContext {
   hostId: number;
@@ -105,6 +106,7 @@ export class AiInsightsService {
     hostId: number;
     userId: number;
     isSupportSession?: boolean;
+    userAccess: UserAccessScope;
     request: AiInsightQueryRequest;
   }): Promise<AiInsightQueryResponse> {
 
@@ -179,12 +181,22 @@ export class AiInsightsService {
     // 6. Build execution context
     // ---------------------------------------------------
 
+    const requestedEmployeeIds = request.filters.employees?.ids;
+    const employeeIds = params.userAccess.allowedUserIds === null
+      ? requestedEmployeeIds?.length ? requestedEmployeeIds : undefined
+      : requestedEmployeeIds?.length
+        ? requestedEmployeeIds.filter((id) => isUserInAccessScope(params.userAccess, id))
+        : params.userAccess.allowedUserIds;
+
     const context = {
       hostId,
       userId,
       timezone,
       dateRange,
-      filters: request.filters,
+      filters: {
+        ...request.filters,
+        employees: employeeIds === undefined ? undefined : { ids: employeeIds },
+      },
       options: request.options ?? {}
     };
 

@@ -37,9 +37,12 @@ interface UserAttributes extends BaseModel {
   timezone?: string;
   holidayCalendarId?: number;
   leavePolicyId?: number;
+  isTeamLeader?: number;
   isFieldAppUser?: number;
   isAdminUser?: number;
   isSuperAdmin?: number;
+  workLocation: 'HOME' | 'OFFICE' | 'FIELD' | 'ALL';
+  createdByUserId?: number | null;
 }
 
 interface UserCreationAttributes extends Optional<
@@ -116,10 +119,13 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public holidayCalendarId?: number;
   public leavePolicyId?: number;
   public dateOfBirth?: number;
+  public isTeamLeader!: number;
   public isFieldAppUser!: number;
   public isAdminUser!: number;
   public isSuperAdmin!: number;
+  public workLocation!: 'HOME' | 'OFFICE' | 'FIELD' | 'ALL';
   public createdAt!: number;
+  public createdByUserId?: number | null;
   public updatedAt!: number;
   public isDeleted!: number;
   public deletedAt?: number | null;
@@ -338,6 +344,11 @@ export function initUser(sequelize: Sequelize): typeof User {
         type: DataTypes.BIGINT,
         allowNull: true,
       },
+      isTeamLeader: {
+        type: DataTypes.TINYINT,
+        allowNull: false,
+        defaultValue: 0,
+      },
       isFieldAppUser: {
         type: DataTypes.TINYINT,
         allowNull: false,
@@ -353,9 +364,18 @@ export function initUser(sequelize: Sequelize): typeof User {
         allowNull: false,
         defaultValue: 0,
       },
+      workLocation: {
+        type: DataTypes.ENUM('HOME', 'OFFICE', 'FIELD', 'ALL'),
+        allowNull: false,
+        defaultValue: 'FIELD',
+      },
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

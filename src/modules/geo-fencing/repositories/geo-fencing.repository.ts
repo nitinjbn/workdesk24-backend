@@ -1,8 +1,9 @@
 import { FindAndCountOptions, Op, Transaction } from 'sequelize';
 import db, { AttendanceSite, sequelize, UserAttendanceSite } from '../../../models';
-import { ReportResponse } from '../types/geo-fencing.types';
+import { CreateAttendanceSitePayload, ReportResponse } from '../types/geo-fencing.types';
 import baseReportHelper from '../helpers/base-report.helper';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
+import { applyUserAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class geoFencingRepository {
   async getAttendanceSites(params: {
@@ -10,10 +11,12 @@ export class geoFencingRepository {
     limit?: number;
     filter?: Record<string, unknown>;
     hostId: number;
+    userAccess: UserAccessScope;
     sortBy?: string;
     sortOrder?: 'ASC' | 'DESC';
   }): Promise<ReportResponse<any>> {
-    const { page, limit, filter, hostId, sortBy, sortOrder } = params;
+    const { page, limit, filter, hostId, sortBy, sortOrder, userAccess } = params;
+    const isScoped = userAccess.allowedUserIds !== null;
     const { offset } = baseReportHelper.normalizePagination({ page, limit });
     let order: any = [
       ['updatedAt', 'DESC'],
@@ -71,8 +74,8 @@ export class geoFencingRepository {
           ],
           model: UserAttendanceSite,
           as: 'siteUsers',
-          where: { isDeleted: 0 },
-          required: false,
+          where: applyUserAccessScope({ isDeleted: 0 }, userAccess, 'userId'),
+          required: isScoped,
           include: [
             {
               attributes: [],
@@ -91,6 +94,9 @@ export class geoFencingRepository {
     if (page && limit) {
       query.limit = limit;
       query.offset = offset;
+      if (isScoped) {
+        query.distinct = true;
+      }
 
       const { rows, count } = await AttendanceSite.findAndCountAll(query);
 
@@ -152,8 +158,8 @@ export class geoFencingRepository {
     };
   }
 
-  async createAttendanceSite(params: any): Promise<any> {
-    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers } = params;
+  async createAttendanceSite(params: CreateAttendanceSitePayload) {
+    const { hostId, latitude, longitude, radiusMeters, siteName, isEnabled, siteUsers, createdByUserId } = params;
 
     const transaction = await sequelize.transaction();
     try {
@@ -166,6 +172,7 @@ export class geoFencingRepository {
           siteName,
           isEnabled,
           createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+          createdByUserId,
         },
         { transaction }
       );
@@ -202,7 +209,7 @@ export class geoFencingRepository {
     return count > 0;
   }
 
-  async updateAttendanceSite(params: any): Promise<any> {
+  async updateAttendanceSite(params: any): Promise<{ affectedUserIds: number[] } | null> {
     const { updatePayload, where, siteUsers } = params;
     const transaction = await sequelize.transaction();
 
@@ -212,17 +219,22 @@ export class geoFencingRepository {
         transaction,
       });
 
+      if (updateResult[0] === 0) {
+        await transaction.rollback();
+        return null;
+      }
+
       // Assign/delete site users to the attendance location
-      await this.assignSiteUsersToAttendanceSite({
+      const assignmentResult = await this.assignSiteUsersToAttendanceSite({
         attendanceSiteId: where.id,
-        siteUsers,
+        siteUsers: siteUsers ?? [],
         transaction,
       });
 
       // Commit the transaction after successfully updating the attendance location and site users
       await transaction.commit();
 
-      return updateResult;
+      return { affectedUserIds: assignmentResult.affectedUserIds };
     } catch (error) {
       console.error('Error updating attendance location:', error);
       // Rollback the transaction in case of any error
@@ -235,7 +247,7 @@ export class geoFencingRepository {
     attendanceSiteId: number;
     siteUsers: number[];
     transaction?: Transaction;
-  }): Promise<any> {
+  }): Promise<{ attendanceSiteId: number; siteUsers: number[]; affectedUserIds: number[] }> {
     const { attendanceSiteId, siteUsers } = params;
 
     const transaction: Transaction = params.transaction || (await sequelize.transaction());
@@ -244,7 +256,7 @@ export class geoFencingRepository {
       const now = Math.floor(Date.now() / 1000);
 
       // Remove duplicate user IDs
-      const uniqueSiteUsers = [...new Set(siteUsers)];
+      const uniqueSiteUsers = [...new Set(siteUsers.map(Number))];
 
       // Get all existing mappings, including soft-deleted ones
       const existingRecords = await UserAttendanceSite.findAll({
@@ -313,9 +325,12 @@ export class geoFencingRepository {
       return {
         attendanceSiteId,
         siteUsers: uniqueSiteUsers,
+        affectedUserIds: [...new Set([...existingUserIds, ...requestedUserIds])],
       };
     } catch (error) {
-      await transaction.rollback();
+      if (!params.transaction) {
+        await transaction.rollback();
+      }
       throw error;
     }
   }

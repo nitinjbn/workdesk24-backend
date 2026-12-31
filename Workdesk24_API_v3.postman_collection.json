@@ -202,7 +202,7 @@
               "host": ["{{BASE_URL}}"],
               "path": ["api", "v1", "auth", "login"]
             },
-            "description": "Login with email and password, returns JWT token"
+            "description": "Login with email and password. Successful responses include data.hostSettings.quickLinks with the effective dashboard quick links."
           },
           "response": []
         }
@@ -296,6 +296,165 @@
       "name": "App",
       "description": "Mobile app endpoints - requires authentication",
       "item": [
+        {
+          "name": "Targets",
+          "description": "Self-only targets vs achievements reports. hostId and userId come from the JWT, never the payload. Includes applicable all-user and selected-user targets from any creator in the authenticated host. Uses the same revision-aware calculations, response data, pagination and download behavior as admin target histories. Daily and monthly history rows and chart series are ordered newest first, before pagination; downloads retain this descending order.",
+          "item": [
+            {
+              "name": "Daily Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"download\": false,\n  \"filters\": {}\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/targets/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "targets", "dailyTargetsHistory"] },
+                "description": "Returns only the logged-in user's daily targets vs achievements. An empty body is supported. Optional filters.startDate and filters.endDate use YYYY-MM-DD and each independently defaults to today in Asia/Kolkata when omitted. Optional filters.teamId accepts a positive integer or digit-only string; the user must belong to the selected enabled team (leader or enabled member). Payload userId, hostId and createdByUserId cannot override authentication. page and limit paginate dailyData; download:true returns all matching rows without pagination. Summary and charts cover the complete range. Standard {success,message,data} response; data includes userId, employeeName, filters, summary, pagination (unless downloading), dailyData and charts. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409)."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"download\": false,\n  \"filters\": {}\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/targets/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "targets", "monthlyTargetsHistory"] },
+                "description": "Returns only the logged-in user's monthly targets vs achievements. An empty body is supported. Optional filters.startMonth and filters.endMonth use YYYY-MM and each independently defaults to the current month in Asia/Kolkata when omitted. Optional filters.teamId accepts a positive integer or digit-only string; the user must belong to the selected enabled team (leader or enabled member). Payload userId, hostId and createdByUserId cannot override authentication. page and limit paginate monthlyData; download:true returns all matching rows without pagination. Completed months use full-month achievements; the current month uses month-to-date achievements. Summary and charts cover the complete range. Standard {success,message,data} response; data includes userId, employeeName, filters, summary, pagination (unless downloading), monthlyData and charts. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409)."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "List Areas",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text" },
+              { "key": "Content-Type", "value": "application/json", "type": "text" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/app/areas/list",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "app", "areas", "list"]
+            },
+            "description": "Returns all enabled, non-deleted areas for the authenticated user's host without pagination. Each area contains id, hostId, name and boundaryType. RADIUS areas include latitude, longitude and radiusMeters; POLYGON areas include polygons ordered by sequence and ID, each with id, sequence and GeoJSON boundary. Legacy pagination and filters are ignored."
+          },
+          "response": [
+            {
+              "name": "Radius and polygon areas",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Area request completed successfully\",\n  \"data\": {\n    \"areas\": [\n      { \"id\": 1, \"hostId\": 12, \"name\": \"Radius area\", \"boundaryType\": \"RADIUS\", \"latitude\": 28.5, \"longitude\": 77.2, \"radiusMeters\": 300 },\n      { \"id\": 2, \"hostId\": 12, \"name\": \"Polygon area\", \"boundaryType\": \"POLYGON\", \"polygons\": [{ \"id\": 8, \"sequence\": 1, \"boundary\": { \"type\": \"Polygon\", \"coordinates\": [[[77, 28], [78, 28], [78, 29], [77, 29], [77, 28]]] } }] }\n    ]\n  }\n}"
+            }
+          ]
+        },
+{
+  "name": "Beat Plans",
+  "description": "CUSTOMER plans generate eligible visits. AREA plans use schedule-level areaIds and never generate visits. See docs/BEAT_PLAN_API.md.",
+  "item": [
+    {"name":"List Beat Plans","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/list","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","list"]}},"response":[]},
+    {"name":"Beat Plan Detail","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/detail","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","detail"]}},"response":[]},
+    {"name":"Applicable Beat Plan Customers","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"latitude\": 28.6139,\n  \"longitude\": 77.209,\n  \"reportDate\": \"2026-12-10\",\n  \"force\": false\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/customers","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","customers"]},"description":"Returns applicable Beat Plans and customers. Each schedule includes areas, an array of {\"areaId\":3,\"areaName\":\"North\"} for its enabled, non-deleted assigned areas, or [] when none are assigned. The existing comma-separated areaName is retained. Each plan's frequency reflects the effective schedule revision for the report date; INTERVAL plans include numeric intervalDays and WEEKLY plans include numeric dayOfWeek (Monday 1 to Sunday 7) and English dayName. A customer's lastVisit.feedback includes mediaUrl, or null when no attachment exists. Omit reportDate to use the current date in each plan's timezone; force bypasses the cache."},"response":[]},
+    {"name":"List Schedule Customers","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/customers/list","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","customers","list"]}},"response":[]},
+    {"name":"List Schedule Areas","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{TOKEN}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"beatPlanId\":1,\"scheduleId\":2,\"page\":1,\"limit\":20}"},"url":{"raw":"{{BASE_URL}}/api/v1/app/beat-plans/areas/list","host":["{{BASE_URL}}"],"path":["api","v1","app","beat-plans","areas","list"]}},"response":[]}
+  ]
+},
+        {
+          "name": "Visit Plans",
+          "description": "Manual visits use the current host timezone. Generated visit rows include timeZone, the Beat Plan timezone snapshot used for dates, times, rescheduling and matching. Send visitPlanId on check-in and completion for deterministic sync; ambiguous implicit matches remain unlinked. See docs/BEAT_PLAN_API.md.",
+          "item": [
+            {
+              "name": "Schedule Visit",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up\",\n  \"idempotencyKey\": \"schedule-501\"\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "schedule"] },
+                "description": "Actor and host come only from authentication. createdByUserId is the authenticated actor's ID; request-supplied creator fields are ignored. Requires SCHEDULE_VISIT for the resolved assignee; self needs no rule, and Host Admin retains the team override. Other assignees must be active, non-deleted same-host field-app users. Existing customer access is still required. If a restricted customer gains a new assignee, independently requires CUSTOMER_ASSIGNMENT. Open customers and existing assignments remain unchanged. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN and rolls back all writes. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; successful keyed replays do not duplicate it. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available. Success retains HTTP 201 and the existing success/message/data envelope."
+              },
+              "response": [
+                { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for SCHEDULE_VISIT\"\n}" }
+              ]
+            },
+            {
+              "name": "Reschedule Visit",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"idempotencyKey\": \"reschedule-501\"\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "reschedule"] },
+                "description": "Requires RESCHEDULE_VISIT for the selected assignee, including the existing other-user assignee when assignedUserId is omitted. Self needs no rule; Host Admin retains the team override. Existing host and customer access checks still apply; self eligibility does not grant access. Changing the assignee adds them only to restricted customers and independently requires CUSTOMER_ASSIGNMENT if they are not already assigned. No customer permission check occurs if no assignment is added. Permission denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN before writes. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the actor; successful keyed replays do not duplicate it. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available. Existing revision increments and history remain unchanged."
+              },
+              "response": [
+                { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for RESCHEDULE_VISIT\"\n}" }
+              ]
+            },
+            {
+              "name": "Prepare Reschedule V2",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/reschedule/prepare-v2", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "reschedule", "prepare-v2"] },
+                "description": "Existing read-only revision lookup with authenticated host/customer access. Returns success/data with contractVersion, hostId, userId, visitId and revision. Does not grant permission to mutate; execute-v2 validates the selected assignee."
+              },
+              "response": []
+            },
+            {
+              "name": "Execute Reschedule V2",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"assignedUserId\": 42,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"idempotencyKey\": \"reschedule-v2-501\",\n  \"expectedRevision\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/visits/reschedule/execute-v2", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "visits", "reschedule", "execute-v2"] },
+                "description": "Existing V2 contract: assignedUserId, expectedRevision, idempotencyKey and remarks are required. After access, replay and revision/status checks, requires RESCHEDULE_VISIT for the selected assignee even when unchanged, plus CUSTOMER_ASSIGNMENT only if a restricted customer gains that assignee. Self needs no rule; Host Admin retains the team override. Denial returns 403 TEAM_ASSIGNMENT_FORBIDDEN without a stored operation or mutation. Revision/status rejections and successful replays retain their recorded outcomes and HTTP 200 success/data contract. A push notification is sent to the employee when another user reschedules the visit; self-reschedules and idempotent replays do not send a push. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available."
+              },
+              "response": [
+                { "name": "Team permission denied", "status": "Forbidden", "code": 403, "header": [{ "key": "Content-Type", "value": "application/json" }], "body": "{\n  \"success\": false,\n  \"code\": \"TEAM_ASSIGNMENT_FORBIDDEN\",\n  \"message\": \"Assigned user is not eligible for RESCHEDULE_VISIT\"\n}" }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Get Team Eligible Users",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{TOKEN}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"action\": \"SCHEDULE_VISIT\",\n  \"search\": \"Alice\",\n  \"page\": 1,\n  \"limit\": 10\n}" },
+            "url": { "raw": "{{BASE_URL}}/api/v1/app/teams/getEligibleUsers", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "teams", "getEligibleUsers"] },
+            "description": "Phase 4 eligibility only. action is exactly CUSTOMER_ASSIGNMENT, SCHEDULE_VISIT or RESCHEDULE_VISIT. Actor/host come from JWT context; body hostId/userId/actorId cannot override them. Self is always included in the database candidate set using the actual ID/name, regardless of memberships, rules, search or field-app access. Everyone is sorted by name ASC then ID, with no duplicate or separately pinned actor. Other users require active memberships/teams, a direct enabled permission rule, active/non-deleted status and, for visits, isFieldAppUser = 1. No admin, missing-configuration or transitive fallback for others. Optional search (100 characters). Supplying either page or limit enables normal pagination over the combined set (defaults 1/10, maximum 100); omitting both returns all eligible users without pagination metadata. The actor appears on their sorted page when paginated. Unsupported action returns 400 VALIDATION_ERROR. Does not modify customers, Visit Plans, login or sync."
+          },
+          "response": [
+            {
+              "name": "Eligible users retrieved successfully",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Eligible users retrieved successfully\",\n  \"data\": {\n    \"users\": [{ \"userId\": 11, \"name\": \"Adam\" }, { \"userId\": 22, \"name\": \"Alice\" }],\n    \"pagination\": { \"total\": 2, \"page\": 1, \"limit\": 10, \"totalPages\": 1 }\n  }\n}"
+            },
+            {
+              "name": "Self only (pagination omitted)",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Eligible users retrieved successfully\",\n  \"data\": {\n    \"users\": [{ \"userId\": 11, \"name\": \"Adam\" }]\n  }\n}"
+            }
+          ]
+        },
         {
           "name": "Get Host Features",
           "request": {
@@ -429,7 +588,7 @@
         },
         {
           "name": "Task Management",
-          "description": "Admin management operations use /api/v1/admin/tasks and the existing admin role/CSRF middleware. Employee operations use /api/v1/app/task. Task responses retain { success, message, data }. Creation requires taskCategoryId. Task list/detail/Kanban include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Historical disabled/deleted tag references remain readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow lists/Kanban without duplicate tasks or changed pagination. [] means no tag filter. Run docs/TASK_TAGS.sql manually before deploying the tag-enabled backend; do not also run its migration. See Task_Management.postman_collection.json for detailed examples.",
+          "description": "Admin management operations use /api/v1/admin/tasks and the existing admin role/CSRF middleware. Non-admin callers are restricted to tasks assigned to allowed users, including dashboard totals, category task counts, task operations and new assignees; an empty scope returns no task results. Tags and categories remain shared host-wide. Employee operations use /api/v1/app/task. Task responses retain { success, message, data }. Creation requires taskCategoryId. Task list/detail/Kanban include taskCategoryId, taskCategory and tags: [{ id, name, color, isEnabled, isDeleted }]. Historical disabled/deleted tag references remain readable. Optional filters.taskCategoryId, filters.tagId or filters.tagIds (OR matching) narrow lists/Kanban without duplicate tasks or changed pagination. [] means no tag filter. Run docs/TASK_TAGS.sql manually before deploying the tag-enabled backend; do not also run its migration. See Task_Management.postman_collection.json for detailed examples.",
           "item": [
             {
               "name": "Task Tags",
@@ -452,7 +611,7 @@
                     "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }],
                     "body": { "mode": "raw", "raw": "{\"name\":\"Follow up\",\"color\":\"#FF8800\",\"description\":\"Customer follow-up\",\"isEnabled\":1}" },
                     "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-tags/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-tags", "create"] },
-                    "description": "name/color required; description/isEnabled optional. Returns data.tag. Duplicate non-deleted names for this host return 409, including disabled tags; deleted names can be reused."
+                    "description": "name/color required; description/isEnabled optional. createdByUserId is taken from the authenticated user, not the request body. Returns data.tag. Duplicate non-deleted names for this host return 409, including disabled tags; deleted names can be reused."
                   },
                   "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const r = pm.response.json(); if (r.success) pm.environment.set('TASK_TAG_ID', r.data.tag.id);"] } }],
                   "response": []
@@ -562,7 +721,7 @@
                     "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }],
                     "body": { "mode": "raw", "raw": "{\n  \"name\": \"Projects\",\n  \"description\": \"Project tasks\",\n  \"taskNumberPrefix\": \"PRJ\",\n  \"isEnabled\": 1\n}" },
                     "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-categories/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-categories", "create"] },
-                    "description": "Trimmed name (1-100) and prefix (1-20) required. Optional description (max 500/null) and isEnabled (0/1, default 1). Counter starts at 1. Duplicate non-deleted name/prefix returns 409, including disabled categories; PRJ and PRJ- share the same namespace. Returns data.category."
+                    "description": "Trimmed name (1-100) and prefix (1-20) required. Optional description (max 500/null) and isEnabled (0/1, default 1). createdByUserId is taken from the authenticated user, not the request body. Counter starts at 1. Duplicate non-deleted name/prefix returns 409, including disabled categories; PRJ and PRJ- share the same namespace. Returns data.category."
                   },
                   "response": []
                 },
@@ -584,7 +743,7 @@
                     "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }],
                     "body": { "mode": "raw", "raw": "{\n  \"taskCategoryId\": 1\n}" },
                     "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/task-categories/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "task-categories", "detail"] },
-                    "description": "Returns data.category including taskCount (all associated tasks). Deleted/missing/cross-host IDs return 404."
+                    "description": "Returns data.category including taskCount (associated tasks visible to the caller). Deleted/missing/cross-host IDs return 404."
                   },
                   "response": []
                 },
@@ -624,7 +783,7 @@
                 ],
                 "body": { "mode": "raw", "raw": "{\n  \"hostId\": 7,\n  \"filters\": {\n    \"assignedToUserId\": [\n      47,\n      48\n    ],\n    \"status\": \"COMPLETED\",\n    \"priority\": \"HIGH\",\n    \"search\": \"proposal\",\n    \"completedDate\": \"23/10/2026\",\n    \"dueDate\": \"22/10/2026\",\n    \"overdueOnly\": false\n  },\n  \"sortBy\": \"createdAt\",\n  \"sortOrder\": \"DESC\"\n}", "options": { "raw": { "language": "json" } } },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/kanban-board", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "kanban-board"] },
-                "description": "Returns { status: 'success', timestamp: 'YYYY-MM-DD hh:mm A', data: { columns } }. Same optional filters and sorting as getTasks: assignedToUserId (employee), search (task number OR title), status (database enum), priority, createdByUserId, customerId, visitId, dueDate, completedDate, dueFrom/dueTo and overdueOnly. Nested filters take precedence over top-level filters. Use { hostId: 7 } for all tasks in host 7. All matching tasks are returned without pagination, with four fixed columns TODO/IN_PROGRESS/COMPLETED/OVERDUE and taskCount equal to tasks.length. Deleted/CANCELLED tasks are excluded. Overdue pending/in-progress tasks (dueAt < current Unix second) appear only in OVERDUE, not TODO/IN_PROGRESS. Cards preserve database status and the full getTasks fields/user associations. Card dates use host formats; top-level timestamp uses the host timezone and fixed format above. Empty columns remain present with tasks: []. See Task_Management.postman_collection.json for detailed rules and response assertions. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400. Required top-level hostId must be a positive safe integer (or digit-only numeric string). Payload/authenticated host matching is temporarily disabled; a different valid payload hostId is accepted but does not change the query scope. Missing/invalid hostId returns HTTP 400 INVALID_HOST_ID. Queries always use the authenticated host, never an untrusted payload scope."
+                "description": "Returns { status: 'success', timestamp: 'YYYY-MM-DD hh:mm A', data: { columns } }. Same optional filters and sorting as getTasks: assignedToUserId (employee), search (task number OR title), status (database enum), priority, createdByUserId, customerId, visitId, dueDate, completedDate, dueFrom/dueTo and overdueOnly. Nested filters take precedence over top-level filters. Use { hostId: 7 } for all visible tasks in host 7. All matching tasks are returned without pagination, with four fixed columns TODO/IN_PROGRESS/COMPLETED/OVERDUE and taskCount equal to tasks.length. Deleted/CANCELLED tasks are excluded. Overdue pending/in-progress tasks (dueAt < current Unix second) appear only in OVERDUE, not TODO/IN_PROGRESS. Cards preserve database status and the full getTasks fields/user associations. Card dates use host formats; top-level timestamp uses the host timezone and fixed format above. Empty columns remain present with tasks: []. See Task_Management.postman_collection.json for detailed rules and response assertions. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400. Required top-level hostId must be a positive safe integer (or digit-only numeric string). Payload/authenticated host matching is temporarily disabled; a different valid payload hostId is accepted but does not change the query scope. Missing/invalid hostId returns HTTP 400 INVALID_HOST_ID. Queries always use the authenticated host, never an untrusted payload scope."
               },
               "response": []
             },
@@ -651,7 +810,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\n  \"taskCategoryId\": 1,\n  \"title\": \"Prepare customer proposal\",\n  \"description\": \"Draft and review proposal\",\n  \"assignedToUserId\": 42,\n  \"customerId\": 12,\n  \"visitId\": 37,\n  \"priority\": \"HIGH\",\n  \"dueAt\": 1791853200\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTask"] },
-                "description": "taskCategoryId is required: choose an enabled, non-deleted category in the authenticated host. Missing/invalid IDs return 400, missing/deleted/cross-host categories 404, disabled categories 400. Category prefix/counter allocation, PENDING task, CREATED log and optional attachment commit atomically under a category row lock. Existing task numbers are preserved. Historical number collisions return 409 TASK_NUMBER_CONFLICT and roll back without consuming a number. hostId and creator come only from the token. See Task_Management.postman_collection.json for detailed category examples."
+                "description": "taskCategoryId is required: choose an enabled, non-deleted category in the authenticated host. Missing/invalid IDs return 400, missing/deleted/cross-host categories 404, disabled categories 400. Category prefix/counter allocation, PENDING task, CREATED log and optional attachment commit atomically under a category row lock. Existing task numbers are preserved. Historical number collisions return 409 TASK_NUMBER_CONFLICT and roll back without consuming a number. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. hostId and creator come only from the token. See Task_Management.postman_collection.json for detailed category examples."
               },
               "response": []
             },
@@ -676,7 +835,7 @@
                   ]
                 },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "createTaskWithAttachment"] },
-                "description": "Use an admin JWT and matching admin CSRF cookie/header. Send taskCategoryId (required, enabled/non-deleted category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as createTask. Other task fields and file are optional. File supports JPEG/PNG/WEBP/PDF up to 10 MB; let Postman set Content-Type. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. Notifications run after commit. Do not send taskId/taskCommentId."
+                "description": "Use an admin JWT and matching admin CSRF cookie/header. Send taskCategoryId (required, enabled/non-deleted category owned by the authenticated host), title and assignedToUserId as multipart text fields. Uses the same locked category allocator as createTask. Other task fields and file are optional. File supports JPEG/PNG/WEBP/PDF up to 10 MB; let Postman set Content-Type. Returns data.task and optional data.attachment. Task, activity, category counter and attachment metadata commit together; failures roll back and clean uploaded media. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Do not send taskId/taskCommentId."
               },
               "response": []
             },
@@ -698,7 +857,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\"taskCategoryId\":1,\"title\":\"Prepare customer proposal\",\"assignedToUserId\":42}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTask"] },
-                "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. Returns data.task. Creating for someone else does not grant ongoing access."
+                "description": "Creates a PENDING task for an eligible field-app user in the authenticated host. Requires title, enabled taskCategoryId and assignedToUserId. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent. Returns data.task. Creating for someone else does not grant ongoing access."
               }, "response": []
             },
             {
@@ -714,7 +873,7 @@
                   { "key": "file", "type": "file", "src": "", "disabled": true }
                 ] },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/createTaskWithAttachment", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "createTaskWithAttachment"] },
-                "description": "Multipart creation for an eligible user in the authenticated host. Optional JPEG, PNG, WEBP or PDF file up to 10 MB. Let Postman set Content-Type. Returns data.task and optional data.attachment."
+                "description": "Multipart creation for an eligible user in the authenticated host. Optional JPEG, PNG, WEBP or PDF file up to 10 MB. Let Postman set Content-Type. Returns data.task and optional data.attachment. After commit, a task push is sent to the assignee only when they differ from the authenticated creator; no self-notification is sent."
               }, "response": []
             },
             {
@@ -734,7 +893,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\"taskId\":1001,\"assignedToUserId\":43}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/app/task/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "task", "assignTask"] },
-                "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Unassigned or cross-host tasks return 404."
+                "description": "Reassigns a currently assigned task to an eligible user in the authenticated host. The previous assignee loses access after reassignment. Pushes notify affected assignees other than the authenticated actor; no self-notification is sent. Unassigned or cross-host tasks return 404."
               }, "response": []
             },
             {
@@ -742,9 +901,9 @@
               "request": {
                 "method": "POST",
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
-                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"dueDate\": \"2026-10-23\",\n    \"completedDate\": \"23/10/2026\"\n  },\n  \"page\": 1,\n  \"limit\": 20\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"filters\": {\n    \"teamId\": 1,\n    \"dueDate\": \"2026-10-23\",\n    \"completedDate\": \"23/10/2026\"\n  },\n  \"page\": 1,\n  \"limit\": 20\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/getTasks", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "getTasks"] },
-                "description": "Admin-only tenant task list. Include the CSRF cookie and matching ADMIN_CSRF_TOKEN header. Optional filters.dueDate and filters.completedDate accept YYYY-MM-DD or DD/MM/YYYY strings interpreted in the client's configured host timezone (HostSettings timezone), matching response formatting. Formats can be mixed in one request. Each becomes inclusive local-day Unix-second bounds on dueAt/completedAt, including DST. Both filters combine with AND; omit unused dates. Invalid dates, timestamps and null return HTTP 400. Legacy dueFrom/dueTo Unix bounds remain supported but cannot be combined with dueDate. Success retains { success, message, data: { tasks, pagination } }. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400."
+                "description": "Admin-only tenant task list. Optional filters.teamId restricts assignees to the leader and enabled members of an enabled team in the authenticated host, intersecting assignedToUserId and access restrictions. Omit or set null to disable; invalid IDs return 400 and unavailable teams 404. A team without enabled members still includes its leader when present. Include the CSRF cookie and matching ADMIN_CSRF_TOKEN header. Optional filters.dueDate and filters.completedDate accept YYYY-MM-DD or DD/MM/YYYY strings interpreted in the client's configured host timezone (HostSettings timezone), matching response formatting. Formats can be mixed in one request. Each becomes inclusive local-day Unix-second bounds on dueAt/completedAt, including DST. Both filters combine with AND; omit unused dates. Invalid dates, timestamps and null return HTTP 400. Legacy dueFrom/dueTo Unix bounds remain supported but cannot be combined with dueDate. Success retains { success, message, data: { tasks, pagination } }. assignedToUserId accepts a single positive ID or an array of positive IDs (for example [47, 48]); array values match ANY selected employee, while all other filters combine with AND. An empty array [] means no employee filter. Duplicate IDs are deduplicated; invalid IDs or array entries return HTTP 400."
               },
               "response": []
             },
@@ -788,7 +947,7 @@
                 "header": [{ "key": "Authorization", "value": "Bearer {{TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }],
                 "body": { "mode": "raw", "raw": "{\n  \"taskId\": 1001,\n  \"assignedToUserId\": 43\n}" },
                 "url": { "raw": "{{BASE_URL}}/api/v1/admin/tasks/assignTask", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "tasks", "assignTask"] },
-                "description": "Validates an active field-app employee and records the old/new assignee in the activity log."
+                "description": "Validates an active field-app employee and records the old/new assignee in the activity log. Pushes notify affected assignees other than the authenticated actor; no self-notification is sent."
               },
               "response": []
             },
@@ -1030,9 +1189,67 @@
           ]
         },
         {
+          "name": "Share Order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text" },
+              { "key": "Accept", "value": "application/json, application/pdf", "type": "text" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": 2,\n  \"format\": \"TEXT\"\n}"
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/app/orders/share",
+              "host": ["{{BASE_URL}}"],
+              "path": ["api", "v1", "app", "orders", "share"]
+            },
+            "description": "Generate TEXT or PDF order sharing content. format is optional and defaults to TEXT. PDF responses use the saved order number as the attachment filename (unsafe filename characters are replaced); orders without a usable number fall back to ORD-{orderId}.pdf."
+          },
+          "response": []
+        },
+        {
           "name": "Sync",
           "description": "Data synchronization endpoints for Android app",
           "item": [
+            {
+              "name": "Sync Device Health",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{TOKEN}}", "type": "text" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"hostId\": 1,\n  \"userId\": 2,\n  \"deviceId\": \"registered-device-id\",\n  \"schemaVersion\": 1,\n  \"sequence\": 1,\n  \"collectedAt\": 1795590000,\n  \"syncReason\": \"INITIAL\",\n  \"deviceInfo\": { \"deviceModel\": \"Example\", \"manufacturer\": \"Example\", \"androidVersion\": \"15\", \"sdkInt\": 35, \"appVersion\": \"1.0\", \"versionCode\": 1 },\n  \"permissions\": { \"locationPermission\": \"FINE\", \"backgroundLocationPermission\": \"GRANTED\", \"cameraPermission\": \"DENIED\", \"microphonePermission\": \"DENIED\", \"notificationPermission\": \"GRANTED\" },\n  \"deviceSettings\": { \"locationEnabled\": true, \"gpsProviderEnabled\": true, \"batteryOptimizationIgnored\": false, \"batterySaverEnabled\": false, \"backgroundRestricted\": null, \"appNotificationsEnabled\": true, \"trackingNotificationChannelEnabled\": true },\n  \"trackingDiagnostics\": { \"trackingExpected\": true, \"trackingServiceRunning\": true, \"trackingStatus\": \"ACTIVE\", \"trackingIssue\": null, \"lastLocationFetchResult\": \"SUCCESS\", \"lastLocationFailureReason\": null, \"lastLocationFetchAt\": 1795589990, \"lastSuccessfulLocationAt\": 1795589990, \"lastLocationAccuracyMeters\": 10.5 },\n  \"network\": { \"connected\": true, \"internetValidated\": true, \"networkType\": \"WIFI\" }\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/app/sync/deviceHealth",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "app", "sync", "deviceHealth"]
+                },
+                "description": "Stores the latest snapshot for a device registered to the authenticated user. All timestamps are Unix seconds. Replace example IDs and timestamps. Created, updated and exact duplicate return 200; older and same-second conflicting snapshots return 409 and are not acknowledged. Android blocks the rejected pending snapshot. Client clocks and installation resets prevent strict ordering; see docs/device-health-sync.md."
+              },
+              "response": [
+                {
+                  "name": "Snapshot created",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Device health synced successfully\",\n  \"data\": { \"status\": \"created\", \"sequence\": 1 }\n}"
+                },
+                {
+                  "name": "Stale snapshot",
+                  "status": "Conflict",
+                  "code": 409,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": false,\n  \"code\": \"DEVICE_HEALTH_STALE\",\n  \"message\": \"Device health snapshot was not accepted\",\n  \"data\": null\n}"
+                }
+              ]
+            },
             {
               "name": "Get Users",
               "request": {
@@ -1083,7 +1300,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "app", "sync", "getCustomers"]
                 },
-                "description": "Returns enabled, non-deleted customers with no active user assignment or an active assignment to the authenticated user. Response: { success, message, data: customers[] }."
+                "description": "Returns enabled, non-deleted customers with no active user assignment or an active assignment to the authenticated user. Each customer includes numeric areaId and areaName; both are null when unassigned, and areaName is null when no matching host area exists. Response: { success, message, data: customers[] }."
               },
               "response": []
             },
@@ -1176,14 +1393,14 @@
                     ],
                     "body": {
                       "mode": "raw",
-                      "raw": "{\n  \"records\": [\n    {\n      \"localId\": \"visit_001\",\n      \"customerName\": \"ABC Corporation\",\n      \"customerPhone\": \"+919876543210\",\n      \"address\": \"123 Business Park, Delhi\",\n      \"latitude\": 28.6139,\n      \"longitude\": 77.2090,\n      \"visitType\": \"meeting\",\n      \"purpose\": \"Product demonstration\",\n      \"checkInTime\": \"2026-05-30T10:00:00Z\",\n      \"checkOutTime\": \"2026-05-30T11:30:00Z\",\n      \"status\": \"completed\"\n    }\n  ]\n}"
+                      "raw": "{\n  \"records\": [\n    {\n      \"localId\": \"visit_001\",\n      \"customerId\": 125,\n      \"customerName\": \"ABC Corporation\",\n      \"beatPlanId\": 1,\n      \"customerPhone\": \"+919876543210\",\n      \"address\": \"123 Business Park, Delhi\",\n      \"latitude\": 28.6139,\n      \"longitude\": 77.2090,\n      \"visitType\": \"meeting\",\n      \"purpose\": \"Product demonstration\",\n      \"checkInTime\": \"2026-05-30T10:00:00Z\",\n      \"checkOutTime\": \"2026-05-30T11:30:00Z\",\n      \"status\": \"completed\"\n    }\n  ]\n}"
                     },
                     "url": {
                       "raw": "{{BASE_URL}}/api/v1/app/sync/visits",
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "visits"]
                     },
-                    "description": "Sync customer visit records"
+                    "description": "Sync customer visit records. customerId may be the numeric server ID or the customer's localId. The authenticated host and employee are used. Optionally include a nullable beatPlanId belonging to the authenticated host; omitting it or sending null preserves an existing link. An included visitPlanId is stored on the visit and identifies the Visit Plan: check-in sets it to IN_PROGRESS, and checkout sets it to COMPLETED."
                   },
                   "response": []
                 }
@@ -1217,7 +1434,7 @@
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "orders"]
                     },
-                    "description": "Sync order records"
+                    "description": "Sync order records. customerId (including products[].customerId) may be the numeric server ID or the customer's localId; local IDs are resolved within hostId."
                   },
                   "response": []
                 }
@@ -1251,7 +1468,7 @@
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "payments"]
                     },
-                    "description": "Sync payment records"
+                    "description": "Sync payment records. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId."
                   },
                   "response": []
                 }
@@ -1285,7 +1502,7 @@
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "feedback"]
                     },
-                    "description": "Sync customer feedback"
+                    "description": "Sync customer feedback. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId."
                   },
                   "response": []
                 }
@@ -1319,7 +1536,7 @@
                       "host": ["{{BASE_URL}}"],
                       "path": ["api", "v1", "app", "sync", "images"]
                     },
-                    "description": "Sync images from mobile app"
+                    "description": "Sync images from mobile app. customerId may be the numeric server ID or the customer's localId; local IDs are resolved within hostId."
                   },
                   "response": []
                 }
@@ -1424,9 +1641,940 @@
       "description": "Admin portal endpoints - requires admin authentication",
       "item": [
         {
+          "name": "Products",
+          "item": [
+            {
+              "name": "Create Category",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"categoryName\": \"Example Category\"\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/products/createCategory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "products", "createCategory"] },
+                "description": "Stores createdByUserId from the authenticated user; request-supplied values are ignored. Returns the created category in data."
+              },
+              "response": []
+            },
+            {
+              "name": "Create Brand",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"brandName\": \"Example Brand\"\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/products/createBrand", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "products", "createBrand"] },
+                "description": "Stores createdByUserId from the authenticated user; request-supplied values are ignored. Returns the created brand in data."
+              },
+              "response": []
+            },
+            {
+              "name": "Create Product",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"productName\": \"Example Product\",\n  \"sellingPrice\": 100,\n  \"mrp\": 120\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/products/createProduct", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "products", "createProduct"] },
+                "description": "Stores createdByUserId from the authenticated user; request-supplied values are ignored. Returns the created product in data."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Customers",
+          "item": [
+            {
+              "name": "Add Customer Type",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"customerType\": \"Retailer\"\n}" },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/customers/addCustomerType",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "customers", "addCustomerType"]
+                },
+                "description": "Stores createdByUserId from the authenticated user, ignoring any client-supplied value. Returns data.customerTypeId."
+              },
+              "response": []
+            },
+            {
+              "name": "Create Customer",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"customerName\": \"Example Customer\"\n}" },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/customers/createCustomer",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "customers", "createCustomer"]
+                },
+                "description": "Stores createdByUserId from the authenticated user, ignoring any client-supplied value. Returns the created customer in data."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Employee Targets",
+          "item": [
+            {
+              "name": "Update Employee Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1,\n  \"name\": \"Updated target\",\n  \"endDate\": \"2027-12-31\",\n  \"totalOrders\": 50,\n  \"applicableToAllUsers\": false,\n  \"userIds\": [47, 90]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "update"] },
+                "description": "The controller's update feature gate is currently commented out. Optional editable fields include name, metrics, applicableToAllUsers, userIds (the complete selected-user list), and DAILY startDate/endDate (YYYY-MM-DD) or MONTHLY startMonth/endMonth (YYYY-MM). Unchanged dates are not rewritten. Repeated DAILY metric/applicability edits update today's revision in place; the latest configuration applies to the whole day, while earlier days remain unchanged. Removing a DAILY assignment that starts today soft-deletes it; re-adding a removed user creates a new assignment at today's boundary. Fields for the other period may be omitted, empty strings or null and are ignored; nonblank values for the other period are rejected. The applicable start field must be valid when supplied. Resending unchanged selected users with unchanged applicability leaves assignments untouched, even for open-ended legacy rows with NULL starts. Actual membership or applicability changes still require reconciliation of unknown starts; unknown-start rows with an end remain blocked. Only upcoming targets can move their start to the current or a future period (today for DAILY, this month for MONTHLY); initial history must be safely movable. Running targets cannot change their start, including moving it to the future, but may resend an unchanged start. An inclusive end may be current or future, null or empty to clear; completed targets and an end preceding scheduled history are rejected. Dates use the saved target timezone. The response effectiveFrom is the history boundary in UTC Unix seconds. Reports require reconciled history; list/detail show currently effective known assignments but use the latest target metrics and applicability."
+              },
+              "response": [
+                {
+                  "name": "Target updated",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target updated successfully\",\n  \"data\": { \"targetId\": 1, \"effectiveFrom\": 1797445800, \"updated\": true }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Delete Employee Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/delete", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "delete"] },
+                "description": "Soft-deletes a target in the authenticated host. Assignment records are retained. Missing, already-deleted and other-host targets return 404."
+              },
+              "response": [
+                {
+                  "name": "Target deleted",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target deleted successfully\",\n  \"data\": { \"targetId\": 1 }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Employee Target Detail",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"targetId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "detail"] },
+                "description": "Returns a non-deleted target for the authenticated host. All-user targets include current non-deleted host users; explicitly assigned targets include unique users with assignments effective at the request time, including users subsequently soft-deleted. Assignments with unknown starts, future starts or ends at or before the request time are excluded. Users are ordered by name and ID. Period dates use YYYY-MM-DD and months use YYYY-MM in the target's stored timezone; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+              },
+              "response": [
+                {
+                  "name": "Target retrieved",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target retrieved successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"startDate\": \"2026-12-17\",\n      \"endDate\": \"\",\n      \"startMonth\": \"\",\n      \"endMonth\": \"\",\n      \"formattedStartDate\": \"17/12/2026\",\n      \"formattedEndDate\": \"\",\n      \"formattedStartMonth\": \"\",\n      \"formattedEndMonth\": \"\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"userIds\": [],\n      \"createdAt\": \"2026-12-17 00:00:00\",\n      \"updatedAt\": null,\n      \"users\": [{ \"userId\": 42, \"name\": \"Alex\" }]\n    }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "List Employee Targets",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"targetPeriod\": \"DAILY\",\n    \"search\": \"\",\n    \"userId\": null,\n    \"startDate\": \"\",\n    \"endDate\": \"\",\n    \"startMonth\": \"\",\n    \"endMonth\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "list"] },
+                "description": "Lists non-deleted targets for the authenticated host, regardless of creator. Admins see all targets; team leaders see targets assigned to allowed users and, when they have at least one allowed user, all-user targets. Explicit userIds contain only allowed users for team leaders. An empty allowed-user scope or an employee filter outside that scope returns no targets. All filters are optional; omit targetPeriod for both periods. Explicit userIds and employee filtering use unique non-deleted assignments effective at the request time; unknown starts are excluded. Employee filtering also includes all-user targets. Date and month ranges overlap inclusive target periods using each target's stored timezone; absent end values are open-ended. A filter for one period does not restrict the other. Period dates use YYYY-MM-DD and months use YYYY-MM; formatted dates use the host date format, and formatted months use MMM YYYY. Absent or non-applicable periods are empty strings. createdAt and updatedAt use the host's current timezone and date-time format."
+              },
+              "response": [
+                {
+                  "name": "Targets retrieved",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Targets retrieved successfully\",\n  \"data\": {\n    \"targets\": [{\n      \"id\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"startDate\": \"2026-12-17\",\n      \"endDate\": \"\",\n      \"startMonth\": \"\",\n      \"endMonth\": \"\",\n      \"formattedStartDate\": \"17/12/2026\",\n      \"formattedEndDate\": \"\",\n      \"formattedStartMonth\": \"\",\n      \"formattedEndMonth\": \"\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"userIds\": [],\n      \"createdAt\": \"2026-12-17 00:00:00\",\n      \"updatedAt\": \"2026-12-17 00:00:00\"\n    }],\n    \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 1, \"totalPages\": 1 }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Create Daily Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Daily target\",\n  \"targetPeriod\": \"DAILY\",\n  \"applicableToAllUsers\": true,\n  \"userIds\": [],\n  \"startDate\": \"2026-12-17\",\n  \"endDate\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
+                "description": "Creates a daily target and its initial metric revision atomically for all current and future host users; userIds is ignored and no individual assignments are created. createdByUserId is taken from the authenticated user, not the request body. Optional endDate may be empty, null or omitted. Dates in the response are Unix seconds at midnight in the stored host timezone."
+              },
+              "response": [
+                {
+                  "name": "Target created",
+                  "status": "Created",
+                  "code": 201,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Target created successfully\",\n  \"data\": {\n    \"target\": {\n      \"id\": 1,\n      \"hostId\": 1,\n      \"name\": \"Daily target\",\n      \"targetPeriod\": \"DAILY\",\n      \"applicableToAllUsers\": true,\n      \"userIds\": [],\n      \"startDate\": 1797445800,\n      \"endDate\": null,\n      \"startMonth\": null,\n      \"endMonth\": null,\n      \"timeZone\": \"Asia/Kolkata\",\n      \"totalOrders\": 0,\n      \"totalOrderAmount\": 0,\n      \"totalVisits\": 0,\n      \"totalNewCustomers\": 0,\n      \"createdByUserId\": 2,\n      \"createdAt\": 1797445800,\n      \"updatedAt\": 1797445800,\n      \"isDeleted\": 0,\n      \"deletedAt\": null\n    }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Create Monthly Target",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Monthly target\",\n  \"targetPeriod\": \"MONTHLY\",\n  \"applicableToAllUsers\": false,\n  \"userIds\": [90, 47],\n  \"startMonth\": \"2026-12\",\n  \"endMonth\": \"\",\n  \"totalOrders\": 0,\n  \"totalOrderAmount\": 0,\n  \"totalVisits\": 0,\n  \"totalNewCustomers\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/targets/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "targets", "create"] },
+                "description": "Creates a monthly target, its initial metric revision, and assignments for the selected non-deleted host users atomically. createdByUserId is taken from the authenticated user, not the request body. Revision and assignment effective dates start at the target's starting month. Optional endMonth may be empty, null or omitted. Months in the response are Unix seconds at midnight on the first day of the month in the stored host timezone."
+              },
+              "response": []
+            },
+            {
+              "name": "Daily Consolidated Target Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportDate\": \"2026-12-19\",\n    \"teamId\": \"2\",\n    \"userId\": [47, 56]\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargets"] },
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId accepts a positive integer or a digit-only string representing one, and includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware daily targets. Asia/Kolkata midnight defines target, assignment and daily-summary boundaries regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable DAILY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets. Charts and summary totals cover all filtered employees before pagination."
+              },
+              "response": []
+            },
+            {
+              "name": "Daily Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-19\",\n    \"teamId\": \"2\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "dailyTargetsHistory"] },
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId accepts a positive integer or a digit-only string representing one, and includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware daily history for one authenticated-host employee. Daily history rows and chart series are ordered newest first, before pagination; downloads retain this descending order. Dates use Asia/Kolkata boundaries; dailyData.reportDate uses the host's configured date format and charts use YYYY-MM-DD. Each day sums all applicable DAILY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Consolidated Target Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"reportMonth\": \"2026-12\",\n    \"teamId\": \"2\",\n    \"userId\": [47, 56]\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargets", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargets"] },
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId accepts a positive integer or a digit-only string representing one, and includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders see only allowed users; an empty scope returns no employees. Returns paginated employees with applicable revision-aware monthly targets. Asia/Kolkata month boundaries govern revisions, assignments and daily summaries, regardless of target timezone. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). All applicable MONTHLY target metrics are summed per employee, including all-user and selected-user targets; achievements are counted once. Remaining values and percentages use the combined targets; charts use the complete filtered employee set. Completed months use the full month and the current month uses month-to-date achievement."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"filters\": {\n    \"userId\": 47,\n    \"startMonth\": \"2026-10\",\n    \"endMonth\": \"2026-12\",\n    \"teamId\": \"2\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "monthlyTargetsHistory"] },
+                "description": "Only targets created by the authenticated user in the authenticated host are included, for every role. filters.teamId accepts a positive integer or a digit-only string representing one, and includes the team leader and enabled members, subject to userId, report eligibility and access restrictions. Team leaders can request only allowed users; other users return USER_NOT_FOUND (404). Returns paginated revision-aware month-wise history for one authenticated-host employee. Monthly history rows and chart series are ordered newest first, before pagination; downloads retain this descending order. Asia/Kolkata month boundaries govern revisions, assignments and summaries; monthlyData.reportMonth uses MMM YYYY and chart months remain YYYY-MM. Each month sums all applicable MONTHLY target metrics into one row, counts achievements once, and calculates remaining values and percentages against the combined targets. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409). Summary and charts cover the complete filtered history."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Host Settings",
+          "item": [
+            {
+              "name": "Update Host Settings",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"allowOrderEdit\": 1,\n  \"orderShareHeaderText\": \"Order details\",\n  \"orderShareFooterText\": \"Thank you\\nPlease visit again\",\n  \"visitRequiredActions\": [\"IMAGE\", \"ORDER\"],\n  \"visitAtLeastOneRequiredActions\": []\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/host-settings/update",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "host-settings", "update"]
+                },
+                "description": "Updates only the supplied settings for the authenticated host. The response data contains the supplied settings. Empty action arrays clear those settings; unsupported fields are rejected."
+              },
+              "response": []
+            }
+          ]
+        },
+{
+  "name": "Beat Plans",
+  "description": "Beat Plans store the authenticated creator's ID as createdByUserId; request-supplied creator fields are ignored. Responses retain createdBy for compatibility (creator name in admin list/detail, ID elsewhere). Admins have host-wide access. Team leaders can manage only plans assigned to allowed users and can assign only allowed users; an empty scope returns an empty list, and inaccessible plans or assignees return 404. Changes that would reconcile scheduled visits outside the scope are rejected. CUSTOMER plans generate eligible visits; AREA plans never do. Create AREA with selectionType AREA and areaIds inside each schedule. Manage memberships through areas/add, areas/remove and areas/list. See docs/BEAT_PLAN_API.md and Beat_Plan.postman_collection.json for examples.",
+  "item": [
+    {"name":"Create Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [\n        125\n      ]\n    }\n  ]\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/create","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","create"]}},"response":[]},
+    {"name":"List Beat Plans","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {}\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/list","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","list"]},"description":"Each plan includes scheduleCount for non-deleted schedules, including disabled ones; use detail for schedules. assignedUserName is the assignee's name, or null if unavailable. createdBy contains the creator's name, or null if unavailable. createdAt and updatedAt use the host's current timezone and date-time format."},"response":[]},
+    {"name":"Beat Plan Detail","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/detail","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","detail"]},"description":"Schedule startDate and endDate and revision endDate use YYYY-MM-DD in the Beat Plan timezone; null end dates remain null. Each schedule includes customers as [{id, customerName}] for enabled, non-deleted memberships with non-deleted same-host customers. assignedUserName is the assignee's name, or null if unavailable. createdBy contains the creator's name, or null if unavailable. createdAt and updatedAt, including schedule and revision timestamps, use the host's current timezone and date-time format."},"response":[]},
+    {"name":"Update Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"name\": \"North Route\",\n  \"assignedUserId\": 42,\n  \"schedules\": [\n    {\n      \"id\": 32,\n      \"recurrenceType\": \"INTERVAL\",\n      \"intervalDays\": 15,\n      \"startDate\": \"2030-01-15\",\n      \"scheduledTime\": \"10:30\",\n      \"remarks\": \"Check product availability\",\n      \"customerIds\": [125]\n    },\n    {\n      \"recurrenceType\": \"WEEKLY\",\n      \"dayOfWeek\": 1,\n      \"startDate\": \"2030-01-15\",\n      \"customerIds\": [126],\n      \"remarks\": \"New schedule\"\n    }\n  ]\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/update","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","update"]}},"response":[]},
+    {"name":"Pause Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/pause","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","pause"]}},"response":[]},
+    {"name":"Resume Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"effectiveDate\": \"2030-02-01\"\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/resume","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","resume"]}},"response":[]},
+    {"name":"Cancel Beat Plan","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"remarks\": \"Route closed\"\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/cancel","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","cancel"]}},"response":[]},
+    {"name":"Add Schedule","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"schedule\": {\n    \"recurrenceType\": \"INTERVAL\",\n    \"intervalDays\": 15,\n    \"startDate\": \"2030-01-15\",\n    \"scheduledTime\": \"10:30\",\n    \"remarks\": \"Follow up on orders\",\n    \"customerIds\": [\n      125\n    ]\n  }\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/schedules/add","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","schedules","add"]}},"response":[]},
+    {"name":"Update Schedule","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"effectiveDate\": \"2030-02-01\",\n  \"intervalDays\": 21,\n  \"remarks\": \"Check inventory\"\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/schedules/update","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","schedules","update"]}},"response":[]},
+    {"name":"Enable Schedule","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"isEnabled\": true\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/schedules/set-enabled","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","schedules","set-enabled"]}},"response":[]},
+    {"name":"Delete Schedule","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/schedules/delete","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","schedules","delete"]}},"response":[]},
+    {"name":"Add Schedule Customers","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"customerIds\": [\n    125\n  ]\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/customers/add","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","customers","add"]}},"response":[]},
+    {"name":"Remove Schedule Customers","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"customerIds\": [\n    125\n  ]\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/customers/remove","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","customers","remove"]}},"response":[]},
+    {"name":"List Schedule Customers","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\n  \"beatPlanId\": 1,\n  \"scheduleId\": 2,\n  \"page\": 1,\n  \"limit\": 20\n}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/customers/list","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","customers","list"]}},"response":[]},
+    {"name":"Add Schedule Areas","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\"beatPlanId\":1,\"scheduleId\":2,\"areaIds\":[1,2]}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/areas/add","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","areas","add"]}},"response":[]},
+    {"name":"Remove Schedule Areas","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\"beatPlanId\":1,\"scheduleId\":2,\"areaIds\":[1]}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/areas/remove","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","areas","remove"]}},"response":[]},
+    {"name":"List Schedule Areas","request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{ADMIN_TOKEN}}"},{"key":"Content-Type","value":"application/json"},{"key":"x-csrf-token","value":"{{ADMIN_CSRF_TOKEN}}"},{"key":"Cookie","value":"wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"}],"body":{"mode":"raw","raw":"{\"beatPlanId\":1,\"scheduleId\":2,\"page\":1,\"limit\":20}"},"url":{"raw":"{{BASE_URL}}/api/v1/admin/beat-plans/areas/list","host":["{{BASE_URL}}"],"path":["api","v1","admin","beat-plans","areas","list"]}},"response":[]}
+  ]
+},
+        {
+          "name": "Visit Plans",
+          "description": "Admin visit management endpoints. Requests require an admin JWT and matching x-csrf-token cookie/header. Non-admin callers can access only visits assigned to their allowed users; scheduling and reassignment also require an allowed assignee. Admins can manage visits for any customer in their authenticated host without being assigned to that customer. Assignees must still be eligible same-host users. Today/upcoming/overdue accept an optional filters object; assignedUserId, search and status are read only from filters. status accepts a single visit status or an array; an empty array means no status filter. Overdue always excludes COMPLETED/CANCELLED, even when requested. Invalid statuses return 400. Omit filters or send {} for no optional filtering. page and limit remain top-level. App visit endpoints retain their existing top-level filters and customer-assignment restrictions. In today, upcoming, overdue and details responses, scheduledDate is a Unix timestamp in seconds and scheduledDateFormatted uses the visit's effective timezone. Generated rows include their Beat Plan snapshot as timeZone; hostTimeZone remains the host timezone.",
+          "item": [
+            {
+              "name": "Visit Dashboard",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1001,\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-31\",\n    \"teamId\": null,\n    \"userId\": null,\n    \"customerId\": null\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/dashboard", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "dashboard"] },
+                "description": "Admin-only. Required positive integer hostId must match the authenticated host (403 otherwise); filters.startDate/endDate are optional YYYY-MM-DD inclusive boundaries. Omit either boundary for an unbounded side; omit both for all-time overallStats. If both are supplied, startDate must not be after endDate. todayPerformance covers each visit's current local day, independent of the selected overall date range; its response date remains host-local. teamId/userId/customerId are optional positive integers or null and combine with AND. Team filtering uses enabled memberships of an enabled, non-deleted same-host team without duplicate visits. Counts use scheduledDate, exclude deleted plans and retain historical visits even if the employee is deleted (null profile/name). overallStats.planned counts SCHEDULED and IN_PROGRESS only; completed and cancelled are separate. todayPerformance.planned counts every non-deleted plan scheduled today irrespective of status; completed, cancelled, inProgress and pending remain separate counts. employeeSummary retains its existing planned-count behavior. overallStats completionPercentage = completed/(planned + completed) * 100, rounded to 2 decimals, or 0 when empty. pending = SCHEDULED. overdue counts SCHEDULED/IN_PROGRESS according to each visit's effective timezone; date-only plans become overdue the following local day. upcoming counts future-date SCHEDULED plans. employeeSummary includes employees with planned or cancelled visits in the selected range, sorted by name then ID; total is the item count. Empty results return zeros and an empty items array. Response dates remain YYYY-MM-DD; unbounded dateRange values are null. Tenant/filter/time-scoped cache lasts up to 30 seconds. Read-only support is allowed. No app dashboard route is exposed."
+              },
+              "response": [
+                {
+                  "name": "Visit dashboard data fetched successfully",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Visit dashboard data fetched successfully\",\n  \"data\": {\n    \"overallStats\": {\n      \"dateRange\": {\n        \"startDate\": \"2026-12-01\",\n        \"endDate\": \"2026-12-31\"\n      },\n      \"planned\": 1,\n      \"cancelled\": 0,\n      \"completed\": 2,\n      \"inProgress\": 0,\n      \"pending\": 1,\n      \"overdue\": 1,\n      \"upcoming\": 0,\n      \"completionPercentage\": 66.67\n    },\n    \"todayPerformance\": {\n      \"date\": \"2026-12-01\",\n      \"planned\": 3,\n      \"cancelled\": 0,\n      \"completed\": 2,\n      \"inProgress\": 0,\n      \"pending\": 1,\n      \"completionPercentage\": 66.67\n    },\n    \"employeeSummary\": {\n      \"total\": 1,\n      \"items\": [\n        {\n          \"userId\": 501,\n          \"employeeName\": \"Rahul Sharma\",\n          \"profileImage\": null,\n          \"planned\": 3,\n          \"cancelled\": 0,\n          \"completed\": 2,\n          \"inProgress\": 0,\n          \"pending\": 1,\n          \"overdue\": 1,\n          \"upcoming\": 0,\n          \"completionPercentage\": 66.67\n        }\n      ]\n    }\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Schedule Visit",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"scheduledDate\": \"2026-11-27\",\n  \"scheduledTime\": \"10:30\",\n  \"remarks\": \"Follow-up visit\",\n  \"assignedUserId\": 42\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/schedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "schedule"] },
+                "description": "createdByUserId is the authenticated admin's ID; request-supplied creator fields are ignored. After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Idempotent retries do not send duplicates. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available."
+              },
+              "response": []
+            },
+            {
+              "name": "Reschedule Visit",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"scheduledDate\": \"2026-11-28\",\n  \"scheduledTime\": \"11:30\",\n  \"remarks\": \"Customer requested another date\",\n  \"assignedUserId\": 42\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/reschedule", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "reschedule"] },
+                "description": "After commit, sends a VISIT/OPEN_VISIT push to the assigned employee when they differ from the authenticated admin. Successful idempotent replays do not send duplicates. The push includes customerName, scheduledDate (Unix seconds), scheduledDateFormatted, and scheduledTime when set. assignedByName is resolved from the actor's user record and included only when available."
+              },
+              "response": []
+            },
+            {
+              "name": "Today Visits",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/today", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "today"] },
+                "description": "Each visit's createdBy is Beat Plan: <name> for Beat Plan visits when the name is available, otherwise Beat Plan; SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
+              },
+              "response": []
+            },
+            {
+              "name": "Upcoming Visits",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/upcoming", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "upcoming"] },
+                "description": "Each visit's createdBy is Beat Plan: <name> for Beat Plan visits when the name is available, otherwise Beat Plan; SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
+              },
+              "response": []
+            },
+            {
+              "name": "Overdue Visits",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": \"SCHEDULED\",\n    \"assignedUserId\": 42,\n    \"search\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/overdue", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "overdue"] },
+                "description": "Each visit's createdBy is Beat Plan: <name> for Beat Plan visits when the name is available, otherwise Beat Plan; SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable."
+              },
+              "response": []
+            },
+            {
+              "name": "Visit Plans",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"filters\": {\n    \"status\": [\"PENDING\", \"IN_PROGRESS\"],\n    \"label\": \"TODAY\",\n    \"userId\": 42,\n    \"customerId\": 125,\n    \"fromDate\": \"2026-12-01\",\n    \"tillDate\": \"2026-12-31\",\n    \"search\": \"\"\n  }\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/plans", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "plans"] },
+                "description": "Returns the visit-list response shape with a label added to each visit. Each visit's createdBy is Beat Plan: <name> for Beat Plan visits when the name is available, otherwise Beat Plan; SYSTEM for other visits without a creator, or the creator's name; null means the creator name is unavailable. Optional filters.status accepts ALL as a string to omit the status filter, or PENDING, IN_PROGRESS, CANCELLED, or COMPLETED as a string or array; PENDING matches stored SCHEDULED and returned status remains SCHEDULED. Optional filters.label accepts ALL for no label filter, TODAY, UPCOMING, or OVERDUE; label and status filters combine. The TODAY filter includes all visits scheduled on their local calendar day, including elapsed times. An elapsed active visit can also match OVERDUE and retain its OVERDUE row label; completed or cancelled elapsed visits can have a null row label. UPCOMING means a future scheduled date, and OVERDUE means a past date or elapsed scheduled time for active SCHEDULED/IN_PROGRESS visits. Visits outside these label buckets (including past completed/cancelled plans) have label null. filters.userId selects the assigned user (filters.assignedUserId remains an alias), customerId filters the customer, and fromDate/tillDate are optional inclusive YYYY-MM-DD bounds interpreted in the host timezone. If both user IDs are supplied, they must match."
+              },
+              "response": []
+            },
+            {
+              "name": "Customer Visit History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"customerId\": 125,\n  \"page\": 1,\n  \"limit\": 20\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/customerHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "customerHistory"] }
+              },
+              "response": []
+            },
+            {
+              "name": "Visit Details",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/details", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "details"] }
+              },
+              "response": []
+            },
+            {
+              "name": "Cancel Visit",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"visitId\": 501,\n  \"remarks\": \"Customer cancelled the meeting\"\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/visits/cancel", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "visits", "cancel"] }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Team Assignment Rules",
+          "description": "Phase 3: rule storage/admin management only, not eligibility or enforcement. Same-team and many-to-many directional rules are supported. Host comes from authenticated admin context.",
+          "item": [
+            {
+              "name": "Create Assignment Rule",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"sourceTeamId\": 1,\n  \"targetTeamId\": 2,\n  \"allowCustomerAssignment\": 1,\n  \"allowScheduleVisit\": 0,\n  \"allowRescheduleVisit\": 0\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/assignment-rules/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "assignment-rules", "create"] },
+                "description": "Validates both teams in the authenticated host. Same-team rules are valid. Permission flags are independent numeric 0/1 and default to 0; isEnabled defaults to 1 and cannot be supplied on create. Duplicates, including disabled rules, return 409 TEAM_ASSIGNMENT_RULE_EXISTS. A deleted pair restores its existing ID with fresh permission values. Returns { success, message, data: { rule } }."
+              },
+              "response": []
+            },
+            {
+              "name": "List Assignment Rules",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"sourceTeamId\": 1,\n  \"isEnabled\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/assignment-rules/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "assignment-rules", "list"] },
+                "description": "Both filters are optional. Lists non-deleted rules only; disabled rules are included unless isEnabled is filtered. Includes sourceTeamName/targetTeamName and sourceTeam/targetTeam summaries (id, teamName, isEnabled). This does not calculate assignment eligibility. Returns { success, message, data: { rules } }. Allowed in read-only support sessions."
+              },
+              "response": []
+            },
+            {
+              "name": "Update Assignment Rule",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"ruleId\": 1,\n  \"allowScheduleVisit\": 1,\n  \"isEnabled\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/assignment-rules/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "assignment-rules", "update"] },
+                "description": "Changes only supplied permission flags/isEnabled (numeric 0/1); at least one is required. Supplied sourceTeamId/targetTeamId are rejected with 400; host cannot change. Unknown/deleted/foreign-host rules return 404 TEAM_ASSIGNMENT_RULE_NOT_FOUND. Returns { success, message, data: { rule } }."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete Assignment Rule",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"ruleId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/assignment-rules/delete", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "assignment-rules", "delete"] },
+                "description": "Soft-deletes and disables the rule, retaining the unique pair for reactivation via create. Returns { success, message, data: { ruleId } }. Blocked in read-only support sessions."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Teams",
+          "description": "Host-scoped functional teams and memberships. Membership grants no assignment permission. Team create and update require a teamLeaderId, teamName, and a non-empty members array; legacy teams may still have no leader. Responses return teamLeaderId/teamLeaderName in create, update, list and detail. Active team members report to the selected leader through wd_users.reportingManagerId; changing the leader updates current active members, and removed members are cleared only if they still report to the previous leader. Team and member createdAt/updatedAt responses use the authenticated host's timezone and datetime format, as in reports. Members arrays contain only id, userId, name, employeeCode, isEnabled, createdAt and updatedAt when available. Name or employeeCode can be null when unavailable. Scalar member mutation responses retain their existing fields, including numeric teamId. Team details omit isDeleted and deletedAt. All host IDs come from the authenticated admin or switched-session context. Read-only support permits list, getAllTeams, detail and member-list.",
+          "item": [
+            {
+              "name": "Create Team",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamName\": \"Telecallers\",\n  \"teamLeaderId\": 47,\n  \"isEnabled\": 1,\n  \"members\": [48, 49]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/create", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "create"] },
+                "description": "Requires teamName (trimmed, 1-100 characters), teamLeaderId (a positive ID of a non-deleted user in this host), and a non-empty members array of positive user IDs. The leader must not be included in members; violations return 400 VALIDATION_ERROR. isEnabled defaults to 1. createdByUserId is taken securely from the authenticated JWT user and must not be supplied in the request body. Non-deleted same-host members are added atomically. Active members are assigned the leader as reportingManagerId and the leader's isTeamLeader flag is set to 1. Team creation, memberships, reporting managers and the leader flag are committed or rolled back together. Duplicate IDs are ignored. Non-deleted names are case-insensitively unique per host; duplicates return 409 TEAM_NAME_EXISTS. Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, createdByUserId, members } } } with active member summaries."
+              },
+              "response": []
+            },
+            {
+              "name": "List Teams",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"search\": \"call\",\n  \"filters\": { \"userId\": 47 },\n  \"page\": 1,\n  \"limit\": 10\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "list"] },
+                "description": "Lists only non-deleted teams in the authenticated host that have createdByUserId equal to the authenticated user's ID. This creator ID is taken from the JWT and cannot be supplied in the request body. Results include teamLeaderId and teamLeaderName. Optional filters.userId is a positive integer that restricts results to teams where that user has an active membership. Each returned team still includes all its active member summaries. Optional search/page/limit; defaults 1/10, maximum limit 100. Returns { success, message, data: { teams, pagination: { total, page, limit, totalPages } } }."
+              },
+              "response": []
+            },
+            {
+              "name": "Get All Teams",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/getAllTeams", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "getAllTeams"] },
+                "description": "Returns { success, message, data: [{ teamId, teamName }] } for enabled, non-deleted teams created by the authenticated user in the authenticated host, ordered by teamName ascending (then teamId). The creator restriction applies to administrators, team leaders and switched support administrators. The creator ID comes from the authenticated session, not the request body; teams without a creator are excluded. No pagination or request filters."
+              },
+              "response": []
+            },
+            {
+              "name": "Team Hierarchy",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/hierarchy", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "hierarchy"] },
+                "description": "Supply exactly one of teamId or teamLeaderId. Returns { success, message, data: { hierarchy: { userId, name, profileImageUrl, designation, members: [...] } } }. With teamId, only active members of that team are included and nested by reportingManagerId; members whose manager is outside the visible team attach to the leader. Cycles are broken at the leader. With teamLeaderId, reports recursively follow reportingManagerId across teams. Non-admin leaders may select themselves or a user in their reporting hierarchy. Only non-deleted users from the authenticated host and within the user's access scope are included."
+              },
+              "response": []
+            },
+            {
+              "name": "Team Detail",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/detail", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "detail"] },
+                "description": "Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, members } } }. Includes active member summaries; use members/list for disabled rows. Unknown/deleted/foreign-host teams return 404 TEAM_NOT_FOUND."
+              },
+              "response": []
+            },
+            {
+              "name": "Update Team",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"teamName\": \"Telecallers\",\n  \"teamLeaderId\": 47,\n  \"isEnabled\": 0,\n  \"members\": [48, 49]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "update"] },
+                "description": "Requires teamId, teamName, teamLeaderId and a non-empty members array; isEnabled is optional. The leader must be a non-deleted user in this host and must not be included in members; violations return 400 VALIDATION_ERROR. When the leader changes, the previous leader's isTeamLeader flag is set to 0 and the new leader's flag to 1, even if the previous leader leads another team. The members array replaces the active set: omitted members are disabled and disabled members are reactivated. Active members are assigned the selected leader as reportingManagerId. Removed members are cleared only if they still report to the previous leader. Duplicate user IDs are ignored; newly added or reactivated users must be non-deleted and belong to the host. Team, membership, reporting-manager and leader-flag writes are atomic. Host cannot change. Flags must be numeric 0/1. Returns { success, message, data: { team: { ..., teamLeaderId, teamLeaderName, members } } } with active member summaries."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete Team",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/delete", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "delete"] },
+                "description": "Soft-deletes the team with deletedAt and clears reportingManagerId for its members, including disabled memberships and deleted users, only when it matches the team's leader. Both changes are transactional. Membership rows remain unchanged; the name can be reused. Returns { success, message, data: { teamId } }."
+              },
+              "response": []
+            },
+            {
+              "name": "List Team Members",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/members/list", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "members", "list"] },
+                "description": "Returns { success, message, data: { members } }, including disabled member summaries. Requires a non-deleted team in the authenticated host."
+              },
+              "response": []
+            },
+            {
+              "name": "Add Team Member",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"userId\": 2\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/members/add", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "members", "add"] },
+                "description": "userId accepts a single positive ID or a non-empty array, e.g. {\"teamId\":1,\"userId\":[2,3]}. Adds non-deleted same-host users or reactivates disabled memberships preserving ID/createdAt. Repeated IDs are processed once, in user ID ascending order. An active duplicate returns 409 TEAM_MEMBER_EXISTS with the affected user's database name only, e.g. Alice is already a member of this team. Any invalid/foreign user or write failure rolls back the entire batch; unknown/foreign users receive a generic message. User IDs are not printed in member error messages. Multiple teams per user are allowed. Scalar input returns data: { member }; array input returns data: { members }, including one-element arrays."
+              },
+              "response": []
+            },
+            {
+              "name": "Update Team Member",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"userId\": 2,\n  \"isEnabled\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/members/update", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "members", "update"] },
+                "description": "userId accepts a single positive ID or a non-empty array, e.g. {\"teamId\":1,\"userId\":[2,3],\"isEnabled\":0}. Applies the same numeric isEnabled (0/1) to all selected memberships. Identity and host cannot be rebound. Repeated IDs are processed once in user ID ascending order; unknown/foreign users or missing memberships return 404 and roll back the entire batch. Missing-member errors include the same-host database name only, e.g. Team membership not found for Alice; unknown/foreign users receive a generic message. User IDs are not printed in member error messages. Scalar input returns data: { member }; array input returns data: { members }."
+              },
+              "response": []
+            },
+            {
+              "name": "Remove Team Member",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"teamId\": 1,\n  \"userId\": 2\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/teams/members/remove", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "teams", "members", "remove"] },
+                "description": "userId accepts a single positive ID or a non-empty array, e.g. {\"teamId\":1,\"userId\":[2,3]}. Disables selected memberships without physical deletion; repeated removal remains disabled. Repeated IDs are processed once in user ID ascending order. Any invalid/foreign user, missing membership or write failure rejects and rolls back the entire batch. Missing-member errors include the same-host database name only, e.g. Team membership not found for Alice; unknown/foreign users receive a generic message. User IDs are not printed in member error messages. Scalar input returns data: { member }; array input returns data: { members }."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Attendance Sites",
+          "item": [
+            {
+              "name": "Create Attendance Site",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"siteName\": \"Office\",\n  \"latitude\": 19.076,\n  \"longitude\": 72.8777,\n  \"radiusMeters\": 100,\n  \"isEnabled\": true,\n  \"siteUsers\": [2, 3]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/createAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "createAttendanceSite"] },
+                "description": "Creates the site with createdByUserId from the authenticated user; any client-supplied creator is ignored. Assigns siteUsers (an optional array of positive user IDs). After a successful commit, sends a settings-refresh push to their active devices. Push failures are logged and do not roll back creation."
+              },
+              "response": []
+            },
+            {
+              "name": "Update Attendance Site",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"attendanceSiteId\": 1,\n  \"siteName\": \"Office\",\n  \"latitude\": 19.076,\n  \"longitude\": 72.8777,\n  \"radiusMeters\": 100,\n  \"isEnabled\": true,\n  \"siteUsers\": [3, 4]\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/updateAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "updateAttendanceSite"] },
+                "description": "Replaces the siteUsers assignments (an optional array of positive user IDs; omitted or empty removes assignments). After a successful commit, sends a settings-refresh push to active devices of all previously or currently assigned users, including retained users affected by site changes. Push failures are logged and do not roll back the update."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete Attendance Site",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"attendanceSiteId\": 1\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/geo-fencing/deleteAttendanceSite", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "geo-fencing", "deleteAttendanceSite"] },
+                "description": "Deletes the site and removes its assignments. After a successful commit, sends a settings-refresh push to active devices of the previously assigned users. Push failures are logged and do not roll back deletion."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Users",
           "description": "User management",
           "item": [
+            {
+              "name": "Add Designation",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"hostId\": 1,\n  \"designation\": \"Manager\"\n}" },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/users/addDesignation",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "users", "addDesignation"]
+                },
+                "description": "Stores createdByUserId from the authenticated user; any request-supplied value is ignored. The created designation is returned in data."
+              },
+              "response": []
+            },
+            {
+              "name": "Create User",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    { "key": "hostId", "value": "1", "type": "text" },
+                    { "key": "name", "value": "Example Employee", "type": "text" },
+                    { "key": "email", "value": "employee@example.com", "type": "text" },
+                    { "key": "mobile", "value": "{{EMPLOYEE_MOBILE}}", "type": "text" },
+                    { "key": "countryIsoCode", "value": "IN", "type": "text" },
+                    { "key": "password", "value": "{{EMPLOYEE_PASSWORD}}", "type": "text" },
+                    { "key": "settings", "value": "{}", "type": "text" }
+                  ]
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/users/createUser",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "users", "createUser"]
+                },
+                "description": "Stores createdByUserId from the authenticated user; any request-supplied value is ignored. Returns the new user ID in data.userId."
+              },
+              "response": []
+            },
+            {
+              "name": "Get All Users for Filters",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"filter\": {\n    \"excludeUserId\": [10],\n    \"excludeOtherTeamMembers\": true,\n    \"excludeOtherTeamLeaders\": true,\n    \"teamLeaderId\": 7\n  }\n}" },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/users/getAllUsers",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "users", "getAllUsers"]
+                },
+                "description": "Returns non-deleted field-app users for the authenticated host, including inactive users. Optional filter.excludeUserId excludes a positive integer or array of IDs and also automatically excludes each excluded user's team leader, when that user has a reporting manager. The team leader's allowed reporting hierarchy includes the team leader's own user ID. When excludeOtherTeamMembers is true, returns users with no reporting manager or, if teamLeaderId is provided, users reporting to that leader. When excludeOtherTeamLeaders is true, excludes leaders of non-deleted teams (including disabled teams), except the specified teamLeaderId. When both flags are true and teamLeaderId is provided, the selected leader is included alongside their reports. The selected leader remains subject to host, field-user, access-scope and excludeUserId filters. When either flag is false or omitted, it applies no filtering of its own. When either flag is true, teamLeaderId may be omitted or null; otherwise it must be a positive numeric ID. Admins see all users; non-admin team leaders and support sessions see only their server-generated allowed users. Each entry contains userId and name, ordered by name ASC and userId ASC for ties. No pagination. Empty results return data.users: []. Available to read-only support sessions."
+              },
+              "response": [
+                {
+                  "name": "Users retrieved successfully",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [{ "key": "Content-Type", "value": "application/json" }],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Users retrieved successfully\",\n  \"data\": {\n    \"users\": [\n      { \"userId\": 8, \"name\": \"Bob\" }\n    ]\n  }\n}"
+                }
+              ]
+            },
+            {
+              "name": "Get Device Health",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}", "type": "text" },
+                  { "key": "Content-Type", "value": "application/json" },
+                  { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" },
+                  { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"hostId\": 1,\n  \"userId\": 2\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/users/getDeviceHealth",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "users", "getDeviceHealth"]
+                },
+                "description": "Read the latest health snapshot. Optionally provide deviceId; otherwise the active registration with the highest ID is selected. Timestamps are formatted using the host timezone and date-time format. Returns data.deviceHealth = null when no snapshot or active device exists. hostId must match the authenticated host."
+              },
+              "response": []
+            },
             {
               "name": "List Users",
               "request": {
@@ -1716,6 +2864,131 @@
           ]
         },
         {
+          "name": "Reports",
+          "description": "Admin reporting APIs. Team leaders see only allowed users. In the reports below, optional filter.teamId selects the leader and enabled members of an enabled, non-deleted team in the authenticated host and intersects existing userId and access filters. Existing report eligibility rules still apply. Omit it or use null for no team restriction; invalid IDs return 400 and unavailable teams 404. filter and filters remain distinct API contracts. GPS history and journey do not support teamId; activity trend has no userId filter. Target and employee-performance reports use filters.teamId and also include the team leader.",
+          "item": [
+            {
+              "name": "Attendance Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getAttendance", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getAttendance"] }
+              }
+            },
+            {
+              "name": "Visits Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getVisits", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getVisits"] }
+              }
+            },
+            {
+              "name": "Orders Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getOrders", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getOrders"] }
+              }
+            },
+            {
+              "name": "Payments Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getPayments", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getPayments"] }
+              }
+            },
+            {
+              "name": "Feedbacks Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getFeedbacks", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getFeedbacks"] }
+              }
+            },
+            {
+              "name": "Images Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getImages", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getImages"] }
+              }
+            },
+            {
+              "name": "Activities Report (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getAllActivities", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getAllActivities"] }
+              }
+            },
+            {
+              "name": "Last Locations (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1}}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getLastLocations", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getLastLocations"] }
+              }
+            },
+            {
+              "name": "Monthly Attendance (Team Filter)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{ADMIN_TOKEN}}" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF_TOKEN}}" }, { "key": "Cookie", "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}" }, { "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\"filter\":{\"teamId\":1,\"attendanceTime\":{\"month\":12,\"year\":2026}},\"page\":1,\"limit\":10}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/admin/reports/getMonthlyAttendance", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "admin", "reports", "getMonthlyAttendance"] }
+              }
+            },
+            {
+              "name": "Employee Performance Report",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{ADMIN_TOKEN}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "x-csrf-token",
+                    "value": "{{ADMIN_CSRF_TOKEN}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "wd24_admin_csrf={{ADMIN_CSRF_TOKEN}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"filters\": {\n    \"startDate\": \"2026-12-01\",\n    \"endDate\": \"2026-12-09\",\n    \"teamId\": null,\n    \"userId\": null\n  },\n  \"sortBy\": \"totalVisits\",\n  \"sortOrder\": \"DESC\",\n  \"download\": false\n}"
+                },
+                "url": {
+                  "raw": "{{BASE_URL}}/api/v1/admin/reports/getEmployeePerformance",
+                  "host": ["{{BASE_URL}}"],
+                  "path": ["api", "v1", "admin", "reports", "getEmployeePerformance"]
+                },
+                "description": "filters.teamId includes the team leader and enabled members, subject to userId and access restrictions. Existing eligibility still applies: only active, non-deleted field-app users appear. Returns employee performance totals as JSON. Sort by customersCreated, totalVisits, totalOrders, orderAmount, totalPayments, paymentAmount, totalFeedbacks, totalImages, workingMinutes, or travelDistance with sortOrder ASC or DESC. When download is true, the complete employee list is returned without pagination metadata."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Dashboard",
           "description": "Dashboard statistics",
           "item": [
@@ -1748,7 +3021,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "dashboard", "overview"]
                 },
-                "description": "Get aggregated admin dashboard overview"
+                "description": "Get aggregated admin dashboard overview. Admins see host-wide data; team leaders see only their allowed users across KPIs, trends, performance and activity. Employee and team filters intersect with this scope. An empty scope returns zero counts and empty performance and activity lists."
               },
               "response": []
             },

@@ -249,6 +249,8 @@ export class AuthController {
           user: result.user,
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
+          subscription: result.subscription,
+          hostSettings: result.hostSettings,
           permissions: result.permissionsByModule,
         },
       } as ApiResponse);
@@ -331,6 +333,7 @@ export class AuthController {
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
           subscription: result.subscription,
+          hostSettings: result.hostSettings,
           permissions: result.permissionsByModule,
         },
       } as ApiResponse);
@@ -351,7 +354,7 @@ export class AuthController {
         return;
       }
 
-      const result = await authService.refreshAppSession(refreshToken);
+      const result = await authService.refreshAppSession(refreshToken, req.body?.deviceDetails);
 
       res.json({
         success: true,
@@ -361,6 +364,7 @@ export class AuthController {
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
           subscription: result.subscription,
+          hostSettings: result.hostSettings,
           permissions: result.permissionsByModule,
         },
       } as ApiResponse);

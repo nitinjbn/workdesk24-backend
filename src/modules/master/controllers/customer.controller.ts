@@ -1,4 +1,5 @@
 import { Response, NextFunction } from 'express';
+import { z } from 'zod';
 import customerService from '../services/customer.service';
 import { ApiResponse } from '../../../shared/types/base.types';
 import { AuthRequest } from '../../../shared/types/auth.types';
@@ -7,6 +8,78 @@ import {
   uploadBufferToMediaStorage,
 } from '../../../shared/utils/media-storage.util';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+
+const customerNamesRequestSchema = z
+  .object({
+    hostId: z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]).optional(),
+    page: z.number().int().positive().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    filters: z.object({
+      approvalStatus: z.union([
+        z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+        z.array(z.enum(['PENDING', 'APPROVED', 'REJECTED'])),
+      ]).optional(),
+    }).optional(),
+  })
+  .refine(({ page, limit }) => (page === undefined) === (limit === undefined), {
+    message: 'Provide both page and limit, or omit both.',
+  })
+  .refine(
+    ({ page, limit }) =>
+      page === undefined || limit === undefined || Number.isSafeInteger(page * limit),
+    { message: 'Pagination range is too large.' }
+  );
+
+const bulkApprovalFilterSchema = z
+  .object({
+    id: z.number().int().positive().optional(),
+    searchKey: z.string().trim().min(1).optional(),
+    customerId: z.number().int().positive().optional(),
+    customerCode: z.string().trim().min(1).optional(),
+    customerName: z.string().trim().min(1).optional(),
+    customerTypeId: z.number().int().positive().optional(),
+    createdByUserType: z.enum(['ADMIN', 'USER']).optional(),
+    createdByUserId: z.number().int().optional(),
+    approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'ALL']).optional(),
+    approvalAt: z
+      .object({
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+      })
+      .optional(),
+  })
+  .refine((filter) => Object.keys(filter).length > 0, {
+    message: 'At least one customer filter is required.',
+  });
+
+const bulkApprovalRequestSchema = z.object({
+  hostId: z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]),
+  filter: bulkApprovalFilterSchema,
+  approvalStatus: z.enum(['APPROVED', 'REJECTED']),
+  approvalReason: z.string().trim().min(1).optional(),
+});
+
+const customerMobileRequestSchema = z.object({
+  hostId: z.union([
+    z.number({ error: 'hostId must be a positive integer.' })
+      .int({ error: 'hostId must be a positive integer.' })
+      .positive({ error: 'hostId must be a positive integer.' }),
+    z.string({ error: 'hostId must be a positive integer.' })
+      .regex(/^[1-9]\d*$/, { error: 'hostId must be a positive integer.' }),
+  ], {
+    error: (issue) => issue.input == null
+      ? 'hostId is required.'
+      : 'hostId must be a positive integer.',
+  }),
+  mobile: z.string({
+    error: (issue) => issue.input == null
+      ? 'Mobile number is required.'
+      : 'Mobile number must be a string.',
+  }).max(20, { error: 'Mobile number must not exceed 20 characters.' })
+    .refine((value) => value.trim().length > 0, {
+      message: 'Mobile number is required.',
+    }),
+}, { error: 'Request body must be an object.' });
 
 export class CustomerController {
   async getCustomerTypes(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -27,15 +100,84 @@ export class CustomerController {
   }
 
   async getCustomers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
-    const { hostId, filter, page, limit, sorting } = req.body;
+    const { hostId, filter, page, limit, sorting, download } = req.body;
     try {
       const result = await customerService.getCustomers(
-        { hostId, filter, page, limit, sorting },
+        { hostId, filter, page, limit, sorting, download },
         { hostId: req.user!.hostId }
       );
       res.json({
         success: true,
         message: 'Customers retrieved successfully',
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async validateMobile(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
+
+      const parsed = customerMobileRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw createConfiguredError('VALIDATION_ERROR', parsed.error.issues[0]?.message);
+      }
+      if (String(parsed.data.hostId) !== String(req.user.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
+
+      const match = await customerService.findMobileMatch({
+        hostId: req.user.hostId,
+        mobile: parsed.data.mobile,
+        countryIsoCode: req.user.countryIsoCode,
+      });
+
+      if (match) {
+        const error = createConfiguredError('DUPLICATE_MOBILE_NUMBER');
+        res.status(error.statusCode).json({
+          success: false,
+          code: error.code,
+          message: error.message,
+          data: { exists: true, ...match },
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: 'Mobile number is available.',
+        data: { exists: false },
+      } as ApiResponse);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAllCustomers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError('ACCESS_DENIED', 'Unauthorized', 401, 'ACCESS_DENIED');
+      }
+
+      const parsed = customerNamesRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw createConfiguredError('VALIDATION_ERROR', parsed.error.issues[0]?.message);
+      }
+
+      const { hostId } = req.user;
+      if (parsed.data.hostId !== undefined && String(parsed.data.hostId) !== String(hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
+
+      const { page, limit, filters } = parsed.data;
+      const result = await customerService.getAllCustomers({ hostId, page, limit, filters });
+      res.json({
+        success: true,
+        message: 'Customer names retrieved successfully',
         data: result,
       } as ApiResponse);
     } catch (error) {
@@ -67,6 +209,7 @@ export class CustomerController {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,
@@ -88,6 +231,13 @@ export class CustomerController {
       assignedUserIds = [],
     } = req.body;
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
+      if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
       // Check duplicate customer by localId
       if (localId) {
         const existingCustomer = await customerService.getCustomerByLocalId(localId);
@@ -105,6 +255,7 @@ export class CustomerController {
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,
@@ -124,6 +275,7 @@ export class CustomerController {
         customerMedia,
         customerAttribute,
         assignedUserIds,
+        createdByUserId,
       });
       res.json({
         success: true,
@@ -142,6 +294,7 @@ export class CustomerController {
       customerCode,
       customerName,
       customerTypeId,
+      areaId,
       contactPerson,
       email,
       mobile,
@@ -163,12 +316,16 @@ export class CustomerController {
       assignedUserIds = [],
     } = req.body;
     try {
+      if (hostId != null && String(hostId) !== String(req.user!.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
       const result = await customerService.updateCustomer({
         hostId,
         customerId,
         customerCode,
         customerName,
         customerTypeId,
+        areaId,
         contactPerson,
         email,
         mobile,
@@ -308,6 +465,10 @@ export class CustomerController {
 
   async addCustomerType(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      const createdByUserId = Number(req.user?.id);
+      if (!Number.isSafeInteger(createdByUserId) || createdByUserId <= 0) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
       const { hostId, customerType } = req.body;
 
       if (!hostId || !customerType) {
@@ -321,6 +482,7 @@ export class CustomerController {
       const result = await customerService.addCustomerType({
         hostId,
         customerType,
+        createdByUserId,
       });
 
       res.json({
@@ -413,6 +575,51 @@ export class CustomerController {
         data: {},
       } as ApiResponse);
     } catch (error: any) {
+      next(error);
+    }
+  }
+
+  async updateBulkApprovalStatus(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      if (!req.user) {
+        throw createConfiguredError('AUTH_REQUIRED', 'Authentication required', 401, 'AUTH_REQUIRED');
+      }
+
+      const parsed = bulkApprovalRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw createConfiguredError('VALIDATION_ERROR', parsed.error.issues[0]?.message);
+      }
+
+      if (parsed.data.approvalStatus === 'REJECTED' && !parsed.data.approvalReason) {
+        throw createConfiguredError(
+          'VALIDATION_ERROR',
+          'approvalReason is required when rejecting customers.'
+        );
+      }
+
+      const hostId = Number(parsed.data.hostId);
+      if (hostId !== Number(req.user.hostId)) {
+        throw createConfiguredError('ACCESS_DENIED', 'Invalid host scope.', 403, 'ACCESS_DENIED');
+      }
+
+      const result = await customerService.updateBulkApprovalStatus({
+        hostId,
+        filter: parsed.data.filter,
+        approvalStatus: parsed.data.approvalStatus,
+        approvalReason: parsed.data.approvalReason,
+        approvalByUserId: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message: `${result.updatedCount} customer(s) approval status updated successfully`,
+        data: result,
+      } as ApiResponse);
+    } catch (error) {
       next(error);
     }
   }

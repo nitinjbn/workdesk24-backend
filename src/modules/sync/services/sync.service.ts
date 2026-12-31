@@ -17,6 +17,9 @@ import {
 } from '../repositories';
 import { type AppVersionCheckResult } from '../repositories/app-upgrade.repository';
 import type { ActivityLogInput } from '../repositories/activity-log.repository';
+import type { RevisedOrderInput } from '../types/revised-order.schema';
+import type Order from '../../../models/schemas/Order';
+import { createConfiguredError } from '../../../shared/utils/error.util';
 import { ActivityModule, ACTIVITY_DESCRIPTION_KEYS } from '../../../config/activityLog';
 import { User } from '../../../models';
 import { resolveVisitLocalIdForRecord } from '../../../shared/utils/visit-local-id-resolver';
@@ -40,6 +43,9 @@ import { getRedisConnectionStatus } from '../../../infrastructure/background-job
 import dashboardCacheInvalidationService, {
   type DashboardCacheInvalidationEvent,
 } from '../../dashboard/services/dashboard-cache-invalidation.service';
+import visitPlanService from '../../staff/services/visit-plan.service';
+import beatPlanService from '../../staff/services/beat-plan.service';
+import userDirectoryService from '../../auth/services/user-directory.service';
 
 import { Country, State, City } from 'country-state-city';
 
@@ -179,6 +185,58 @@ export class SyncService {
     }
 
     return Math.floor(parsedValue);
+  }
+
+  private async resolveCustomerId(
+    customerId: unknown,
+    hostId: unknown,
+    transaction: Transaction
+  ): Promise<number | undefined> {
+    if (customerId === undefined || customerId === null || customerId === '') {
+      return undefined;
+    }
+
+    if (typeof customerId === 'number') {
+      if (!Number.isSafeInteger(customerId) || customerId <= 0) {
+        throw new Error('customerId must be a positive integer or customer localId');
+      }
+      return customerId;
+    }
+
+    if (typeof customerId !== 'string') {
+      throw new Error('customerId must be a positive integer or customer localId');
+    }
+
+    const normalizedCustomerId = customerId.trim();
+    if (!normalizedCustomerId) {
+      return undefined;
+    }
+
+    if (/^\d+$/.test(normalizedCustomerId)) {
+      const numericCustomerId = Number(normalizedCustomerId);
+      if (!Number.isSafeInteger(numericCustomerId) || numericCustomerId <= 0) {
+        throw new Error('customerId must be a positive integer or customer localId');
+      }
+      return numericCustomerId;
+    }
+
+    const normalizedHostId = Number(hostId);
+    if (!Number.isSafeInteger(normalizedHostId) || normalizedHostId <= 0) {
+      throw new Error('A valid hostId is required to resolve customer localId');
+    }
+
+    const customer = await customerRepository.findByLocalId(
+      normalizedHostId,
+      normalizedCustomerId,
+      transaction
+    );
+    if (!customer) {
+      throw new Error(
+        `Customer localId "${normalizedCustomerId}" was not found for hostId ${normalizedHostId}`
+      );
+    }
+
+    return customer.id;
   }
 
   private async invalidateDashboardOverview(
@@ -414,11 +472,21 @@ export class SyncService {
 
     for (const record of records) {
       try {
-        const { localId, ...data } = record;
+        const localId = record.localId;
         const now = Math.floor(Date.now() / 1000);
         const syncResult = await repository
           .getSequelize()
           .transaction(async (transaction: Transaction): Promise<SyncTransactionResult> => {
+            const sourceRecord = { ...record };
+            const customerId = await this.resolveCustomerId(
+              sourceRecord.customerId,
+              sourceRecord.hostId,
+              transaction
+            );
+            if (customerId !== undefined) {
+              sourceRecord.customerId = customerId;
+            }
+            const { localId: _localId, ...data } = sourceRecord;
             const instance = localId
               ? await repository.findOne({ userId, localId }, transaction)
               : null;
@@ -440,7 +508,7 @@ export class SyncService {
               }
 
               const persistedRecord = updatedRecord.toJSON();
-              await afterPersist?.(persistedRecord, transaction, previousRecord, record);
+              await afterPersist?.(persistedRecord, transaction, previousRecord, sourceRecord);
               return { status: 'updated', serverId: instance.id, persistedRecord, previousRecord };
             }
 
@@ -454,7 +522,7 @@ export class SyncService {
               transaction
             );
             const persistedRecord = newRecord.toJSON();
-            await afterPersist?.(persistedRecord, transaction, undefined, record);
+            await afterPersist?.(persistedRecord, transaction, undefined, sourceRecord);
             return { status: 'created', serverId: newRecord.id, persistedRecord };
           });
 
@@ -717,13 +785,51 @@ export class SyncService {
   }
 
   async syncVisits(userId: number, records: SyncRecord[]): Promise<SyncResult> {
+    const authenticatedUser = await User.findOne({
+      where: { id: userId, isDeleted: 0 },
+      attributes: ['id', 'hostId'],
+    });
+    if (!authenticatedUser) {
+      throw new Error('Authenticated sync user was not found');
+    }
+    const hostId = Number(authenticatedUser.hostId);
+    if (!Number.isSafeInteger(hostId) || hostId <= 0) {
+      throw new Error('Authenticated sync user has no valid host');
+    }
+
     return this.syncData(
       visitRepository,
       userId,
-      records,
+      records.map((record) => {
+        const scopedRecord: SyncRecord = { ...record, hostId, userId };
+        if (scopedRecord.beatPlanId == null) delete scopedRecord.beatPlanId;
+        return scopedRecord;
+      }),
       async (visit, transaction, previousVisit, sourceVisit) => {
+        if (sourceVisit?.beatPlanId !== undefined) {
+          await beatPlanService.validateVisitBeatPlan(hostId, sourceVisit.beatPlanId, transaction);
+        }
+        const scopedVisit = { ...visit, hostId, userId };
+        const visitPlanLink = {
+          ...scopedVisit,
+          visitPlanId: sourceVisit?.visitPlanId,
+        };
         await this.syncVisitSummaryForVisit(visit, transaction);
         await this.syncDailySummaryForActivity(visit, 'checkInTime', transaction, previousVisit);
+        await visitPlanService.onExistingVisitCheckIn(
+          hostId,
+          visitPlanLink,
+          userId,
+          transaction
+        );
+        if (visit.checkOutTime) {
+          await visitPlanService.onExistingVisitCompletion(
+            hostId,
+            visitPlanLink,
+            userId,
+            transaction
+          );
+        }
         await this.logActivity(
           visit,
           (r) => ({
@@ -810,21 +916,42 @@ export class SyncService {
             const {
               visitLocalId,
               orderNumber: _ignoredClientOrderNumber,
+              isRevised: _ignoredIsRevised,
+              revisedOrderId: _ignoredRevisedOrderId,
               ...orderPayload
             } = orderData;
             const resolvedOrderData: SyncRecord = {
               ...orderPayload,
               visitId,
             };
-            const instance = localId
-              ? await orderRepository.findOne({ userId, localId } as any, transaction)
-              : null;
+            const hostId = this.toPositiveInteger(resolvedOrderData.hostId);
+            const instance =
+              localId && hostId !== null
+                ? await orderRepository.findForSync(hostId, userId, localId, transaction)
+                : null;
             const previousOrder = instance?.toJSON();
+            if (instance?.isRevised === 1) {
+              // An offline replay should resolve to the current revision, not overwrite it.
+              return {
+                status: 'updated' as const,
+                serverId: instance.id,
+                persistedRecord: instance.toJSON(),
+                previousRecord: previousOrder,
+              };
+            }
+            const customerId = await this.resolveCustomerId(
+              resolvedOrderData.customerId,
+              resolvedOrderData.hostId,
+              transaction
+            );
+            if (customerId !== undefined) {
+              resolvedOrderData.customerId = customerId;
+            }
+
             // The order number is always generated server-side; any value sent
             // by the app is ignored. Existing orders keep their number.
             let orderNumber = instance?.orderNumber;
             if (!orderNumber) {
-              const hostId = this.toPositiveInteger(resolvedOrderData.hostId);
               if (hostId === null) {
                 throw new Error('hostId is required to generate the order number');
               }
@@ -857,14 +984,16 @@ export class SyncService {
             }
 
             if (orderProducts) {
+              const resolvedOrderProducts: SyncRecord[] = orderProducts.map((product) => ({
+                ...product,
+                visitId,
+                customerId: resolvedOrderData.customerId,
+              }));
+
               await orderProductRepository.replaceForOrder(
                 order.id,
                 userId,
-                orderProducts.map((product) => ({
-                  ...product,
-                  visitId,
-                  customerId: product.customerId ?? resolvedOrderData.customerId,
-                })),
+                resolvedOrderProducts,
                 now,
                 transaction
               );
@@ -937,6 +1066,119 @@ export class SyncService {
     }
 
     return results;
+  }
+
+  async reviseOrder(authenticatedHostId: number, input: RevisedOrderInput) {
+    const {
+      orderId,
+      hostId,
+      visitId,
+      customerId,
+      orderProducts,
+      isDeleted: _isDeleted,
+      ...details
+    } = input;
+    if (hostId !== authenticatedHostId) {
+      throw createConfiguredError(
+        'ORDER_HOST_MISMATCH',
+        'hostId must match the authenticated host',
+        403,
+        'ORDER_HOST_MISMATCH'
+      );
+    }
+
+    const result = await orderRepository.getSequelize().transaction(async (transaction) => {
+      const order = await orderRepository.findForUpdate(orderId, hostId, transaction);
+      if (!order) {
+        throw createConfiguredError('ORDER_NOT_FOUND', 'Order not found', 404, 'ORDER_NOT_FOUND');
+      }
+
+      if (
+        (visitId !== undefined && String(visitId) !== String(order.visitId)) ||
+        (customerId !== undefined && String(customerId) !== String(order.customerId))
+      ) {
+        throw createConfiguredError(
+          'IMMUTABLE_ORDER_LINKS',
+          'visitId and customerId cannot be changed'
+        );
+      }
+
+      const previousOrder = order.toJSON();
+      const now = Math.floor(Date.now() / 1000);
+      const lines = await this.resolveRevisedOrderProducts(order, orderProducts, transaction);
+      const revisedOrder = await orderRepository.createRevision(order, details, now, transaction);
+      const products = await orderProductRepository.createRevisedProducts(
+        revisedOrder,
+        lines,
+        now,
+        transaction
+      );
+      await orderRepository.markReplaced(order, revisedOrder.id, now, transaction);
+
+      const data = revisedOrder.toJSON();
+      await this.syncVisitSummaryForActivity(data, transaction, previousOrder);
+      await this.syncDailySummaryForActivity(data, 'orderTime', transaction, previousOrder);
+
+      return { data, previousOrder, products: products.map((product) => product.toJSON()) };
+    });
+
+    await this.invalidateDashboardOverview(
+      'order.changed',
+      result.data,
+      result.previousOrder,
+      'orderTime'
+    );
+    return {
+      ...result.data,
+      orderId: result.data.id,
+      previousOrderId: result.previousOrder.id,
+      orderProducts: result.products,
+    };
+  }
+
+  private async resolveRevisedOrderProducts(
+    order: Order,
+    orderProducts: RevisedOrderInput['orderProducts'],
+    transaction: Transaction
+  ) {
+    const activeProducts = await orderProductRepository.findForOrderUpdate(order, transaction);
+    if (orderProducts === undefined) {
+      return activeProducts.map((existing) => ({ existing }));
+    }
+
+    const availableLines = new Map(activeProducts.map((line) => [String(line.id), line]));
+    const changedProductIds = new Set<number>();
+    const lines = orderProducts.map((input) => {
+      const key = String(input.id);
+      const existing = availableLines.get(key);
+      if (input.id !== undefined && !availableLines.delete(key)) {
+        throw createConfiguredError(
+          'INVALID_ORDER_PRODUCT_ID',
+          'Each line id must be unique and belong to an active product line on this order'
+        );
+      }
+
+      if (input.productId != null && String(input.productId) !== String(existing?.productId)) {
+        changedProductIds.add(input.productId);
+      }
+      return { input, existing };
+    });
+
+    if (changedProductIds.size) {
+      const activeIds = await productRepository.findActiveIds(
+        order.hostId,
+        [...changedProductIds],
+        transaction
+      );
+      if ([...changedProductIds].some((id) => !activeIds.has(String(id)))) {
+        throw createConfiguredError(
+          'INVALID_ORDER_PRODUCT',
+          'productId must reference a product in this host'
+        );
+      }
+    }
+
+    return lines;
   }
 
   private async generateNextOrderNumber(hostId: number, transaction: Transaction): Promise<string> {
@@ -1356,7 +1598,7 @@ export class SyncService {
       .unix();
     const dateRange = { [Op.gte]: reportDate, [Op.lt]: nextReportDate };
     const where = { hostId, userId };
-    const [visits, orders, payments, feedbacks, images] = await Promise.all([
+    const [visits, orders, payments, feedbacks, images, totalCustomersCreated] = await Promise.all([
       visitRepository.findAll({ where: { ...where, checkInTime: dateRange } as any, transaction }),
       orderRepository.findAll({ where: { ...where, orderTime: dateRange } as any, transaction }),
       paymentRepository.findAll({
@@ -1368,6 +1610,7 @@ export class SyncService {
         transaction,
       }),
       imageRepository.findAll({ where: { ...where, capturedAt: dateRange } as any, transaction }),
+      customerRepository.countCreatedByUser(hostId, userId, reportDate, nextReportDate, transaction),
     ]);
     const orderIds = orders.map((order) => order.id);
     const orderProducts = orderIds.length
@@ -1394,6 +1637,7 @@ export class SyncService {
         paymentAmount: total(payments, 'amount'),
         totalFeedbacks: feedbacks.length,
         totalImages: images.length,
+        totalCustomersCreated,
       } as any,
       transaction
     );
@@ -1490,7 +1734,7 @@ export class SyncService {
   }
 
   async getUsers(hostId: number) {
-    return { users: await userRepository.getUsers({ hostId }) };
+    return { users: await userDirectoryService.getFieldUsers(hostId, { allowedUserIds: null }) };
   }
 
   async getProducts(payload: { userId: number; hostId: number }): Promise<any> {
@@ -1644,6 +1888,7 @@ export class SyncService {
       isChargingOnDayover: attendance.isChargingOnDayover,
       dayoverLocationSpeed: attendance.dayoverLocationSpeed,
       dayoverOdometerReading: attendance.dayoverOdometerReading,
+      dayoverOdometerImage: attendance.dayoverOdometerImage,
       isChargingOnAttendance: attendance.isChargingOnAttendance,
       attendanceLocationSpeed: attendance.attendanceLocationSpeed,
       dayoverLocationAccuracy: attendance.dayoverLocationAccuracy,
@@ -1654,6 +1899,7 @@ export class SyncService {
       attendanceLocationAccuracy: attendance.attendanceLocationAccuracy,
       attendanceLocationAltitude: attendance.attendanceLocationAltitude,
       attendanceLocationProvider: attendance.attendanceLocationProvider,
+      attendanceOdometerImage: attendance.attendanceOdometerImage,
       attendanceBatteryPercentage: attendance.attendanceBatteryPercentage,
     };
   }

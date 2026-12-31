@@ -23,6 +23,11 @@ import { deleteMediaFromStorage } from '../../../shared/utils/media-storage.util
 
 type ProductInstance = typeof Product.prototype;
 
+const normalizeOptionalPrice = (
+  value: string | number | null | undefined
+): string | number | null | undefined =>
+  typeof value === 'string' && value.trim() === '' ? null : value;
+
 export class ProductService {
   async getCategories(
     payload: {
@@ -315,13 +320,15 @@ export class ProductService {
       sku: otherPayload.sku,
       barcode: otherPayload.barcode,
       hsnCode: otherPayload.hsnCode,
-      purchasePrice: otherPayload.purchasePrice,
+      purchasePrice: normalizeOptionalPrice(otherPayload.purchasePrice),
       sellingPrice: otherPayload.sellingPrice,
+      lastSellingPrice: normalizeOptionalPrice(otherPayload.lastSellingPrice),
       mrp: otherPayload.mrp,
       taxPercentage: otherPayload.taxPercentage || 0,
       remarks: otherPayload.remarks,
       isEnabled: otherPayload.isEnabled,
       createdAt: currentUnixTime,
+      createdByUserId: otherPayload.createdByUserId,
     });
 
     if (createProductResult?.id) {
@@ -389,8 +396,9 @@ export class ProductService {
         sku: otherPayload.sku,
         barcode: otherPayload.barcode,
         hsnCode: otherPayload.hsnCode,
-        purchasePrice: otherPayload.purchasePrice,
+        purchasePrice: normalizeOptionalPrice(otherPayload.purchasePrice),
         sellingPrice: otherPayload.sellingPrice,
+        lastSellingPrice: normalizeOptionalPrice(otherPayload.lastSellingPrice),
         mrp: otherPayload.mrp,
         taxPercentage: otherPayload.taxPercentage || 0,
         isEnabled:
@@ -648,8 +656,8 @@ export class ProductService {
     return true;
   }
 
-  async createCategory(payload: { hostId: number; categoryName: string }): Promise<any> {
-    const { hostId, categoryName } = payload;
+  async createCategory(payload: { hostId: number; categoryName: string; createdByUserId: number }): Promise<any> {
+    const { hostId, categoryName, createdByUserId } = payload;
 
     // Check if the category already exists
     const existingCategory = await productRepository.getCategories({
@@ -666,6 +674,7 @@ export class ProductService {
       hostId,
       categoryName,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     if (!createResult) {
       throw createConfiguredError('CREATE_FAILED', 'Failed to create category.');
@@ -717,8 +726,8 @@ export class ProductService {
     return deleteResult;
   }
 
-  async createBrand(payload: { hostId: number; brandName: string }): Promise<any> {
-    const { hostId, brandName } = payload;
+  async createBrand(payload: { hostId: number; brandName: string; createdByUserId: number }): Promise<any> {
+    const { hostId, brandName, createdByUserId } = payload;
 
     // Check if the brand already exists
     const existingBrand = await productRepository.getBrands({
@@ -735,6 +744,7 @@ export class ProductService {
       hostId,
       brandName,
       createdAt: DateTimeFormatUtil.getCurrentUnixTime(),
+      createdByUserId,
     });
     if (!createResult) {
       throw createConfiguredError('CREATE_FAILED', 'Failed to create brand.');

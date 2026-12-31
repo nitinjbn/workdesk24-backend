@@ -36,6 +36,37 @@ All sync endpoints require JWT authentication via Bearer token and use POST meth
 
 ### Individual Sync Endpoints
 
+#### Get Customers
+**POST** `/api/v1/app/sync/getCustomers`
+
+Each customer includes numeric `areaId` and `areaName`. Both are null when no
+area is assigned; `areaName` is null if the assigned area cannot be found in
+the requested host. `otherAreaName` is a separate nullable free-text value.
+Each customer also includes nullable `distanceMeters`.
+
+#### Create Customer
+**POST** `/api/v1/app/sync/createCustomer`
+
+String `mobile` values longer than 20 characters are saved as their first
+20 characters, including whitespace and line breaks.
+
+For a non-empty `localId`, retrying an existing non-deleted customer in the
+authenticated host returns the original `customerId` with the normal success
+response after the insert encounters a unique-key conflict. The customer lookup
+is only performed after such a conflict. A retry does not update the customer or recreate media, attributes, or
+assignments. Existing customers created before this change are not repaired by a
+retry. New customer records and related writes are committed together.
+Deploy the customer host/localId unique-index migration before enabling retries;
+it fails if existing duplicate non-null localIds in a host need resolution.
+
+The optional `otherAreaName` is a string of 1–150 characters after trimming, or
+null. It is saved on the customer and may be supplied alongside `areaId`; it
+does not create an area or change the assigned `areaId`. The response remains
+`{ "success": true, "message": "Customer created successfully", "data": { "customerId": 4 } }`.
+The optional `distanceMeters` is a whole number from 0 to 999999 or null, stored
+on the customer; omitting it stores null. Run the customer other-area-name and
+distance migrations before deploying this change.
+
 #### 1. Sync Attendance
 **POST** `/api/v1/app/sync/attendance`
 

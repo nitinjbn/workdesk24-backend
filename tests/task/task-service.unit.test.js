@@ -367,16 +367,19 @@ test('task creation writes PENDING task and initial assignment log', async () =>
 
 test('task creation triggers one notification after commit', async () => {
   let committedWhenNotified = false;
+  let actorUserId;
   const notifications = {
-    async notifyTaskCreated(task) {
+    async notifyTaskCreated(task, actorId) {
       assert.equal(task.id, 101);
       committedWhenNotified = transaction.committed;
+      actorUserId = actorId;
     },
     async notifyTaskReassigned() {},
   };
   const { service, transaction } = makeHarness(notifications);
   await service.createTask({ ...taskAdmin, title: 'Proposal', assignedToUserId: 22 });
   assert.equal(committedWhenNotified, true);
+  assert.equal(actorUserId, taskAdmin.userId);
 });
 
 test('task creation rolls back when initial log insertion fails', async () => {
@@ -646,6 +649,7 @@ test('assignment notification is triggered after commit with trusted previous an
   assert.equal(notificationArgs[0].assignedToUserId, 22);
   assert.equal(notificationArgs[1], 21);
   assert.equal(notificationArgs[2], 22);
+  assert.equal(notificationArgs[3], admin.userId);
 });
 
 test('unchanged assignment does not trigger a notification', async () => {
@@ -842,6 +846,7 @@ test('app users can create tasks and update or reassign only their assigned task
 
 test('combined task creation HTTP contract and standalone API compatibility', async (context) => {
   const cookieParser = require('cookie-parser');
+  const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
   const { requireAdminRole } = require('../../src/shared/middleware/auth.middleware');
   const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
   const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
@@ -865,7 +870,7 @@ test('combined task creation HTTP contract and standalone API compatibility', as
   app.use(express.json());
   app.use(cookieParser());
   app.use(serializer);
-  app.use('/api/v1/admin/tasks', authMiddleware, requireAdminRole, requireAdminCsrfToken, adminTaskRoutes);
+  app.use('/api/v1/admin/tasks', authMiddleware, requireAdminRole, requireAdminCsrfToken, loadAdminAccessContext, adminTaskRoutes);
   app.use(errorHandler);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -892,7 +897,7 @@ test('combined task creation HTTP contract and standalone API compatibility', as
       title: 'Proposal', assignedToUserId: '22', customerId: '31', visitId: '41',
       taskCategoryId: '1',
       dueAt: '1791853200', priority: 'HIGH', remarks: 'Evidence',
-      hostId: '999', userId: '999', isAdmin: 'false', taskId: '999', taskCommentId: '888',
+      hostId: '999', userId: '999', createdByUserId: '999', isAdmin: 'false', taskId: '999', taskCommentId: '888',
     })) body.set(key, value);
     for (let index = 0; index < files; index += 1) {
       body.append(field, new Blob([size === 8 ? Buffer.from('%PDF-1.7') : Buffer.alloc(size)], { type: 'application/pdf' }), 'proof.pdf');
@@ -985,8 +990,9 @@ test('combined task creation HTTP contract and standalone API compatibility', as
   assert.equal(standaloneComment.body.success, true);
   assert.deepEqual(Object.keys(standaloneComment.body.data), ['comment']);
 
-  const standaloneTask = await send({ title: 'Standalone', assignedToUserId: 22, taskCategoryId: 1 }, { endpoint: 'createTask', json: true });
+  const standaloneTask = await send({ title: 'Standalone', assignedToUserId: 22, taskCategoryId: 1, createdByUserId: 999 }, { endpoint: 'createTask', json: true });
   assert.equal(standaloneTask.body.success, true);
+  assert.equal(standaloneTask.body.data.task.createdByUserId, 9);
   assert.deepEqual(Object.keys(standaloneTask.body.data), ['task']);
   const attachmentForm = new FormData();
   attachmentForm.set('taskId', '101');

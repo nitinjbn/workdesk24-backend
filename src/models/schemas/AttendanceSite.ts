@@ -1,7 +1,7 @@
 import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 import { AttendanceSiteAttributes } from '../../types';
 
-interface AttendanceSiteCreationAttributes extends Optional<
+type AttendanceSiteCreationAttributes = Omit<Optional<
   AttendanceSiteAttributes,
   | 'id'
   | 'hostId'
@@ -10,8 +10,9 @@ interface AttendanceSiteCreationAttributes extends Optional<
   | 'longitude'
   | 'radiusMeters'
   | 'createdAt'
+  | 'createdByUserId'
   | 'updatedAt'
-> {}
+>, 'isEnabled'> & { isEnabled: number | boolean };
 
 class AttendanceSite
   extends Model<AttendanceSiteAttributes, AttendanceSiteCreationAttributes>
@@ -25,6 +26,7 @@ class AttendanceSite
   public radiusMeters?: number;
   public isEnabled: number;
   public createdAt: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number;
   public deletedAt?: number | null;
   public isDeleted: number;
@@ -77,6 +79,10 @@ export function initAttendanceSite(sequelize: Sequelize): typeof AttendanceSite 
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

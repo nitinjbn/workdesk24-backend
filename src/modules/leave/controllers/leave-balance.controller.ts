@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { AuthRequest } from '../../../shared/types/auth.types';
 import { ApiResponse } from '../../../shared/types/base.types';
 import leaveBalanceService from '../services/leave-balance.service';
+import { assertUserInAccessScope, resolveUserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class LeaveBalanceController {
   async getEmployeeLeaveBalances(
@@ -21,6 +22,7 @@ export class LeaveBalanceController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await leaveBalanceService.getEmployeeLeaveBalances({
         hostId,
         userId,
@@ -58,6 +60,7 @@ export class LeaveBalanceController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await leaveBalanceService.getEmployeeBalanceForLeaveYear({
         hostId,
         userId,
@@ -91,6 +94,7 @@ export class LeaveBalanceController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await leaveBalanceService.getBalanceByLeaveType({
         hostId,
         userId,
@@ -125,6 +129,7 @@ export class LeaveBalanceController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await leaveBalanceService.getBalanceTransactionHistory({
         hostId,
         userId,
@@ -163,6 +168,7 @@ export class LeaveBalanceController {
         return;
       }
 
+      assertUserInAccessScope(resolveUserAccessScope(req.context), userId);
       const result = await leaveBalanceService.manualBalanceAdjustment({
         hostId,
         userId,

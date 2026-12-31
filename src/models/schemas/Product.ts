@@ -1,9 +1,34 @@
 import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 import { ProductAttributes } from '../../types';
 
-interface ProductCreationAttributes extends Optional<ProductAttributes, 'id' | 'productCode' | 'shortName' | 'remarks' | 'categoryId' | 'brandId' | 'uomId' | 'sku' | 'barcode' | 'hsnCode' | 'purchasePrice' | 'sellingPrice' | 'mrp' | 'taxPercentage' | 'isEnabled' | 'isDeleted' | 'createdAt' | 'updatedAt' | 'deletedAt'> {}
+interface ProductCreationAttributes extends Optional<
+  ProductAttributes,
+  | 'id'
+  | 'productCode'
+  | 'shortName'
+  | 'remarks'
+  | 'categoryId'
+  | 'brandId'
+  | 'uomId'
+  | 'sku'
+  | 'barcode'
+  | 'hsnCode'
+  | 'purchasePrice'
+  | 'sellingPrice'
+  | 'lastSellingPrice'
+  | 'mrp'
+  | 'taxPercentage'
+  | 'isEnabled'
+  | 'isDeleted'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+> {}
 
-class Product extends Model<ProductAttributes, ProductCreationAttributes> implements ProductAttributes {
+class Product
+  extends Model<ProductAttributes, ProductCreationAttributes>
+  implements ProductAttributes
+{
   public id!: number;
   public hostId!: number;
   public productCode?: string;
@@ -16,13 +41,15 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   public sku?: string;
   public barcode?: string;
   public hsnCode?: string;
-  public purchasePrice?: number;
+  public purchasePrice?: number | null;
   public sellingPrice?: number;
+  public lastSellingPrice?: number | null;
   public mrp?: number;
   public taxPercentage?: number;
   public isEnabled?: number;
   public isDeleted?: number;
   public createdAt?: number;
+  public createdByUserId?: number | null;
   public updatedAt?: number;
   public deletedAt?: number | null;
 
@@ -50,12 +77,12 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
     Product.hasMany(models.ProductMedia, {
       foreignKey: 'productId',
       as: 'productMedia',
-    })
+    });
 
     Product.hasMany(models.ProductAttribute, {
       foreignKey: 'productId',
       as: 'productAttribute',
-    })
+    });
   }
 }
 
@@ -119,6 +146,10 @@ export function initProduct(sequelize: Sequelize): typeof Product {
         type: DataTypes.DECIMAL(12, 2),
         allowNull: true,
       },
+      lastSellingPrice: {
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: true,
+      },
       mrp: {
         type: DataTypes.DECIMAL(12, 2),
         allowNull: true,
@@ -140,6 +171,10 @@ export function initProduct(sequelize: Sequelize): typeof Product {
       createdAt: {
         type: DataTypes.BIGINT,
         allowNull: false,
+      },
+      createdByUserId: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
       },
       updatedAt: {
         type: DataTypes.BIGINT,

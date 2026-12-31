@@ -5,6 +5,7 @@ import reportService from '../../reporting/services/report.service';
 import { cache, buildTenantCacheKey, type CacheServiceContract } from '../../../shared/cache';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import dashboardOverviewRepository, {
   DashboardOverviewRepository,
 } from '../repositories/dashboard-overview.repository';
@@ -51,7 +52,10 @@ interface DashboardPerformanceReader {
 }
 
 interface DashboardReportReader {
-  getAllActivitiesReport(payload: Record<string, unknown>): Promise<{ activities: unknown[] }>;
+  getAllActivitiesReport(
+    payload: Record<string, unknown>,
+    scope: { hostId: number; userAccess: UserAccessScope }
+  ): Promise<{ activities: unknown[] }>;
 }
 
 interface DashboardVersionReader {
@@ -238,7 +242,8 @@ export class DashboardService {
     const inputFilters = this.normalizeFilters(context.request.filter);
     const scopedEmployeeIds = await this.repository.resolveScopedEmployeeIds(
       context.hostId,
-      inputFilters
+      inputFilters,
+      context.userAccess
     );
     const filters: DashboardResolvedFilters = {
       ...inputFilters,
@@ -317,20 +322,23 @@ export class DashboardService {
       };
     }
 
-    const result = await this.reportingService.getAllActivitiesReport({
-      hostId,
-      page: 1,
-      limit: resolved.activityLimit,
-      filter: {
-        activityTime: {
-          from: resolved.range.startUnix,
-          to: resolved.range.endUnix,
+    const result = await this.reportingService.getAllActivitiesReport(
+      {
+        hostId,
+        page: 1,
+        limit: resolved.activityLimit,
+        filter: {
+          activityTime: {
+            from: resolved.range.startUnix,
+            to: resolved.range.endUnix,
+          },
+          ...(resolved.filters.employeeIds?.length === 1
+            ? { userId: resolved.filters.employeeIds[0] }
+            : {}),
         },
-        ...(resolved.filters.employeeIds?.length === 1
-          ? { userId: resolved.filters.employeeIds[0] }
-          : {}),
       },
-    });
+      { hostId, userAccess: { allowedUserIds: resolved.filters.employeeIds ?? null } }
+    );
 
     return {
       items: result.activities,
@@ -532,7 +540,7 @@ export class DashboardService {
     cacheVersion: number
   ): string {
     return buildTenantCacheKey({
-      version: 'v1',
+      version: 'v2',
       module: 'dashboard',
       resource: 'overview',
       hostId,
@@ -581,7 +589,7 @@ export class DashboardService {
   }
 
   private formatKeyList(values?: number[]): string {
-    return values?.length ? values.join('.') : 'all';
+    return values === undefined ? 'all' : values.length ? values.join('.') : 'none';
   }
 
   private withCacheMetadata(

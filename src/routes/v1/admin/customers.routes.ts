@@ -19,6 +19,11 @@ router.post(
   customerController.getCustomerTypes.bind(customerController)
 );
 router.post('/customers/getCustomers', customerController.getCustomers.bind(customerController));
+router.post('/customers/validateMobile', customerController.validateMobile.bind(customerController));
+router.post(
+  '/customers/getAllCustomers',
+  customerController.getAllCustomers.bind(customerController)
+);
 router.post(
   '/customers/getCustomerDetails',
   customerController.getCustomerDetails.bind(customerController)
@@ -45,6 +50,10 @@ router.post(
 router.post(
   '/customers/updateApprovalStatus',
   customerController.updateApprovalStatus.bind(customerController)
+);
+router.post(
+  '/customers/updateBulkApprovalStatus',
+  customerController.updateBulkApprovalStatus.bind(customerController)
 );
 
 export default router;

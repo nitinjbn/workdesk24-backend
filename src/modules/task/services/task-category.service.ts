@@ -1,9 +1,10 @@
 import { Transaction, UniqueConstraintError } from 'sequelize';
 import { sequelize, TaskCategory } from '../../../models';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import type { UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import categoryRepository, { TaskCategoryRepository } from '../repositories/task-category.repository';
 
-interface CategoryScope { hostId: number; isAdmin: boolean }
+interface CategoryScope { hostId: number; isAdmin: boolean; userAccess?: UserAccessScope }
 interface CategoryFields {
   name?: unknown; description?: unknown; taskNumberPrefix?: unknown;
   nextTaskNumber?: unknown; isEnabled?: unknown;
@@ -142,6 +143,7 @@ export class TaskCategoryService {
     }
     const result = await this.repository.list({
       hostId: payload.hostId,
+      ...(payload.userAccess ? { userAccess: payload.userAccess } : {}),
       ...(paginated ? { page, limit } : {}),
       search: typeof payload.search === 'string' ? payload.search.trim() : undefined,
       isEnabled: payload.isEnabled === undefined ? undefined : this.enabled(payload.isEnabled),
@@ -155,15 +157,18 @@ export class TaskCategoryService {
     };
   }
 
-  async create(payload: CategoryScope & CategoryFields) {
+  async create(payload: CategoryScope & CategoryFields & { createdByUserId: number }) {
     this.requireScope(payload);
+    if (!Number.isSafeInteger(payload.createdByUserId) || payload.createdByUserId <= 0) {
+      throw categoryError('AUTH_REQUIRED', 'Valid authenticated user is required', 401);
+    }
     const data = this.fields(payload, true);
     try {
       const category = await this.repository.create({
         hostId: payload.hostId, name: data.name!, taskNumberPrefix: data.taskNumberPrefix!,
         description: data.description ?? null, nextTaskNumber: 1,
         isEnabled: payload.isEnabled === undefined ? 1 : this.enabled(payload.isEnabled),
-        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000),
+        isDeleted: 0, createdAt: Math.floor(Date.now() / 1000), createdByUserId: payload.createdByUserId,
       });
       return { category: categoryData(category) };
     } catch (error) {
@@ -173,7 +178,7 @@ export class TaskCategoryService {
 
   async detail(payload: CategoryScope & { taskCategoryId: unknown }) {
     this.requireScope(payload);
-    const category = await this.repository.detail(payload.hostId, taskCategoryId(payload.taskCategoryId));
+    const category = await this.repository.detail(payload.hostId, taskCategoryId(payload.taskCategoryId), payload.userAccess);
     if (!category) throw categoryError('TASK_CATEGORY_NOT_FOUND', 'Task category not found', 404);
     return { category: categoryData(category) };
   }

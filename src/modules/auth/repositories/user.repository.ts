@@ -2,13 +2,98 @@ import { BaseRepository } from '../../../shared/repositories/base.repository';
 import User from '../../../models/schemas/User';
 import UserDevice from '../../../models/schemas/UserDevices';
 import { Op, Transaction, WhereOptions } from 'sequelize';
-import { UserOTP, UserAttendanceSite, AttendanceSite } from '../../../models';
+import { UserOTP, UserAttendanceSite, AttendanceSite, Team } from '../../../models';
 import { DateTimeFormatUtil } from '../../../shared/utils/date-time-format.util';
 import UserOTPDeliveries from '../../../models/schemas/UserOTPDeliveries';
+import { applyUserAccessScope, UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 
 export class UserRepository extends BaseRepository<typeof User.prototype> {
   constructor() {
     super(User as any);
+  }
+
+  async findDirectReportIds(
+    hostId: number,
+    reportingManagerId: number | number[]
+  ): Promise<number[]> {
+    const users = await User.findAll({
+      attributes: ['id'],
+      where: {
+        hostId,
+        reportingManagerId: Array.isArray(reportingManagerId)
+          ? { [Op.in]: reportingManagerId }
+          : reportingManagerId,
+        isDeleted: 0,
+      },
+    });
+
+    return users.map((user) => {
+      const id = Number(user.id);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new Error('Direct report has an invalid user ID');
+      }
+      return id;
+    });
+  }
+
+  async getFieldUsers(
+    hostId: number,
+    userAccess: UserAccessScope,
+    excludedUserIds: number[] = [],
+    reportingManagerId?: number | null,
+    teamLeaderFilter?: { exceptUserId?: number }
+  ): Promise<Array<{ userId: number; name: string }>> {
+    const excludedIds = new Set(excludedUserIds);
+    if (excludedIds.size) {
+      const excludedUsers = await User.findAll({
+        attributes: ['reportingManagerId'],
+        where: {
+          hostId,
+          id: { [Op.in]: [...excludedIds] },
+          isDeleted: 0,
+        },
+        raw: true,
+      });
+      for (const excludedUser of excludedUsers as Array<{ reportingManagerId?: number | null }>) {
+        const teamLeaderId = Number(excludedUser.reportingManagerId);
+        if (Number.isSafeInteger(teamLeaderId) && teamLeaderId > 0) {
+          excludedIds.add(teamLeaderId);
+        }
+      }
+    }
+    if (teamLeaderFilter) {
+      const teams = await Team.findAll({
+        attributes: ['teamLeaderId'],
+        where: { hostId, isDeleted: 0, teamLeaderId: { [Op.ne]: null } },
+        raw: true,
+      });
+      for (const team of teams) {
+        const id = Number(team.teamLeaderId);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          throw new Error('Team has an invalid leader ID');
+        }
+        if (id !== teamLeaderFilter.exceptUserId) excludedIds.add(id);
+      }
+    }
+    const includeSelectedLeader = teamLeaderFilter?.exceptUserId !== undefined &&
+      reportingManagerId === teamLeaderFilter.exceptUserId;
+    const where = {
+      hostId, isDeleted: 0, isFieldAppUser: 1,
+      ...(excludedIds.size ? { id: { [Op.notIn]: [...excludedIds] } } : {}),
+      ...(includeSelectedLeader
+        ? { [Op.or]: [{ reportingManagerId }, { id: teamLeaderFilter.exceptUserId }] }
+        : reportingManagerId !== undefined ? { reportingManagerId } : {}),
+    };
+    const users = await User.findAll({
+      attributes: ['id', 'name'],
+      where: applyUserAccessScope(where, userAccess, 'id'),
+      order: [
+        ['name', 'ASC'],
+        ['id', 'ASC'],
+      ],
+    });
+
+    return users.map((user) => ({ userId: user.id, name: user.name }));
   }
 
   async create(data: Partial<typeof User.prototype>): Promise<typeof User.prototype> {
@@ -295,12 +380,8 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
     isActive?: number;
     sessionId?: string;
     createdAt?: number;
-  }): Promise<UserDevice> {
+  }, transaction?: Transaction): Promise<UserDevice> {
     const { hostId, userId, deviceId, ...deviceData } = payload;
-
-    if (!deviceData.createdAt) {
-      deviceData.createdAt = DateTimeFormatUtil.getCurrentUnixTime();
-    }
 
     // Try to find existing device record
     const existingDevice = await UserDevice.findOne({
@@ -309,11 +390,12 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
         userId,
         deviceId,
       },
+      transaction,
     });
 
     if (existingDevice) {
       // Update existing record
-      await existingDevice.update(deviceData);
+      await existingDevice.update(deviceData, { transaction });
       return existingDevice;
     } else {
       // Create new record
@@ -322,7 +404,8 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
         userId,
         deviceId,
         ...deviceData,
-      });
+        createdAt: deviceData.createdAt || DateTimeFormatUtil.getCurrentUnixTime(),
+      }, { transaction });
     }
   }
 
@@ -336,6 +419,26 @@ export class UserRepository extends BaseRepository<typeof User.prototype> {
       },
       order: [['id', 'ASC']],
       logging: console.log,
+    });
+  }
+
+  async findActiveDevicesByUsers(hostId: number, userIds: number[]): Promise<UserDevice[]> {
+    return UserDevice.findAll({
+      attributes: ['userId', 'deviceId', 'fcmToken'],
+      where: {
+        hostId,
+        userId: { [Op.in]: userIds },
+        isActive: 1,
+        fcmToken: { [Op.ne]: null },
+      },
+      include: [{
+        model: User,
+        as: 'user',
+        attributes: [],
+        where: { hostId, isDeleted: 0 },
+        required: true,
+      }],
+      logging: false,
     });
   }
 

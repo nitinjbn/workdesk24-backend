@@ -33,9 +33,65 @@ import {
   formatDateTimeFieldsBySettings,
 } from '../../../shared/utils/date-time-format.util';
 import { formatStorageFieldsByConfig } from '../../../shared/utils/storage-format.util';
-import { getHostDateTimeSettings } from '../../../shared/utils/host-settings.util';
+import {
+  getHostDateTimeSettings,
+  getAppHostSettings,
+  HostSettingsMap,
+} from '../../../shared/utils/host-settings.util';
 import hostService from '../../master/services/host.service';
 import { JwtPayload } from '../../../shared/types/auth.types';
+import { hasAdminPortalAccess } from '../../../shared/utils/admin-portal-access.util';
+import { z } from 'zod';
+import { logger } from '../../../config/database';
+
+const refreshDeviceDetailsSchema = z.object({
+  deviceId: z.string().min(1).max(255).optional(),
+  deviceName: z.string().max(100).optional(),
+  deviceModel: z.string().max(100).optional(),
+  manufacturer: z.string().max(100).optional(),
+  brand: z.string().max(100).optional(),
+  device: z.string().max(100).optional(),
+  product: z.string().max(100).optional(),
+  hardware: z.string().max(255).nullable().optional(),
+  osVersion: z.string().max(50).optional(),
+  sdkInt: z.number().int().min(0).max(32767).optional(),
+  appVersion: z.string().max(20).nullable().optional(),
+  storageTotalBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  storageAvailableBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  storageUsedBytes: z.number().int().safe().nonnegative().nullable().optional(),
+  fcmToken: z.string().max(255).nullable().optional(),
+});
+
+type RefreshDeviceDetails = z.infer<typeof refreshDeviceDetailsSchema>;
+
+function parseRefreshDeviceDetails(value: unknown): RefreshDeviceDetails | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    logger.warn('Ignoring invalid refresh device details');
+    return undefined;
+  }
+
+  const input = value as Record<string, unknown>;
+  const validFields: Record<string, unknown> = {};
+  const invalidFields: string[] = [];
+  for (const [field, schema] of Object.entries(refreshDeviceDetailsSchema.shape)) {
+    if (!Object.prototype.hasOwnProperty.call(input, field)) continue;
+    const result = schema.safeParse(input[field]);
+    if (result.success) validFields[field] = result.data;
+    else invalidFields.push(field);
+  }
+  if (invalidFields.length) {
+    logger.warn('Ignoring invalid refresh device detail fields', { fields: invalidFields });
+  }
+  if (invalidFields.includes('deviceId')) return undefined;
+
+  const result = refreshDeviceDetailsSchema.safeParse(validFields);
+  if (!result.success) {
+    logger.warn('Ignoring invalid refresh device details');
+    return undefined;
+  }
+  return result.data;
+}
 
 interface RegisterDto {
   hostId?: number;
@@ -98,6 +154,7 @@ interface VerifyOtpDto {
 
 interface AuthResponse {
   user: unknown;
+  hostSettings?: HostSettingsMap;
   subscription: {
     status: string;
     canUseApp: boolean;
@@ -183,6 +240,35 @@ type LoginUser = NonNullable<Awaited<ReturnType<typeof userRepository.findWithPa
 type AuthUser = NonNullable<Awaited<ReturnType<typeof userRepository.findById>>>;
 
 export class AuthService {
+  async getDirectReportIds(hostId: number, userId: number): Promise<number[]> {
+    return userRepository.findDirectReportIds(hostId, userId);
+  }
+
+  async getReportHierarchyIds(hostId: number, userId: number | string): Promise<number[]> {
+    const rootId = typeof userId === 'number' || /^[1-9]\d*$/.test(userId) ? Number(userId) : NaN;
+    if (!Number.isSafeInteger(rootId) || rootId <= 0) {
+      throw new Error('Hierarchy root has an invalid user ID');
+    }
+
+    const visited = new Set<number>([rootId]);
+    const allowedUsers: number[] = [rootId];
+    let managerIds = [rootId];
+
+    while (managerIds.length > 0) {
+      const reportIds = await userRepository.findDirectReportIds(hostId, managerIds);
+      managerIds = [];
+      for (const id of reportIds) {
+        if (!visited.has(id)) {
+          visited.add(id);
+          allowedUsers.push(id);
+          managerIds.push(id);
+        }
+      }
+    }
+
+    return allowedUsers;
+  }
+
   async register(data: RegisterDto): Promise<AuthResponse> {
     const {
       hostId,
@@ -222,7 +308,7 @@ export class AuthService {
 
   async login(data: LoginDto): Promise<AuthResponse> {
     const user = await this.validateCredentials(data);
-    return this.buildAppLoginResponse(user, data.deviceDetails || {}, user.password);
+    return this.buildAppLoginResponse(user, data.deviceDetails || {}, user.password, true);
   }
 
   async verifyOtp(payload: VerifyOtpDto): Promise<AuthResponse> {
@@ -306,7 +392,12 @@ export class AuthService {
       throw createConfiguredError('USER_NOT_FOUND', 'User not found', 404, 'NOT_FOUND');
     }
 
-    return this.buildAppLoginResponse(loginUser as unknown as LoginUser, payload.deviceDetails);
+    return this.buildAppLoginResponse(
+      loginUser as unknown as LoginUser,
+      payload.deviceDetails,
+      undefined,
+      true
+    );
   }
 
   async updateUserDeviceDetails(payload: {
@@ -335,7 +426,8 @@ export class AuthService {
   private async buildAppLoginResponse(
     user: any,
     deviceDetails?: any,
-    expectedPasswordHash?: string
+    expectedPasswordHash?: string,
+    includeHostSettings = false
   ): Promise<AuthResponse> {
     // Try to get plain object if method exists, otherwise use as-is
     user = (user?.get ? user.get({ plain: true }) : user) as unknown as LoginUser;
@@ -372,6 +464,7 @@ export class AuthService {
 
     // Attach settings array to user object
     (user as any).settings = userSettings || [];
+    const hostSettings = includeHostSettings ? await getAppHostSettings(user.hostId) : undefined;
 
     // Attach active attendance locations (used for geo-fencing on attendance marking)
     (user as any).attendanceLocations = await userRepository.getAttendanceSitesForUser(user.id);
@@ -404,6 +497,7 @@ export class AuthService {
       refreshToken: sessionTokens.refreshToken,
       permissionsByModule,
       subscription,
+      ...(hostSettings ? { hostSettings } : {}),
     };
   }
 
@@ -425,10 +519,10 @@ export class AuthService {
         delete userData.settings.weeklyOffMask;
       }
 
-      // Ensure autoDayoverEnabled is set to 1 and maxWorkingMinutes is set to 24*60 if not already configured
+      // Ensure autoDayoverEnabled is set to 1 and maxWorkingMinutes is set to 20*60 if not already configured
       if (userData.settings?.autoDayoverEnabled != 1) {
         userData.settings.autoDayoverEnabled = 1;
-        userData.settings.maxWorkingMinutes = 24 * 60;
+        userData.settings.maxWorkingMinutes = 20 * 60;
       }
     }
     return userData;
@@ -466,7 +560,7 @@ export class AuthService {
       ? await this.validateHostSpecificCredentials(data)
       : await this.validateCredentials(data);
 
-    if (!user.isAdminUser) {
+    if (!hasAdminPortalAccess(user)) {
       throw createConfiguredError('ADMIN_PORTAL_ACCESS_DENIED');
     }
 
@@ -545,7 +639,12 @@ export class AuthService {
     context: AdminSwitchRequestContext
   ): Promise<AdminSwitchAuthResponse> {
     if (!Number.isSafeInteger(hostId) || hostId <= 0) {
-      throw createConfiguredError('INVALID_HOST_ID', 'A valid hostId is required', 400, 'VALIDATION_ERROR');
+      throw createConfiguredError(
+        'INVALID_HOST_ID',
+        'A valid hostId is required',
+        400,
+        'VALIDATION_ERROR'
+      );
     }
 
     return sequelize.transaction(async (transaction) => {
@@ -563,7 +662,11 @@ export class AuthService {
           true
         );
         if (!handoff || handoff.consumedAt || handoff.expiresAt <= now) {
-          throw createConfiguredError('INVALID_SWITCH_HANDOFF', 'Switch handoff is invalid or expired', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_HANDOFF',
+            'Switch handoff is invalid or expired',
+            401
+          );
         }
 
         const activeSourceSession = await userRefreshTokenRepository.findActiveByFamily(
@@ -572,7 +675,11 @@ export class AuthService {
           transaction
         );
         if (!activeSourceSession) {
-          throw createConfiguredError('INVALID_SWITCH_HANDOFF', 'The source Super Admin session is no longer active', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_HANDOFF',
+            'The source Super Admin session is no longer active',
+            401
+          );
         }
 
         const originalUser = await userRepository.findById(handoff.userId, transaction);
@@ -586,7 +693,12 @@ export class AuthService {
 
         targetHostContext = await hostService.getSwitchHostContext(hostId, transaction, true);
         if (!targetHostContext) {
-          throw createConfiguredError('HOST_NOT_ELIGIBLE', 'Host is inactive, deleted, or unavailable', 404, 'NOT_FOUND');
+          throw createConfiguredError(
+            'HOST_NOT_ELIGIBLE',
+            'Host is inactive, deleted, or unavailable',
+            404,
+            'NOT_FOUND'
+          );
         }
 
         await handoff.update({ consumedAt: now, updatedAt: now }, { transaction });
@@ -654,7 +766,11 @@ export class AuthService {
         user = originalUser as unknown as AuthUser;
       } else {
         if (!context.switchSessionId || !context.userId || context.contextVersion === undefined) {
-          throw createConfiguredError('INVALID_SWITCH_SESSION', 'An active switch session is required', 401);
+          throw createConfiguredError(
+            'INVALID_SWITCH_SESSION',
+            'An active switch session is required',
+            401
+          );
         }
 
         session = await adminSwitchSessionRepository.findBySwitchSessionId(
@@ -666,7 +782,11 @@ export class AuthService {
           session.userId !== context.userId ||
           session.contextVersion !== context.contextVersion
         ) {
-          throw createConfiguredError('STALE_SWITCH_CONTEXT', 'Switch context changed; retry with the current session', 409);
+          throw createConfiguredError(
+            'STALE_SWITCH_CONTEXT',
+            'Switch context changed; retry with the current session',
+            409
+          );
         }
 
         const originalUser = await userRepository.findById(session.userId, transaction);
@@ -690,7 +810,12 @@ export class AuthService {
 
         targetHostContext = await hostService.getSwitchHostContext(hostId, transaction, true);
         if (!targetHostContext) {
-          throw createConfiguredError('HOST_NOT_ELIGIBLE', 'Host is inactive, deleted, or unavailable', 404, 'NOT_FOUND');
+          throw createConfiguredError(
+            'HOST_NOT_ELIGIBLE',
+            'Host is inactive, deleted, or unavailable',
+            404,
+            'NOT_FOUND'
+          );
         }
 
         previousHostId = session.currentHostId;
@@ -723,7 +848,11 @@ export class AuthService {
           throw createConfiguredError('REFRESH_TOKEN_EXPIRED');
         }
         if (replacedRefresh.status !== 'REPLACED') {
-          throw createConfiguredError('STALE_SWITCH_CONTEXT', 'Switch context changed; retry with the current session', 409);
+          throw createConfiguredError(
+            'STALE_SWITCH_CONTEXT',
+            'Switch context changed; retry with the current session',
+            409
+          );
         }
 
         await adminSwitchSessionRepository.update(
@@ -790,17 +919,18 @@ export class AuthService {
   private async buildAdminSwitchResponse(
     user: AuthUser,
     hostContext: NonNullable<Awaited<ReturnType<typeof hostService.getSwitchHostContext>>>,
-    session: NonNullable<Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>>,
+    session: NonNullable<
+      Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>
+    >,
     tokens: AdminSessionTokens
   ): Promise<AdminSwitchAuthResponse> {
     const isReadOnly = hostContext.accessMode === 'SUPPORT_READ_ONLY';
-    const supportRole = await roleRepository.findActiveByHostAndCode(session.currentHostId, 'ADMIN');
+    const supportRole = await roleRepository.findActiveByHostAndCode(
+      session.currentHostId,
+      'ADMIN'
+    );
     const permissionsByModule = supportRole
-      ? await this.getPermissionsByModuleForUser(
-          session.currentHostId,
-          supportRole.id,
-          user.id
-        )
+      ? await this.getPermissionsByModuleForUser(session.currentHostId, supportRole.id, user.id)
       : [];
 
     return {
@@ -841,7 +971,7 @@ export class AuthService {
       throw createConfiguredError('ACCOUNT_INACTIVE');
     }
 
-    if (!user.isAdminUser) {
+    if (!hasAdminPortalAccess(user)) {
       await userRefreshTokenRepository.revokeAllActiveForUser(payload.userId);
       throw createConfiguredError('ADMIN_PORTAL_ACCESS_DENIED');
     }
@@ -865,6 +995,14 @@ export class AuthService {
       refreshToken: rotatedTokens.refreshToken,
       csrfToken: rotatedTokens.csrfToken,
     };
+  }
+
+  async forceLogoutAppUser(hostId: number, userId: number): Promise<number> {
+    const user = await userRepository.findById(userId);
+    if (!user || Number(user.hostId) !== hostId || Number(user.isFieldAppUser) !== 1) {
+      throw createConfiguredError('USER_NOT_FOUND');
+    }
+    return userRefreshTokenRepository.revokeActiveAndroidForUser(hostId, userId);
   }
 
   async logoutAdminSession(refreshToken?: string, accessToken?: string): Promise<void> {
@@ -1081,15 +1219,14 @@ export class AuthService {
   }
 
   private async endAdminSwitchSession(
-    session: NonNullable<Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>>,
+    session: NonNullable<
+      Awaited<ReturnType<typeof adminSwitchSessionRepository.findBySwitchSessionId>>
+    >,
     reason: string,
     transaction: Transaction
   ): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
-    await session.update(
-      { isActive: 0, endedAt: now, updatedAt: now },
-      { transaction }
-    );
+    await session.update({ isActive: 0, endedAt: now, updatedAt: now }, { transaction });
     await userRefreshTokenRepository.revokeActiveForFamily(
       session.userId,
       session.tokenFamily,
@@ -1112,7 +1249,7 @@ export class AuthService {
     );
   }
 
-  async refreshAppSession(refreshToken: string): Promise<AuthResponse> {
+  async refreshAppSession(refreshToken: string, deviceDetails?: unknown): Promise<AuthResponse> {
     const payload = this.verifyRefreshToken(refreshToken);
     if (payload.switchSessionId) {
       throw createConfiguredError('INVALID_REFRESH_TOKEN');
@@ -1140,7 +1277,8 @@ export class AuthService {
       refreshToken,
       payload,
       user,
-      'ANDROID'
+      'ANDROID',
+      parseRefreshDeviceDetails(deviceDetails)
     );
     const permissionsByModule = await this.getPermissionsByModuleForUser(
       user.hostId,
@@ -1157,6 +1295,7 @@ export class AuthService {
 
     // Attach settings array to user object
     (user as any).settings = userSettings || [];
+    const hostSettings = await getAppHostSettings(user.hostId);
 
     // Attach active attendance locations (used for geo-fencing on attendance marking)
     (user as any).attendanceLocations = await userRepository.getAttendanceSitesForUser(user.id);
@@ -1173,6 +1312,7 @@ export class AuthService {
       refreshToken: rotatedTokens.refreshToken,
       permissionsByModule,
       subscription,
+      hostSettings,
     };
   }
 
@@ -1211,8 +1351,7 @@ export class AuthService {
   private isDeadlockError(error: unknown): boolean {
     const dbError = error as { parent?: { code?: string }; original?: { code?: string } };
     return (
-      dbError?.parent?.code === 'ER_LOCK_DEADLOCK' ||
-      dbError?.original?.code === 'ER_LOCK_DEADLOCK'
+      dbError?.parent?.code === 'ER_LOCK_DEADLOCK' || dbError?.original?.code === 'ER_LOCK_DEADLOCK'
     );
   }
 
@@ -1538,34 +1677,58 @@ export class AuthService {
     refreshToken: string,
     payload: RefreshTokenPayload,
     user: AuthUser,
-    deviceType: 'WEB' | 'ANDROID' | 'IOS'
+    deviceType: 'WEB' | 'ANDROID' | 'IOS',
+    deviceDetails?: RefreshDeviceDetails
   ): Promise<AdminSessionTokens> {
     const tokenHash = this.hashToken(refreshToken);
     const now = Math.floor(Date.now() / 1000);
-    const result = await userRefreshTokenRepository.rotateByTokenHash(
-      tokenHash,
-      { userId: payload.userId, tokenFamily: payload.tokenFamily },
-      (current) => {
-        const bundle = this.generateUserSessionTokenBundle({
+    const rotate = async (transaction?: Transaction) => {
+      const result = await userRefreshTokenRepository.rotateByTokenHash(
+        tokenHash,
+        { userId: payload.userId, tokenFamily: payload.tokenFamily },
+        (current) => {
+          const bundle = this.generateUserSessionTokenBundle({
+            hostId: user.hostId,
+            userId: user.id,
+            tokenFamily: payload.tokenFamily,
+            deviceType,
+            deviceId: current.deviceId,
+            passwordChangedAt: user.passwordChangedAt ?? 0,
+          });
+
+          return {
+            data: {
+              ...bundle.refreshTokenRecord,
+              updatedAt: now,
+              revokedAt: now,
+              revokedReason: 'ROTATED',
+            },
+            value: bundle,
+          };
+        },
+        transaction
+      );
+
+      if (result.status === 'ROTATED') {
+        const deviceId = result.value.refreshTokenRecord.deviceId;
+        const mismatchedDevice = deviceDetails?.deviceId !== undefined && deviceDetails.deviceId !== deviceId;
+        if (mismatchedDevice) {
+          logger.warn('Ignoring refresh device details with a mismatched device ID');
+        }
+        const { deviceId: _deviceId, ...details } = mismatchedDevice ? {} : deviceDetails ?? {};
+        await userRepository.updateUserDeviceDetails({
           hostId: user.hostId,
           userId: user.id,
-          tokenFamily: payload.tokenFamily,
-          deviceType,
-          deviceId: current.deviceId,
-          passwordChangedAt: user.passwordChangedAt ?? 0,
-        });
-
-        return {
-          data: {
-            ...bundle.refreshTokenRecord,
-            updatedAt: now,
-            revokedAt: now,
-            revokedReason: 'ROTATED',
-          },
-          value: bundle,
-        };
+          ...details,
+          deviceId,
+          sessionId: result.value.sessionTokens.sessionId,
+        }, transaction);
       }
-    );
+      return result;
+    };
+    const result = deviceType === 'ANDROID'
+      ? await sequelize.transaction((transaction) => rotate(transaction))
+      : await rotate();
 
     if (result.status === 'REPLAY') {
       throw createConfiguredError('REFRESH_TOKEN_REUSE_DETECTED');
@@ -1576,13 +1739,6 @@ export class AuthService {
     if (result.status !== 'ROTATED') {
       throw createConfiguredError('INVALID_REFRESH_TOKEN');
     }
-
-    await userRepository.updateUserDeviceDetails({
-      hostId: user.hostId,
-      userId: user.id,
-      deviceId: result.value.refreshTokenRecord.deviceId,
-      sessionId: result.value.sessionTokens.sessionId,
-    });
 
     return result.value.sessionTokens;
   }

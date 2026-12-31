@@ -3,6 +3,7 @@ import moment from 'moment-timezone';
 import { sequelize } from '../../../models';
 import { logger } from '../../../config/database';
 import { createConfiguredError } from '../../../shared/utils/error.util';
+import { isUserInAccessScope, type UserAccessScope } from '../../../shared/utils/user-access-scope.util';
 import {
   deleteMediaFromStorage,
   MediaUploadResult,
@@ -17,6 +18,7 @@ import { getHostDateTimeSettings, HostDateTimeSettings } from '../../../shared/u
 import { DateTimeFormatUtil, formatDateTimeFieldsBySettings } from '../../../shared/utils/date-time-format.util';
 import { taskCategoryId } from './task-category.service';
 import taskTagRepository, { TaskTagRepository } from '../repositories/task-tag.repository';
+import { resolveTeamFilter } from '../../auth/services/team-filter.service';
 
 type TaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
@@ -24,6 +26,7 @@ type TaskAction = 'CREATED' | 'UPDATED' | 'ASSIGNED' | 'REASSIGNED' | 'STARTED' 
 
 interface CreateTaskPayload {
   hostId: number; userId: number; isAdmin: boolean; title: string; description?: string;
+  userAccess?: UserAccessScope;
   assignedToUserId: number; customerId?: number | null; visitId?: number | null;
   priority?: TaskPriority; dueAt?: number | null;
   taskCategoryId: number | string;
@@ -31,15 +34,19 @@ interface CreateTaskPayload {
 
 interface TaskAttachmentPayload {
   hostId: number; taskId: number; userId: number; isAdmin: boolean; taskCommentId?: number;
+  userAccess?: UserAccessScope;
   remarks?: string; file?: Express.Multer.File;
 }
 
 interface TaskCommentPayload {
   hostId: number; taskId: number; userId: number; isAdmin: boolean; comment: string;
+  userAccess?: UserAccessScope;
 }
 
 interface TaskListPayload {
   hostId: number; userId: number; isAdmin: boolean; filters?: Record<string, unknown>;
+  userAccess?: UserAccessScope;
+  teamFilterEnabled?: boolean;
   page?: number; limit?: number; sortBy?: string; sortOrder?: string;
 }
 
@@ -142,7 +149,7 @@ export class TaskService {
     return moment.unix(now).tz(timeZone).startOf('day').unix();
   }
 
-  async getDashboardStats(payload: { hostId: number; isAdmin: boolean }) {
+  async getDashboardStats(payload: { hostId: number; isAdmin: boolean; userAccess?: UserAccessScope }) {
     this.requireAdmin(payload.isAdmin);
     const now = Math.floor(Date.now() / 1000);
     const settings = await getHostDateTimeSettings(payload.hostId);
@@ -151,7 +158,8 @@ export class TaskService {
     }
     const users = await this.repository.getDashboardStats(
       payload.hostId,
-      this.getOverdueCutoff(now, settings.timeZone)
+      this.getOverdueCutoff(now, settings.timeZone),
+      payload.userAccess
     );
     const totals = users.reduce((result, user) => ({
       totalTasks: result.totalTasks + user.assignedCount,
@@ -204,14 +212,21 @@ export class TaskService {
 
   private async getVisibleTask(
     hostId: number, taskId: number, userId: number, isAdmin: boolean,
-    transaction?: Transaction, lock = false
+    transaction?: Transaction, lock = false, userAccess?: UserAccessScope
   ): Promise<any> {
     if (!validId(taskId)) throw taskError('INVALID_TASK_ID', 'A valid taskId is required');
-    const task = await this.repository.getTask(hostId, taskId, transaction, lock);
-    if (!task || (!isAdmin && Number(task.assignedToUserId) !== Number(userId))) {
+    const task = await this.repository.getTask(hostId, taskId, transaction, lock, userAccess);
+    if (!task || (!isAdmin && Number(task.assignedToUserId) !== Number(userId)) ||
+        (userAccess && !isUserInAccessScope(userAccess, Number(task.assignedToUserId)))) {
       throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
     }
     return task;
+  }
+
+  private requireAllowedAssignee(userAccess: UserAccessScope | undefined, userId: number): void {
+    if (userAccess && !isUserInAccessScope(userAccess, Number(userId))) {
+      throw taskError('TASK_ASSIGNEE_FORBIDDEN', 'Assigned user is outside the allowed user scope', 403);
+    }
   }
 
   private async validateReferences(
@@ -250,7 +265,7 @@ export class TaskService {
     if (!allowEmployee) this.requireAdmin(payload.isAdmin);
     const attachmentPayload = {
       hostId: payload.hostId, userId: payload.userId, isAdmin: payload.isAdmin,
-      taskId: 0, remarks: payload.remarks, file: payload.file,
+      taskId: 0, remarks: payload.remarks, file: payload.file, userAccess: payload.userAccess,
     };
     const file = payload.file ? this.validateAttachment(attachmentPayload) : undefined;
     return this.createTaskInternal(payload, file ? { ...attachmentPayload, file } : undefined, allowEmployee);
@@ -268,6 +283,7 @@ export class TaskService {
       throw taskError('INVALID_TASK_DESCRIPTION', 'description must not exceed 500 characters');
     }
     if (!validId(payload.assignedToUserId)) throw taskError('INVALID_ASSIGNEE_ID', 'assignedToUserId is required');
+    this.requireAllowedAssignee(payload.userAccess, payload.assignedToUserId);
     if (payload.priority !== undefined && !TASK_PRIORITIES.includes(payload.priority)) {
       throw taskError('INVALID_TASK_PRIORITY', 'priority must be LOW, MEDIUM, HIGH, or URGENT');
     }
@@ -334,7 +350,7 @@ export class TaskService {
 
     if (result.task.assignedToUserId) {
       try {
-        await this.taskNotifications.notifyTaskCreated(result.task);
+        await this.taskNotifications.notifyTaskCreated(result.task, payload.userId);
       } catch (_error) {
         logger.error('Failed to trigger task-created notification', {
           hostId: result.task.hostId,
@@ -439,6 +455,7 @@ export class TaskService {
     const overdueCutoff = this.getOverdueCutoff(now, settings.timeZone);
     const rows = await this.repository.getKanbanTasks({
       hostId: payload.hostId, userId: payload.userId, isAdmin: payload.isAdmin,
+      ...(payload.userAccess ? { userAccess: payload.userAccess } : {}),
       filters: this.normalizeTaskFilters(filters, bounds, settings),
       sortBy, sortOrder: sortOrder as 'ASC' | 'DESC', overdueCutoff,
     });
@@ -481,10 +498,14 @@ export class TaskService {
       throw taskError('INVALID_TIME_ZONE', 'Host timezone must be a valid IANA timezone', 500);
     }
     const normalizedFilters = this.normalizeTaskFilters(filters, bounds, dateTimeSettings);
+    const userAccess = payload.teamFilterEnabled
+      ? await resolveTeamFilter(payload.hostId, filters.teamId, payload.userAccess)
+      : payload.userAccess;
     const result = await this.repository.listTasks({
       hostId: payload.hostId,
       userId: payload.userId,
       isAdmin: payload.isAdmin,
+      ...(userAccess ? { userAccess } : {}),
       filters: normalizedFilters,
       page,
       limit,
@@ -506,8 +527,8 @@ export class TaskService {
     };
   }
 
-  async getTaskDetails(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean }): Promise<any> {
-    const task = await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+  async getTaskDetails(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; userAccess?: UserAccessScope }): Promise<any> {
+    const task = await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const [comments, attachments, logs] = await Promise.all([
       this.repository.getComments(payload.hostId, payload.taskId, 10, 0),
       this.repository.getAttachments(payload.hostId, payload.taskId, 10, 0),
@@ -537,12 +558,12 @@ export class TaskService {
   }
 
   async updateTags(payload: {
-    hostId: number; userId: number; isAdmin: boolean; taskId: unknown; tagIds: unknown;
+    hostId: number; userId: number; isAdmin: boolean; taskId: unknown; tagIds: unknown; userAccess?: UserAccessScope;
   }) {
     const taskId = parseTaskEntityId(payload.taskId, 'taskId');
     const tagIds = parseTaskTagIds(payload.tagIds);
     return this.inTransaction(async (transaction) => {
-      await this.getVisibleTask(payload.hostId, taskId, payload.userId, payload.isAdmin, transaction, true);
+      await this.getVisibleTask(payload.hostId, taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess);
       const mappings = await this.tags.findMappings(payload.hostId, taskId, transaction);
       const current = new Map(mappings.map((mapping) => [Number(mapping.tagId), mapping]));
       const lockedTags = await this.tags.lockTags(payload.hostId,
@@ -577,6 +598,7 @@ export class TaskService {
 
   async updateTask(payload: {
     hostId: number; taskId: number; userId: number; isAdmin: boolean;
+    userAccess?: UserAccessScope;
     title?: string; description?: string | null; priority?: TaskPriority;
     dueAt?: number | null; customerId?: number | null; visitId?: number | null;
     taskCategoryId?: number | string;
@@ -591,9 +613,11 @@ export class TaskService {
         if (Number(category.isEnabled) !== 1) throw taskError('TASK_CATEGORY_DISABLED', 'Disabled categories cannot be selected');
       }
       const task = allowEmployee
-        ? await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true)
-        : await this.repository.getTask(payload.hostId, payload.taskId, transaction, true);
-      if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+        ? await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess)
+        : await this.repository.getTask(payload.hostId, payload.taskId, transaction, true, payload.userAccess);
+      if (!task || (payload.userAccess && !isUserInAccessScope(payload.userAccess, Number(task.assignedToUserId)))) {
+        throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+      }
       const changes: Record<string, unknown> = {};
       if (categoryId !== undefined) changes.taskCategoryId = categoryId;
       if (payload.title !== undefined) {
@@ -633,14 +657,17 @@ export class TaskService {
     });
   }
 
-  async assignTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; assignedToUserId: number }, allowEmployee = false): Promise<any> {
+  async assignTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; assignedToUserId: number; userAccess?: UserAccessScope }, allowEmployee = false): Promise<any> {
     if (!allowEmployee) this.requireAdmin(payload.isAdmin);
     if (!validId(payload.assignedToUserId)) throw taskError('INVALID_ASSIGNEE_ID', 'assignedToUserId is required');
+    this.requireAllowedAssignee(payload.userAccess, payload.assignedToUserId);
     const transactionResult = await this.inTransaction(async (transaction) => {
       const task = allowEmployee
-        ? await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true)
-        : await this.repository.getTask(payload.hostId, payload.taskId, transaction, true);
-      if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+        ? await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess)
+        : await this.repository.getTask(payload.hostId, payload.taskId, transaction, true, payload.userAccess);
+      if (!task || (payload.userAccess && !isUserInAccessScope(payload.userAccess, Number(task.assignedToUserId)))) {
+        throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+      }
       const assignee = await this.repository.findAssignee(payload.hostId, payload.assignedToUserId, transaction);
       if (!assignee) throw taskError('INVALID_TASK_ASSIGNEE', 'Assigned user is not eligible for task assignment', 404);
       if (Number(task.assignedToUserId) === Number(payload.assignedToUserId)) {
@@ -663,7 +690,8 @@ export class TaskService {
         await this.taskNotifications.notifyTaskReassigned(
           transactionResult.result.task,
           transactionResult.oldAssigneeId,
-          Number(transactionResult.result.task.assignedToUserId)
+          Number(transactionResult.result.task.assignedToUserId),
+          payload.userId
         );
       } catch (_error) {
         logger.error('Failed to trigger task-reassignment notification', {
@@ -679,11 +707,15 @@ export class TaskService {
 
   private async transition(payload: {
     hostId: number; taskId: number; userId: number; isAdmin: boolean;
+    userAccess?: UserAccessScope;
     targetStatus: TaskStatus; action: TaskAction; remarks?: string;
   }): Promise<any> {
     return this.inTransaction(async (transaction) => {
-      const task = await this.repository.getTask(payload.hostId, payload.taskId, transaction, true);
+      const task = await this.repository.getTask(payload.hostId, payload.taskId, transaction, true, payload.userAccess);
       if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+      if (payload.userAccess && !isUserInAccessScope(payload.userAccess, Number(task.assignedToUserId))) {
+        throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+      }
       if (!payload.isAdmin && Number(task.assignedToUserId) !== Number(payload.userId)) {
         throw taskError('TASK_NOT_ASSIGNED_TO_USER', 'Task not found', 404);
       }
@@ -719,16 +751,17 @@ export class TaskService {
     });
   }
 
-  startTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean }): Promise<any> {
+  startTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; userAccess?: UserAccessScope }): Promise<any> {
     return this.transition({ ...payload, targetStatus: 'IN_PROGRESS', action: 'STARTED' });
   }
 
-  completeTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; remarks?: string }): Promise<any> {
+  completeTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; remarks?: string; userAccess?: UserAccessScope }): Promise<any> {
     return this.transition({ ...payload, targetStatus: 'COMPLETED', action: 'COMPLETED' });
   }
 
   async updateTaskStatus(payload: {
     hostId: number; taskId: number; userId: number; isAdmin: boolean; status: unknown; remarks?: unknown;
+    userAccess?: UserAccessScope;
   }): Promise<any> {
     this.requireAdmin(payload.isAdmin);
     if (!validId(payload.taskId)) throw taskError('INVALID_TASK_ID', 'A valid taskId is required');
@@ -744,8 +777,7 @@ export class TaskService {
     }
 
     return this.inTransaction(async (transaction) => {
-      const task = await this.repository.getTask(payload.hostId, payload.taskId, transaction, true);
-      if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found', 404);
+      const task = await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess);
       const currentStatus = task.status as TaskStatus;
       if (currentStatus === payload.status) return { task: asPlain(task), changed: false };
 
@@ -772,7 +804,7 @@ export class TaskService {
     });
   }
 
-  cancelTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; remarks?: string }): Promise<any> {
+  cancelTask(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; remarks?: string; userAccess?: UserAccessScope }): Promise<any> {
     return this.transition({ ...payload, targetStatus: 'CANCELLED', action: 'CANCELLED' });
   }
 
@@ -792,7 +824,7 @@ export class TaskService {
   async addTaskCommentWithAttachment(payload: TaskCommentPayload & { remarks?: string; file?: Express.Multer.File }): Promise<any> {
     const attachmentPayload = {
       hostId: payload.hostId, taskId: payload.taskId, userId: payload.userId,
-      isAdmin: payload.isAdmin, remarks: payload.remarks, file: payload.file,
+      isAdmin: payload.isAdmin, remarks: payload.remarks, file: payload.file, userAccess: payload.userAccess,
     };
     const file = payload.file ? this.validateAttachment(attachmentPayload) : undefined;
     return this.addCommentInternal(payload, file ? { ...attachmentPayload, file } : undefined);
@@ -802,17 +834,27 @@ export class TaskService {
     payload: TaskCommentPayload,
     attachmentPayload?: TaskAttachmentPayload & { file: Express.Multer.File }
   ): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const comment = typeof payload.comment === 'string' ? payload.comment.trim() : '';
     if (!comment || comment.length > MAX_COMMENT_LENGTH) throw taskError('INVALID_TASK_COMMENT', `comment must contain 1-${MAX_COMMENT_LENGTH} characters`);
     const commentData = { hostId: payload.hostId, taskId: payload.taskId, userId: payload.userId, comment, createdAt: Math.floor(Date.now() / 1000) };
     if (!attachmentPayload) {
+      if (payload.userAccess && payload.userAccess.allowedUserIds !== null) {
+        return this.inTransaction(async (transaction) => {
+          await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess);
+          const created = await this.repository.createComment(commentData, transaction);
+          return { comment: asPlain(created) };
+        });
+      }
       const created = await this.repository.createComment(commentData);
       return { comment: asPlain(created) };
     }
     let uploaded: MediaUploadResult | undefined;
     try {
       return await this.inTransaction(async (transaction) => {
+        if (payload.userAccess && payload.userAccess.allowedUserIds !== null) {
+          await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess);
+        }
         uploaded = await uploadBufferToMediaStorage(attachmentPayload.file, `${payload.hostId}/tasks`, { accessMode: 'authenticated' });
         const created = await this.repository.createComment(commentData, transaction);
         const attachment = await this.persistAttachment({ ...attachmentPayload, taskCommentId: created.id }, uploaded, transaction);
@@ -824,29 +866,29 @@ export class TaskService {
     }
   }
 
-  async listComments(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number }): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+  async listComments(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number; userAccess?: UserAccessScope }): Promise<any> {
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const paging = this.normalizePage(payload.page, payload.limit);
     const result = await this.repository.getComments(payload.hostId, payload.taskId, paging.limit, paging.offset);
     return { comments: result.rows.map(asPlain), pagination: { page: paging.page, limit: paging.limit, total: result.count, totalPages: Math.ceil(result.count / paging.limit) } };
   }
 
-  async listActivity(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number }): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+  async listActivity(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number; userAccess?: UserAccessScope }): Promise<any> {
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const paging = this.normalizePage(payload.page, payload.limit);
     const result = await this.repository.getLogs(payload.hostId, payload.taskId, paging.limit, paging.offset);
     return { activity: result.rows.map(asPlain), pagination: { page: paging.page, limit: paging.limit, total: result.count, totalPages: Math.ceil(result.count / paging.limit) } };
   }
 
-  async listAttachments(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number }): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+  async listAttachments(payload: { hostId: number; taskId: number; userId: number; isAdmin: boolean; page?: number; limit?: number; userAccess?: UserAccessScope }): Promise<any> {
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const paging = this.normalizePage(payload.page, payload.limit);
     const result = await this.repository.getAttachments(payload.hostId, payload.taskId, paging.limit, paging.offset);
     return { attachments: result.rows.map(asPlain), pagination: { page: paging.page, limit: paging.limit, total: result.count, totalPages: Math.ceil(result.count / paging.limit) } };
   }
 
-  async getAttachment(payload: { hostId: number; taskId: number; attachmentId: number; userId: number; isAdmin: boolean }): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+  async getAttachment(payload: { hostId: number; taskId: number; attachmentId: number; userId: number; isAdmin: boolean; userAccess?: UserAccessScope }): Promise<any> {
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     if (!validId(payload.attachmentId)) throw taskError('INVALID_ATTACHMENT_ID', 'attachmentId is required');
     const attachment = await this.repository.getAttachment(payload.hostId, payload.taskId, payload.attachmentId);
     if (!attachment) throw taskError('TASK_ATTACHMENT_NOT_FOUND', 'Attachment not found', 404);
@@ -854,7 +896,7 @@ export class TaskService {
   }
 
   async getDownloadAttachment(payload: {
-    hostId: number; userId: number; isAdmin: boolean; attachmentId: unknown;
+    hostId: number; userId: number; isAdmin: boolean; attachmentId: unknown; userAccess?: UserAccessScope;
   }): Promise<{ fileUrl: string; fileName: string; fileType: string; hostId: number }> {
     const value = payload.attachmentId;
     if (
@@ -866,7 +908,7 @@ export class TaskService {
     }
     const attachment = await this.repository.getAttachmentById(payload.hostId, Number(value));
     if (!attachment) throw taskError('TASK_ATTACHMENT_NOT_FOUND', 'Attachment not found', 404);
-    await this.getVisibleTask(payload.hostId, attachment.taskId, payload.userId, payload.isAdmin);
+    await this.getVisibleTask(payload.hostId, attachment.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     if (
       attachment.taskCommentId != null &&
       !(await this.repository.findComment(payload.hostId, attachment.taskId, attachment.taskCommentId))
@@ -882,7 +924,7 @@ export class TaskService {
   }
 
   async downloadAttachment(payload: {
-    hostId: number; userId: number; isAdmin: boolean; attachmentId: unknown;
+    hostId: number; userId: number; isAdmin: boolean; attachmentId: unknown; userAccess?: UserAccessScope;
   }, signal: AbortSignal) {
     const attachment = await this.getDownloadAttachment(payload);
     const extension = getMimeExtension(attachment.fileType);
@@ -956,7 +998,7 @@ export class TaskService {
   }
 
   async uploadAttachment(payload: TaskAttachmentPayload): Promise<any> {
-    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin);
+    await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, undefined, false, payload.userAccess);
     const file = this.validateAttachment(payload);
     if (payload.taskCommentId !== undefined) {
       if (!validId(payload.taskCommentId) || !(await this.repository.findComment(payload.hostId, payload.taskId, payload.taskCommentId))) {
@@ -965,6 +1007,13 @@ export class TaskService {
     }
     const uploaded = await uploadBufferToMediaStorage(file, `${payload.hostId}/tasks`, { accessMode: 'authenticated' });
     try {
+      if (payload.userAccess && payload.userAccess.allowedUserIds !== null) {
+        return await this.inTransaction(async (transaction) => {
+          await this.getVisibleTask(payload.hostId, payload.taskId, payload.userId, payload.isAdmin, transaction, true, payload.userAccess);
+          const attachment = await this.persistAttachment({ ...payload, file }, uploaded, transaction);
+          return { attachment: asPlain(attachment) };
+        });
+      }
       const attachment = await this.persistAttachment({ ...payload, file }, uploaded);
       return { attachment: asPlain(attachment) };
     } catch (error) {

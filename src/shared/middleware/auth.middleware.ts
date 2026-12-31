@@ -8,6 +8,7 @@ import { getAdminAuthCookieName, getSuperAdminAuthCookieName } from '../utils/au
 import adminSwitchSessionRepository from '../../modules/auth/repositories/admin-switch-session.repository';
 import { getAdminSwitchHandoffCookieName } from '../utils/auth-cookie.util';
 import hostService from '../../modules/master/services/host.service';
+import { hasAdminPortalAccess } from '../utils/admin-portal-access.util';
 
 const getBearerToken = (authorizationHeader: string | undefined): string | null => {
   if (!authorizationHeader) {
@@ -217,10 +218,12 @@ export const authMiddleware = async (
         hostId: session.currentHostId,
         email: user.email,
         name: user.name,
+        countryIsoCode: user.countryIsoCode,
         roleId: user.roleId,
         isFieldAppUser: user.isFieldAppUser,
         isAdminUser: user.isAdminUser,
         isSuperAdmin: user.isSuperAdmin,
+        isTeamLeader: user.isTeamLeader,
       };
       req.authContext = {
         isSupportSession: true,
@@ -231,7 +234,11 @@ export const authMiddleware = async (
         accessMode: hostContext.accessMode,
       };
       const supportRequestPath = (req.originalUrl || '').split('?')[0];
-      if (supportRequestPath !== '/api/v1/admin/switchUser') {
+      // This endpoint validates its entire body and scopes writes using req.user.hostId.
+      if (
+        supportRequestPath !== '/api/v1/admin/switchUser' &&
+        !/^\/api\/v1\/admin\/host-settings\/update\/?$/i.test(supportRequestPath)
+      ) {
         enforceSupportHostScope(req, session.currentHostId);
       }
 
@@ -248,10 +255,12 @@ export const authMiddleware = async (
       hostId: user.hostId,
       email: user.email,
       name: user.name,
+      countryIsoCode: user.countryIsoCode,
       roleId: user.roleId,
       isFieldAppUser: user.isFieldAppUser,
       isAdminUser: user.isAdminUser,
       isSuperAdmin: user.isSuperAdmin,
+      isTeamLeader: user.isTeamLeader,
     };
 
     next();
@@ -297,7 +306,7 @@ export const requireAdminRole = async (
     //console.log('##################### req.user:', req.user);
     //const isAdmin = await isAdminRole(req.user.hostId, req.user.roleId);
     const isAdmin =
-      req.user.isAdminUser == 1 ||
+      hasAdminPortalAccess(req.user) ||
       (req.authContext?.isSupportSession === true && req.user.isSuperAdmin == 1);
 
     if (!isAdmin) {
@@ -307,7 +316,7 @@ export const requireAdminRole = async (
         success: false,
         code: 'ADMIN_ACCESS_REQUIRED',
         statusCode: 403,
-        message: 'Admin access is required',
+        message: 'Admin or team leader access is required',
       });
       return;
     }

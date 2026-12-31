@@ -15,7 +15,7 @@ const taskService = require('../../src/modules/task/services/task.service').defa
 const { TaskRepository } = require('../../src/modules/task/repositories/task.repository');
 const hostSettings = require('../../src/shared/utils/host-settings.util');
 
-const admin = { hostId: 7, userId: 9, isAdmin: true };
+const admin = { hostId: 7, userId: 9, createdByUserId: 9, isAdmin: true };
 const employee = { hostId: 7, userId: 22, isAdmin: false };
 
 // Persistence is in memory; migration tests capture SQL without executing it.
@@ -127,6 +127,8 @@ test('tag CRUD validates fields, enforces non-deleted names, changes colors, and
   assert.equal(tag.name, 'Urgent');
   assert.equal(tag.color, '#FF00AA');
   assert.equal(tag.description, 'Details');
+  assert.equal(tag.createdByUserId, 9);
+  await assert.rejects(h.create({ createdByUserId: 0 }), { code: 'AUTH_REQUIRED', statusCode: 401 });
   await assert.rejects(h.create({ name: 'urgent' }), { code: 'TASK_TAG_NAME_EXISTS', statusCode: 409 });
   await h.create({ hostId: 8 });
   for (const fields of [
@@ -363,6 +365,7 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   const { requireAdminCsrfToken } = require('../../src/shared/middleware/csrf.middleware');
   const { getAdminCsrfCookieName } = require('../../src/shared/utils/auth-cookie.util');
   const { requireSupportReadOnlyPolicy } = require('../../src/shared/middleware/support-access.middleware');
+  const { loadAdminAccessContext } = require('../../src/shared/middleware/admin-access-context.middleware');
   const { errorHandler } = require('../../src/shared/middleware/error-handler.middleware');
   const serializer = require('../../src/shared/middleware/response-serializer.middleware').default;
   const h = harness();
@@ -374,7 +377,7 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   t.mock.method(userRepository, 'findById', async () => user);
   const app = express();
   app.use(express.json(), cookieParser(), serializer);
-  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy);
+  app.use('/api/v1/admin', authMiddleware, requireAdminRole, requireAdminCsrfToken, requireSupportReadOnlyPolicy, loadAdminAccessContext);
   app.use('/api/v1/admin/tasks', require('../../src/routes/v1/admin/tasks.routes').default);
   app.use('/api/v1/app/task', authMiddleware, require('../../src/routes/v1/app/tasks.routes').default);
   app.use((_req, res) => res.status(404).json({ success: false }));
@@ -396,9 +399,10 @@ test('tag HTTP endpoints reuse JWT/admin/CSRF policies, authenticated identity a
   };
   assert.equal((await send('admin/tasks/task-tags/list', {}, { auth: false })).status, 401);
   assert.equal((await send('admin/tasks/task-tags/create', {}, { csrf: false })).status, 401);
-  const created = await send('admin/tasks/task-tags/create', { name: 'Urgent', color: '#FF0000', hostId: 999 });
+  const created = await send('admin/tasks/task-tags/create', { name: 'Urgent', color: '#FF0000', hostId: 999, createdByUserId: 999 });
   assert.equal(created.status, 200);
   assert.equal(created.body.data.tag.hostId, 7);
+  assert.equal(created.body.data.tag.createdByUserId, 9);
   assert.equal(created.body.data.tag.dataValues, undefined);
   const tagId = created.body.data.tag.id;
   user = { ...user, id: 22, isAdminUser: 0 };
