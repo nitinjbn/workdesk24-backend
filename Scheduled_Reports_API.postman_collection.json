@@ -1,0 +1,298 @@
+{
+  "info": {
+    "name": "WorkDesk24 Scheduled Reports APIs",
+    "description": "Scheduled reports are still in progress: TARGETS and report-specific filters are not implemented. Import this collection, set BASE_URL, the appropriate role's token and CSRF value in a local Postman environment, and supply actual numeric IDs and an authorized E.164 recipient phone before using ID-based requests. The scripts send each role's CSRF value as both a header and a cookie. Keep credentials out of shared exports. Creating/enabling schedules or retrying failures can result in real WhatsApp messages when the scheduler and worker are enabled.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "BASE_URL", "value": "http://localhost:3000", "type": "string" },
+    { "key": "ADMIN_TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_COOKIE_NAME", "value": "wd24_admin_csrf", "type": "string" },
+    { "key": "SUPER_ADMIN_TOKEN", "value": "", "type": "string" },
+    { "key": "SUPER_ADMIN_CSRF", "value": "", "type": "string" },
+    { "key": "SUPER_ADMIN_CSRF_COOKIE_NAME", "value": "wd24_super_admin_csrf", "type": "string" },
+    { "key": "PLATFORM_HOST_ID", "value": "", "type": "string" },
+    { "key": "SCHEDULE_ID", "value": "", "type": "string" },
+    { "key": "RECIPIENT_ID", "value": "", "type": "string" },
+    { "key": "EXECUTION_ID", "value": "", "type": "string" },
+    { "key": "RECIPIENT_PHONE", "value": "", "type": "string" },
+    { "key": "REPORT_TEMPLATE_NAME", "value": "daily_business_report", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Super Admin",
+      "description": "Requires a super-admin JWT and matching super-admin CSRF cookie/header. Report catalog entries are shared across hosts.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{SUPER_ADMIN_TOKEN}}", "type": "string" }]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const csrf = pm.variables.get('SUPER_ADMIN_CSRF');",
+              "if (!csrf) throw new Error('Set SUPER_ADMIN_CSRF to the super-admin CSRF cookie value.');",
+              "if (!pm.variables.get('SUPER_ADMIN_TOKEN')) throw new Error('Set SUPER_ADMIN_TOKEN to the super-admin access token.');",
+              "const cookieName = pm.variables.get('SUPER_ADMIN_CSRF_COOKIE_NAME') || 'wd24_super_admin_csrf';",
+              "pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+              "pm.request.headers.upsert({ key: 'Cookie', value: cookieName + '=' + csrf });"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "List report types",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/report-types/list",
+            "description": "Lists enabled and disabled shared catalog entries. TARGETS can be configured but is not processed."
+          }
+        },
+        {
+          "name": "Save report type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"reportType\": \"BUSINESS_SUMMARY\",\n  \"templateName\": \"{{REPORT_TEMPLATE_NAME}}\",\n  \"languageCode\": \"en_US\",\n  \"senderType\": \"WORKDESK24\",\n  \"isEnabled\": false\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/report-types/save",
+            "description": "Creates or updates the shared report type. This example disables it; change isEnabled deliberately. senderType is WORKDESK24 or HOST. The selected sender needs an approved, locally enabled template with the matching name and language."
+          }
+        },
+        {
+          "name": "Get Workdesk24 sender host",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/settings/get",
+            "description": "Returns the designated platform sender host, if configured."
+          }
+        },
+        {
+          "name": "Set Workdesk24 sender host",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"platformHostId\": {{PLATFORM_HOST_ID}}\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/settings/save",
+            "description": "Set PLATFORM_HOST_ID to the numeric ID of an existing host. This changes the shared platform sender setting."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "description": "Requires a full host-administrator JWT and matching admin CSRF cookie/header. Host and actor are derived from authentication. Replace blank ID variables with numeric IDs belonging to that host.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{ADMIN_TOKEN}}", "type": "string" }]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const csrf = pm.variables.get('ADMIN_CSRF');",
+              "if (!csrf) throw new Error('Set ADMIN_CSRF to the admin CSRF cookie value.');",
+              "if (!pm.variables.get('ADMIN_TOKEN')) throw new Error('Set ADMIN_TOKEN to the admin access token.');",
+              "const cookieName = pm.variables.get('ADMIN_CSRF_COOKIE_NAME') || 'wd24_admin_csrf';",
+              "pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+              "pm.request.headers.upsert({ key: 'Cookie', value: cookieName + '=' + csrf });"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Report types",
+          "item": [
+            {
+              "name": "List enabled report types",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/report-types/list",
+                "description": "Lists enabled shared catalog entries. TARGETS is not processed even if its catalog entry is enabled."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Schedules",
+          "description": "Examples start disabled to avoid accidental messages. reportFilters currently accepts only {}.",
+          "item": [
+            {
+              "name": "Create daily schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"reportType\": \"BUSINESS_SUMMARY\",\n  \"frequency\": \"DAILY\",\n  \"scheduleTime\": \"18:00\",\n  \"timeZone\": \"Asia/Kolkata\",\n  \"reportFilters\": {},\n  \"isEnabled\": false,\n  \"recipients\": [\n    {\n      \"recipientName\": \"Operations\",\n      \"recipientPhone\": \"{{RECIPIENT_PHONE}}\",\n      \"isEnabled\": true\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/save",
+                "description": "Set RECIPIENT_PHONE to a valid authorized E.164 number. Optionally add a numeric recipientUserId belonging to the authenticated host. The returned data.scheduleId is the new ID. Daily report periods run from local midnight through scheduled time."
+              }
+            },
+            {
+              "name": "Create weekly schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"reportType\": \"BUSINESS_SUMMARY\",\n  \"frequency\": \"WEEKLY\",\n  \"scheduleTime\": \"18:00\",\n  \"timeZone\": \"Asia/Kolkata\",\n  \"dayOfWeek\": 1,\n  \"reportFilters\": {},\n  \"isEnabled\": false,\n  \"recipients\": [{ \"recipientPhone\": \"{{RECIPIENT_PHONE}}\", \"isEnabled\": true }]\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/save",
+                "description": "dayOfWeek is 0 for Sunday through 6 for Saturday. The report covers the previous completed ISO week."
+              }
+            },
+            {
+              "name": "Create monthly schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"reportType\": \"BUSINESS_SUMMARY\",\n  \"frequency\": \"MONTHLY\",\n  \"scheduleTime\": \"18:00\",\n  \"timeZone\": \"Asia/Kolkata\",\n  \"dayOfMonth\": 31,\n  \"reportFilters\": {},\n  \"isEnabled\": false,\n  \"recipients\": [{ \"recipientPhone\": \"{{RECIPIENT_PHONE}}\", \"isEnabled\": true }]\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/save",
+                "description": "dayOfMonth is 1-31; shorter months use the last day. The report covers the previous completed calendar month."
+              }
+            },
+            {
+              "name": "Update schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{SCHEDULE_ID}},\n  \"reportType\": \"BUSINESS_SUMMARY\",\n  \"frequency\": \"DAILY\",\n  \"scheduleTime\": \"18:00\",\n  \"timeZone\": \"Asia/Kolkata\",\n  \"reportFilters\": {},\n  \"isEnabled\": false\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/save",
+                "description": "Set SCHEDULE_ID to the actual numeric ID. Provide complete schedule data: this example changes and disables the schedule. Omitted recipients are retained."
+              }
+            },
+            {
+              "name": "List schedules",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"sort\": \"DESC\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/list",
+                "description": "Optional filters: reportType, frequency and isEnabled. limit is at most 100; sort is ASC or DESC by ID."
+              }
+            },
+            {
+              "name": "Get schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{SCHEDULE_ID}}\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/get",
+                "description": "Returns the schedule and its recipients. Set SCHEDULE_ID to a numeric ID belonging to the authenticated host."
+              }
+            },
+            {
+              "name": "Enable or disable schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{SCHEDULE_ID}},\n  \"isEnabled\": false\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/updateStatus",
+                "description": "This example disables the schedule. Change to true only when ready; enabling can result in real messages when processing is active."
+              }
+            },
+            {
+              "name": "Delete schedule",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{SCHEDULE_ID}}\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/delete",
+                "description": "Soft-deletes the specified schedule. Execution history is retained."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recipients",
+          "description": "A recipient phone is always required. recipientUserId is optional and, if supplied, must belong to the authenticated host.",
+          "item": [
+            {
+              "name": "Add recipient",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"scheduleId\": {{SCHEDULE_ID}},\n  \"recipient\": {\n    \"recipientName\": \"Operations\",\n    \"recipientPhone\": \"{{RECIPIENT_PHONE}}\",\n    \"isEnabled\": false\n  }\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/save",
+                "description": "Creates a disabled recipient for the numeric SCHEDULE_ID. Set RECIPIENT_PHONE to an authorized E.164 number."
+              }
+            },
+            {
+              "name": "Update recipient",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"scheduleId\": {{SCHEDULE_ID}},\n  \"recipient\": {\n    \"id\": {{RECIPIENT_ID}},\n    \"recipientName\": \"Operations\",\n    \"recipientPhone\": \"{{RECIPIENT_PHONE}}\",\n    \"isEnabled\": false\n  }\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/save",
+                "description": "Updates the recipient and disables it in this example. Include recipientUserId if it should remain associated; omitting it sets it to null."
+              }
+            },
+            {
+              "name": "Enable or disable recipient",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"scheduleId\": {{SCHEDULE_ID}},\n  \"recipientId\": {{RECIPIENT_ID}},\n  \"isEnabled\": false\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/updateStatus",
+                "description": "This example disables the recipient. Enabling a recipient of an active schedule can result in real WhatsApp messages."
+              }
+            },
+            {
+              "name": "Delete recipient",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"scheduleId\": {{SCHEDULE_ID}},\n  \"recipientId\": {{RECIPIENT_ID}}\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/delete",
+                "description": "Soft-deletes the specified recipient. Existing execution history remains."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Executions",
+          "item": [
+            {
+              "name": "List executions",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20,\n  \"sort\": \"DESC\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/list",
+                "description": "Optional filters: scheduleId, reportType, status, recipientId, recipientPhone, startDate and endDate. Dates are inclusive Unix seconds on scheduledFor; sort is ASC or DESC by ID."
+              }
+            },
+            {
+              "name": "Get execution",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{EXECUTION_ID}}\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/get",
+                "description": "Returns execution details and attempt history for a numeric EXECUTION_ID owned by the authenticated host."
+              }
+            },
+            {
+              "name": "Retry eligible failed execution",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"id\": {{EXECUTION_ID}}\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/retry",
+                "description": "Queues an eligible definite FAILED execution for a worker; it does not send synchronously. UNKNOWN and successful executions are not eligible. This can lead to a real message."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
