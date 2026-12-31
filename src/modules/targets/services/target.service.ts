@@ -1589,9 +1589,9 @@ export class TargetService {
         targets: Record<ReportMetricKey, ReportMetricValue | null>;
       }> = [];
       for (
-        let cursor = startMoment.clone().startOf('day');
-        cursor.unix() <= endMoment.clone().startOf('day').unix();
-        cursor.add(1, 'day')
+        let cursor = endMoment.clone().startOf('day');
+        cursor.unix() >= startMoment.clone().startOf('day').unix();
+        cursor.subtract(1, 'day')
       ) {
         const reportDate = cursor.clone().unix();
         const targetMetrics = this.reportUserTargetMetrics(
@@ -1857,9 +1857,9 @@ export class TargetService {
         )
       );
       for (
-        let cursor = startMoment.clone().startOf('month');
-        cursor.unix() <= endMoment.clone().startOf('month').unix();
-        cursor.add(1, 'month')
+        let cursor = endMoment.clone().startOf('month');
+        cursor.unix() >= startMoment.clone().startOf('month').unix();
+        cursor.subtract(1, 'month')
       ) {
         const reportMonth = cursor.clone().startOf('month').unix();
         const targetMetrics = this.reportUserTargetMetrics(

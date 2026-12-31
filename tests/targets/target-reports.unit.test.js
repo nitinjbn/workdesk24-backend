@@ -489,10 +489,10 @@ test('daily history resolves revisions and returns metric-specific chart series'
     filters: { userId: 47, startDate: '2026-12-17', endDate: '2026-12-18' },
   });
   assert.equal(result.dailyData.length, 2);
-  assert.equal(result.dailyData[0].targets.totalOrders.target, 10);
-  assert.equal(result.dailyData[1].targets.totalOrders.target, 12);
-  assert.equal(result.charts.totalOrders.data[1].achieved, 12);
-  assert.equal(result.charts.orderAmount.data[1].target, 12000);
+  assert.equal(result.dailyData[0].targets.totalOrders.target, 12);
+  assert.equal(result.dailyData[1].targets.totalOrders.target, 10);
+  assert.equal(result.charts.totalOrders.data[0].achieved, 12);
+  assert.equal(result.charts.orderAmount.data[0].target, 12000);
 });
 
 test('daily history uses host date format with Kolkata reporting boundaries', async () => {
@@ -511,7 +511,7 @@ test('daily history uses host date format with Kolkata reporting boundaries', as
       }],
     });
     const result = await service.dailyHistory(actor, {
-      page: 2, limit: 1,
+      page: 1, limit: 1,
       filters: { userId: 47, startDate: '2025-01-31', endDate: '2025-02-01' },
     });
     assert.equal(result.dailyData[0].reportDate, expected);
@@ -519,7 +519,7 @@ test('daily history uses host date format with Kolkata reporting boundaries', as
       reportDate: moment.tz('2025-02-01', 'Asia/Kolkata').startOf('day').unix(),
     }, { timeZone: 'Asia/Kolkata', dateFormat, dateTimeFormat: 'YYYY-MM-DD HH:mm:ss', timeFormat: 'HH:mm' }).reportDate);
     assert.equal(result.pagination.total, 2);
-    assert.deepEqual(result.charts.totalOrders.data.map((point) => point.date), ['2025-01-31', '2025-02-01']);
+    assert.deepEqual(result.charts.totalOrders.data.map((point) => point.date), ['2025-02-01', '2025-01-31']);
     assert.deepEqual(result.filters, { startDate: '2025-01-31', endDate: '2025-02-01' });
   }
 });
@@ -598,7 +598,7 @@ test('monthly history sums overlapping targets without duplicate month rows and 
     filters: { userId: 47, startMonth: '2026-10', endMonth: '2026-12' },
   });
   assert.equal(result.summary.totalTargetMonths, 3);
-  assert.equal(result.monthlyData[2].targets.totalOrders.target, 220);
+  assert.equal(result.monthlyData[0].targets.totalOrders.target, 220);
   assert.equal(result.charts.totalOrders.data.length, 3);
 
   await assert.rejects(
@@ -625,7 +625,7 @@ test('monthly history formats Kolkata report months and preserves chart months',
       }],
     });
     const result = await service.monthlyHistory(actor, {
-      page: 2, limit: 1,
+      page: 1, limit: 1,
       filters: { userId: 47, startMonth: '2025-12', endMonth: '2026-01' },
     });
     assert.equal(result.monthlyData[0].reportMonth, 'Jan 2026');
@@ -633,7 +633,7 @@ test('monthly history formats Kolkata report months and preserves chart months',
       reportMonth: moment.tz('2026-01-01', 'Asia/Kolkata').startOf('month').unix(),
     }, { ...hostSettings, timeZone: 'Asia/Kolkata' }).reportMonth);
     assert.equal(result.pagination.total, 2);
-    assert.deepEqual(result.charts.totalOrders.data.map((point) => point.month), ['2025-12', '2026-01']);
+    assert.deepEqual(result.charts.totalOrders.data.map((point) => point.month), ['2026-01', '2025-12']);
     assert.deepEqual(result.filters, { startMonth: '2025-12', endMonth: '2026-01' });
   }
 });
@@ -664,8 +664,8 @@ test('history target metrics match consolidated calculations, including zero and
   const monthlyConsolidated = await service.monthlyReport(actor, { filters: { reportMonth: '2025-01' } });
 
   for (const [history, consolidated] of [
-    [daily.dailyData[0], dailyConsolidated.employees[0]],
-    [monthly.monthlyData[0], monthlyConsolidated.employees[0]],
+    [daily.dailyData[1], dailyConsolidated.employees[0]],
+    [monthly.monthlyData[1], monthlyConsolidated.employees[0]],
   ]) {
     assert.deepEqual(history.targets, consolidated.targets);
     assert.deepEqual(history.targets.totalOrders, {
@@ -678,14 +678,14 @@ test('history target metrics match consolidated calculations, including zero and
       target: 0, achieved: 2, remaining: 0, achievementPercentage: 0,
     });
   }
-  assert.deepEqual(daily.dailyData[1].targets.totalOrders, {
+  assert.deepEqual(daily.dailyData[0].targets.totalOrders, {
     target: 3, achieved: 0, remaining: 3, achievementPercentage: 0,
   });
-  assert.deepEqual(monthly.monthlyData[1].targets.totalOrders, {
+  assert.deepEqual(monthly.monthlyData[0].targets.totalOrders, {
     target: 3, achieved: 0, remaining: 3, achievementPercentage: 0,
   });
-  assert.deepEqual(daily.charts.totalOrders.data[0], { date: '2025-01-01', target: 3, achieved: 2 });
-  assert.deepEqual(monthly.charts.totalOrders.data[0], { month: '2025-01', target: 3, achieved: 2 });
+  assert.deepEqual(daily.charts.totalOrders.data[1], { date: '2025-01-01', target: 3, achieved: 2 });
+  assert.deepEqual(monthly.charts.totalOrders.data[1], { month: '2025-01', target: 3, achieved: 2 });
 });
 
 test('daily and monthly consolidated reports accept userId as one ID or an array', async () => {
@@ -806,7 +806,7 @@ test('empty consolidated reports return shared empty pagination metadata', async
   }
 });
 
-test('history reports paginate rows while retaining complete summaries and chart series', async () => {
+test('admin and app histories paginate newest-first rows while retaining complete summaries and charts', async () => {
   const start = moment.tz('2025-01-01', 'Asia/Kolkata').startOf('day').unix();
   const baseTarget = {
     applicableToAllUsers: true, endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
@@ -822,9 +822,12 @@ test('history reports paginate rows while retaining complete summaries and chart
   for (const [method, key, dateKey, filters, total, lastPageSize] of [
     ['dailyHistory', 'dailyData', 'reportDate', { userId: 47, startDate: '2025-01-01', endDate: '2025-01-16' }, 16, 6],
     ['monthlyHistory', 'monthlyData', 'reportMonth', { userId: 47, startMonth: '2025-01', endMonth: '2025-12' }, 12, 2],
+    ['appDailyHistory', 'dailyData', 'reportDate', { startDate: '2025-01-01', endDate: '2025-01-16' }, 16, 6],
+    ['appMonthlyHistory', 'monthlyData', 'reportMonth', { startMonth: '2025-01', endMonth: '2025-12' }, 12, 2],
   ]) {
-    const first = await service[method](actor, { filters });
-    const second = await service[method](actor, { filters: { ...filters, page: 1, limit: 1 }, page: 2 });
+    const reportActor = method.startsWith('app') ? { hostId: 7, id: 47 } : actor;
+    const first = await service[method](reportActor, { filters });
+    const second = await service[method](reportActor, { filters: { ...filters, page: 1, limit: 1 }, page: 2 });
     assert.deepEqual(first.pagination, {
       total, page: 1, limit: 10, totalPages: 2, hasNextPage: true,
       hasPreviousPage: false, nextPage: 2, previousPage: null,
@@ -835,17 +838,25 @@ test('history reports paginate rows while retaining complete summaries and chart
     });
     assert.equal(first[key].length, 10);
     assert.equal(second[key].length, lastPageSize);
-    assert.equal(first[key][9][dateKey], key === 'dailyData' ? '2025-01-10' : 'Oct 2025');
-    assert.equal(second[key][0][dateKey], key === 'dailyData' ? '2025-01-11' : 'Nov 2025');
+    assert.equal(first[key][0][dateKey], key === 'dailyData' ? '2025-01-16' : 'Dec 2025');
+    assert.equal(first[key][9][dateKey], key === 'dailyData' ? '2025-01-07' : 'Mar 2025');
+    assert.equal(second[key][0][dateKey], key === 'dailyData' ? '2025-01-06' : 'Feb 2025');
     assert.equal(first.charts.totalOrders.data.length, total);
     assert.deepEqual(second.charts, first.charts);
     assert.deepEqual(second.summary, first.summary);
-    const beyond = await service[method](actor, { filters, page: 3 });
+    const download = await service[method](reportActor, { filters, page: 2, download: true });
+    assert.deepEqual(download[key], [...first[key], ...second[key]]);
+    assert.deepEqual(download.charts, first.charts);
+    for (const chart of Object.values(download.charts)) {
+      const periods = chart.data.map((point) => point.date ?? point.month);
+      assert.deepEqual(periods, [...periods].sort().reverse());
+    }
+    const beyond = await service[method](reportActor, { filters, page: 3 });
     assert.deepEqual(beyond[key], []);
     assert.equal(beyond.pagination.previousPage, 2);
     assert.deepEqual(beyond.charts, first.charts);
 
-    const custom = await service[method](actor, { filters, page: 2, limit: 3 });
+    const custom = await service[method](reportActor, { filters, page: 2, limit: 3 });
     assert.equal(custom[key].length, 3);
     assert.equal(custom[key][0][dateKey], first[key][3][dateKey]);
     assert.equal(custom.pagination.total, total);
@@ -986,9 +997,9 @@ for (const period of ['DAILY', 'MONTHLY']) {
     for (const [key, scale] of [
       ['totalOrders', 1], ['orderAmount', 10], ['totalVisits', 2], ['newCustomers', 3],
     ]) {
-      assert.deepEqual(rows.map((row) => row.targets[key].target), [1, 35, 210].map((n) => n * scale));
-      assert.deepEqual(history.charts[key].data.map((point) => point.target), [1, 35, 210].map((n) => n * scale));
-      assert.deepEqual(history.charts[key].data.map((point) => point.achieved), [2, 5, 6].map((n) => n * scale));
+      assert.deepEqual(rows.map((row) => row.targets[key].target), [210, 35, 1].map((n) => n * scale));
+      assert.deepEqual(history.charts[key].data.map((point) => point.target), [210, 35, 1].map((n) => n * scale));
+      assert.deepEqual(history.charts[key].data.map((point) => point.achieved), [6, 5, 2].map((n) => n * scale));
     }
   });
 }
@@ -1032,8 +1043,8 @@ test('daily reports resolve revisions and assignment transitions at Kolkata boun
   const history = await service.dailyHistory(actor, {
     filters: { userId: 47, startDate: '2025-01-01', endDate: '2025-01-03' },
   });
-  assert.deepEqual(history.dailyData.map((row) => row.reportDate), ['2025-01-01', '2025-01-02']);
-  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [10, 20]);
+  assert.deepEqual(history.dailyData.map((row) => row.reportDate), ['2025-01-02', '2025-01-01']);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [20, 10]);
 });
 
 test('monthly reports resolve mode, metrics and summaries independently for each Kolkata month', async () => {
@@ -1074,9 +1085,9 @@ test('monthly reports resolve mode, metrics and summaries independently for each
   const history = await service.monthlyHistory(actor, {
     filters: { userId: 47, startMonth: '2025-01', endMonth: '2025-03' },
   });
-  assert.deepEqual(history.monthlyData.map((row) => row.reportMonth), ['Jan 2025', 'Feb 2025']);
-  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [10, 20]);
-  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.achieved), [5, 4]);
+  assert.deepEqual(history.monthlyData.map((row) => row.reportMonth), ['Feb 2025', 'Jan 2025']);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.target), [20, 10]);
+  assert.deepEqual(history.charts.totalOrders.data.map((point) => point.achieved), [4, 5]);
 });
 
 test('foreign-timezone effective instants are compared to Kolkata boundaries without conversion', async () => {
@@ -1284,8 +1295,8 @@ test('daily history excludes a removed employee until a later reassignment', asy
   const result = await service.dailyHistory(actor, {
     filters: { userId: 47, startDate: '2025-01-01', endDate: '2025-01-03' },
   });
-  assert.deepEqual(result.dailyData.map((row) => row.reportDate), ['2025-01-01', '2025-01-03']);
-  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [1, 3]);
+  assert.deepEqual(result.dailyData.map((row) => row.reportDate), ['2025-01-03', '2025-01-01']);
+  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [3, 1]);
   assert.deepEqual(result.charts.totalOrders.data.map((point) => point.target), [5, 5]);
 });
 
@@ -1306,5 +1317,5 @@ test('monthly history spanning the future retains past and month-to-date summari
   const result = await service.monthlyHistory(actor, {
     filters: { userId: 47, startMonth: '2025-01', endMonth: '2025-03' },
   });
-  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [1, 2, 0]);
+  assert.deepEqual(result.charts.totalOrders.data.map((point) => point.achieved), [0, 2, 1]);
 });
