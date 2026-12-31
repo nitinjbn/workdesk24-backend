@@ -21,7 +21,7 @@ Super admin: report type + template + sender
                      |
 Host admin: schedule + recipients
                      |
-Redis/BullMQ report job (every minute)
+Redis/BullMQ report job (every 15 minutes)
                      |
 MySQL discovery -> one execution per recipient -> report worker
                      |                              |
@@ -122,6 +122,12 @@ filtered by their event timestamps. A delayed or retried generation can include
 late-synced or edited records. Once generated, the message parameters are
 snapshotted and reused for retries; the first generation is not a historical
 database snapshot of exactly what was known at the scheduled time.
+
+The report job checks for due schedules every 15 minutes, at minutes 00, 15,
+30, and 45 of each UTC hour. A schedule whose local time falls between those
+checks is normally picked up at the next check, up to 15 minutes later; worker
+delays or backlog can make it later still. The report period remains based on
+the configured scheduled time, not the processing time.
 
 ## 4. Metrics and template variables
 
@@ -359,7 +365,7 @@ report transactions.
 
 ## 8. Processing, statuses, and recovery
 
-Each minute, the registered report job:
+Every 15 minutes, the registered report job:
 
 1. Discovers up to 100 due schedules of implemented report types. Each
    discovery locks and rechecks a schedule, snapshots the enabled recipients,
@@ -389,10 +395,12 @@ across a network failure.
 | `FAILED` | Processing or a definite delivery attempt failed; retry only if eligible. |
 | `UNKNOWN` | A stale send has an unresolved outcome; do not blindly resend. |
 
-Eligible definite failures use backoff of approximately one minute after the
+Eligible definite failures have a minimum backoff of one minute after the
 first attempt and two minutes after the second, with at most three total
-attempts. Generation failures also consume attempts. A disabled schedule,
-recipient, or report type is not eligible for processing.
+attempts. They are processed on a subsequent 15-minute report job run, and
+worker delays or backlog may extend the wait. Generation failures also consume
+attempts. A disabled schedule, recipient, or report type is not eligible for
+processing.
 
 If the worker crashes or times out after Meta might have accepted a message,
 the stale `SENDING` record is reconciled from the linked transaction where
@@ -476,8 +484,9 @@ npm run worker
 
 `npm run scheduler` registers the repeatable jobs and exits; `npm run worker`
 is the long-running worker process. Run them according to the deployment
-platform's process configuration. Re-run scheduler registration after changing
-the flags: when either is not `true`, it removes the report job scheduler.
+platform's process configuration. Re-run scheduler registration after deploying
+the 15-minute interval or changing the flags: when either flag is not `true`,
+it removes the report job scheduler.
 Disabling the flags does not delete schedules or history.
 
 Monitor the report queue, worker errors, `FAILED` and `UNKNOWN` executions,

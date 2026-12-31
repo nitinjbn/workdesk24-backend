@@ -34,7 +34,7 @@ test('report scheduler and processor require both feature flags', async () => {
     process.env.SCHEDULED_REPORTS_ENABLED = 'true';
     await registerReportSchedulers();
     assert.equal(calls[1][0], 'upsert');
-    assert.equal(calls[1][2].pattern, '* * * * *');
+    assert.deepEqual(calls[1][2], { pattern: '*/15 * * * *', tz: 'UTC' });
     assert.deepEqual(await new ReportProcessor().process({ name: 'process-scheduled-reports' }), { processed: 1 });
     await assert.rejects(new ReportProcessor().process({ name: 'other' }), /Unknown report job/);
   } finally {

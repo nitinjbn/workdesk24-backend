@@ -8,7 +8,7 @@ export async function registerReportSchedulers(): Promise<void> {
   }
   await reportQueue.upsertJobScheduler(
     'process-scheduled-reports',
-    { pattern: '* * * * *', tz: 'UTC' },
+    { pattern: '*/15 * * * *', tz: 'UTC' },
     {
       name: 'process-scheduled-reports',
       data: {},
