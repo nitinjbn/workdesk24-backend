@@ -96,6 +96,8 @@ import { initArea } from './schemas/Area';
 import { initAreaPolygon } from './schemas/AreaPolygon';
 import { initOrderShareTemplate } from './schemas/OrderShareTemplate';
 import { initWhatsAppModels } from './schemas/WhatsApp';
+import { initScheduledReportCatalogModels } from './schemas/ScheduledReportCatalog';
+import { initScheduledReportExecutionModels } from './schemas/ScheduledReportExecution';
 
 dotenv.config();
 
@@ -240,12 +242,16 @@ const EmployeeTarget = initEmployeeTarget(sequelize);
 const EmployeeTargetAssignment = initEmployeeTargetAssignment(sequelize);
 const EmployeeTargetRevision = initEmployeeTargetRevision(sequelize);
 const whatsAppModels = initWhatsAppModels(sequelize);
+const scheduledReportCatalogModels = initScheduledReportCatalogModels(sequelize);
+const scheduledReportExecutionModels = initScheduledReportExecutionModels(sequelize);
 const TaskLogs = initTaskLogs(sequelize);
 const TaskComments = initTaskComments(sequelize);
 const TaskAttachments = initTaskAttachments(sequelize);
 // Store models in an object
 const db: any = {
   ...whatsAppModels,
+  ...scheduledReportCatalogModels,
+  ...scheduledReportExecutionModels,
   Host,
   HostSettings,
   HostSubscription,

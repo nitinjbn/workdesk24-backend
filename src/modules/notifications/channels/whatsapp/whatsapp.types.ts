@@ -32,6 +32,7 @@ export interface WhatsAppTemplate {
 export interface WhatsAppTransaction {
   id: number;
   hostId: number;
+  senderHostId?: number;
   configurationId: number;
   phoneNumberId: string;
   templateId: number | null;

@@ -5,6 +5,7 @@ import {
   whatsAppTransactionColumns,
   whatsAppWebhookEventColumns,
 } from './WhatsAppSchemaV1';
+import { whatsAppTransactionSenderHostIdColumn } from './WhatsAppSchemaV2';
 
 export function initWhatsAppModels(sequelize: Sequelize) {
   const options = (tableName: string) => ({ tableName, timestamps: false });
@@ -14,7 +15,10 @@ export function initWhatsAppModels(sequelize: Sequelize) {
       defaultScope: { attributes: { exclude: ['accessTokenEncrypted'] } },
     }),
     WhatsAppTemplate: sequelize.define('WhatsAppTemplate', whatsAppTemplateColumns, options('wd_whatsapp_templates')),
-    WhatsAppTransaction: sequelize.define('WhatsAppTransaction', whatsAppTransactionColumns, options('wd_whatsapp_transactions')),
+    WhatsAppTransaction: sequelize.define('WhatsAppTransaction', {
+      ...whatsAppTransactionColumns,
+      senderHostId: whatsAppTransactionSenderHostIdColumn,
+    }, options('wd_whatsapp_transactions')),
     WhatsAppWebhookEvent: sequelize.define('WhatsAppWebhookEvent', whatsAppWebhookEventColumns, options('wd_whatsapp_webhook_events')),
   };
 }

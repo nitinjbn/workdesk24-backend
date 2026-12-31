@@ -7,6 +7,7 @@ import {
 import { requireSuperAdminCsrfToken } from '../../../shared/middleware/csrf.middleware';
 import superAdminAuthController from '../../../modules/superadmin/controllers/auth.controller';
 import hostRoutes from './hosts.routes';
+import scheduledReportCatalogRoutes from './scheduled-report-catalog.routes';
 import { apiLogRouteContext } from '../../../modules/api-logs';
 
 const router = Router();
@@ -45,5 +46,6 @@ router.use(requireSuperAdminRole);
 router.use(requireSuperAdminCsrfToken);
 
 router.use(apiLogRouteContext('superadmin', 'hosts'), hostRoutes);
+router.use(apiLogRouteContext('superadmin', 'reports'), scheduledReportCatalogRoutes);
 
 export default router;

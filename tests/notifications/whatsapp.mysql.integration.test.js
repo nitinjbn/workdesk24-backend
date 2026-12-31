@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { randomBytes, randomUUID, createHmac } = require('node:crypto');
 const Sequelize = require('sequelize');
 const migration = require('../../src/migrations/20261231160000-create-whatsapp-tables');
+const senderMigration = require('../../src/migrations/20270101092000-add-whatsapp-sender-host');
 
 test('isolated MySQL: configuration, templates, messages and webhook events remain tenant scoped', {
   skip: !process.env.WHATSAPP_TEST_MYSQL_SOCKET ? 'Requires an isolated MySQL socket' : false,
@@ -26,6 +27,8 @@ test('isolated MySQL: configuration, templates, messages and webhook events rema
     await db.query('INSERT INTO wd_users (id,hostId) VALUES (10,7), (11,8)');
     await migration.up(db.getQueryInterface());
     await migration.up(db.getQueryInterface());
+    await senderMigration.up(db.getQueryInterface());
+    await senderMigration.up(db.getQueryInterface());
 
     const modelsPath = require.resolve('../../src/models');
     require.cache[modelsPath] = { id: modelsPath, filename: modelsPath, loaded: true, exports: { sequelize: db } };

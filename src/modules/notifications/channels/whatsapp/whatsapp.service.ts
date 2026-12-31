@@ -9,6 +9,20 @@ import type { WhatsAppConfiguration, WhatsAppTemplate, WhatsAppTransaction } fro
 
 type Body = Record<string, unknown>;
 
+export interface ScheduledWhatsAppRequest {
+  hostId: number;
+  senderHostId: number;
+  executionId: number;
+  workerId: string;
+  leaseSeconds: number;
+  recipientPhone: string;
+  recipientUserId: number | null;
+  templateName: string;
+  languageCode: string;
+  parameters: string[] | Record<string, string>;
+  previousTransactionId: number | null;
+}
+
 function fail(message: string, status = 400): never {
   throw createConfiguredError('WHATSAPP_ERROR', message, status, 'WHATSAPP_ERROR');
 }
@@ -230,32 +244,65 @@ export class WhatsAppService {
   }
 
   async sendTemplateMessage(hostId: number, input: Body, retryOf?: number) {
+    return this.submitTemplateMessage(hostId, input, retryOf);
+  }
+
+  async sendScheduledReport(request: ScheduledWhatsAppRequest) {
+    const hostId = id(request.hostId, 'host ID');
+    const senderHostId = id(request.senderHostId, 'sender host ID');
+    const executionId = id(request.executionId, 'execution ID');
+    const workerId = text(request.workerId, 'worker ID', 128);
+    const leaseSeconds = id(request.leaseSeconds, 'lease duration');
+    const retryOf = request.previousTransactionId === null ? undefined : id(request.previousTransactionId, 'previous transaction ID');
+    return this.submitTemplateMessage(hostId, {
+      recipientPhone: request.recipientPhone, recipientUserId: request.recipientUserId,
+      templateName: request.templateName, languageCode: request.languageCode, parameters: request.parameters,
+      purpose: 'SCHEDULED_REPORT', referenceType: 'REPORT_EXECUTION', referenceId: executionId,
+    }, retryOf, { senderHostId, executionId, workerId, leaseSeconds });
+  }
+
+  private async submitTemplateMessage(
+    hostId: number,
+    input: Body,
+    retryOf?: number,
+    scheduled?: { senderHostId: number; executionId: number; workerId: string; leaseSeconds: number }
+  ) {
     if (process.env.WHATSAPP_ENABLED !== 'true') fail('WhatsApp integration is not enabled.', 503);
     const phoneInput = text(input.recipientPhone, 'recipient phone', 32);
     if (!/^\+[1-9]\d{6,14}$/.test(phoneInput)) fail('Recipient phone must use international E.164 format.');
     const phone = parsePhoneNumberFromString(phoneInput);
     if (!phone?.isValid()) fail('Invalid recipient phone.');
-    const config = await this.requireConnected(hostId, true);
+    const senderHostId = scheduled?.senderHostId ?? hostId;
+    const config = await this.requireConnected(senderHostId, true);
     const templateName = text(input.templateName, 'template name', 128);
     const languageCode = text(input.languageCode, 'language code', 32);
-    const template = await this.repo.template(hostId, { name: templateName, language: languageCode });
+    const template = await this.repo.template(senderHostId, { name: templateName, language: languageCode });
     if (!template || template.metaStatus !== 'APPROVED' || !template.isEnabled || Number(template.configurationId) !== Number(config.id)) {
       fail('An enabled, approved WhatsApp template is required.', 409);
     }
     const body = buildMessage(template, phone.number, input.parameters ?? []);
     const recipientUserId = input.recipientUserId == null ? null : id(input.recipientUserId, 'recipient user ID');
     if (recipientUserId !== null && !await this.repo.userExists(hostId, recipientUserId)) fail('Recipient user not found.', 404);
+    const purpose = text(input.purpose, 'purpose', 128);
+    const referenceType = text(input.referenceType, 'reference type', 64, true) || null;
+    if (!scheduled && purpose === 'SCHEDULED_REPORT' && referenceType === 'REPORT_EXECUTION') {
+      fail('Scheduled report messages can only be sent by the report worker.', 409);
+    }
     const api = credentials(config);
     const now = Math.floor(Date.now() / 1000);
     const transactionId = await this.repo.createTransaction({
-      hostId, configurationId: Number(config.id), phoneNumberId: config.phoneNumberId, templateId: Number(template.id),
+      hostId, senderHostId, configurationId: Number(config.id), phoneNumberId: config.phoneNumberId, templateId: Number(template.id),
       recipientPhone: phone.number, recipientUserId,
       recipientType: text(input.recipientType, 'recipient type', 32, true) || null,
-      messageType: 'TEMPLATE', purpose: text(input.purpose, 'purpose', 128),
-      referenceType: text(input.referenceType, 'reference type', 64, true) || null,
+      messageType: 'TEMPLATE', purpose,
+      referenceType,
       referenceId: input.referenceId == null ? null : referenceId(input.referenceId),
       messageBody: body, status: 'PENDING', createdAt: now,
-    }, retryOf);
+    }, retryOf, scheduled ? {
+      hostId, senderHostId, executionId: scheduled.executionId, workerId: scheduled.workerId,
+      leaseSeconds: scheduled.leaseSeconds, now, recipientPhone: phone.number, recipientUserId,
+      templateName, languageCode,
+    } : undefined);
     await this.repo.updateTransaction(hostId, transactionId, { status: 'PROCESSING' });
     let metaMessageId: string;
     try {
@@ -299,6 +346,9 @@ export class WhatsAppService {
 
   async retryMessage(hostId: number, transactionId: unknown) {
     const previous = await this.getMessage(hostId, transactionId);
+    if (previous.purpose === 'SCHEDULED_REPORT' && previous.referenceType === 'REPORT_EXECUTION') {
+      fail('Scheduled report messages can only be retried through report executions.', 409);
+    }
     if (previous.status !== 'FAILED' || !previous.isRetryable || !previous.templateId) fail('This message is not eligible for retry.', 409);
     const template = await this.getTemplate(hostId, previous.templateId);
     const body = record(json(previous.messageBody));

@@ -23,6 +23,11 @@
       "type": "string"
     },
     {
+      "key": "SUPER_ADMIN_CSRF",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "WHATSAPP_ACCESS_TOKEN",
       "value": "",
       "type": "string"
@@ -39,6 +44,36 @@
     }
   ],
   "item": [
+    {
+      "name": "Scheduled report catalog (super admin)",
+      "description": "Catalog configuration only. Scheduled report generation and delivery are not implemented yet. Super-admin authentication and CSRF cookies are required.",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{TOKEN}}", "type": "string" }] },
+      "item": [
+        { "name": "List report types", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{SUPER_ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/report-types/list" } },
+        { "name": "Save report type", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{SUPER_ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"reportType\":\"BUSINESS_SUMMARY\",\"templateName\":\"daily_business_report\",\"languageCode\":\"en_US\",\"senderType\":\"WORKDESK24\",\"isEnabled\":false}" }, "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/report-types/save" } },
+        { "name": "Get sender settings", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{SUPER_ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/settings/get" } },
+        { "name": "Set Workdesk24 sender host", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{SUPER_ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"platformHostId\":1}" }, "url": "{{BASE_URL}}/api/v1/superadmin/report-schedules/settings/save" } }
+      ]
+    },
+    {
+      "name": "Scheduled report catalog (admin)",
+      "description": "Schedule configuration is available, but automatic report generation and delivery are not implemented. Report filters must be empty. Admin authentication and CSRF cookies are required.",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{TOKEN}}", "type": "string" }] },
+      "item": [
+        { "name": "List enabled report types", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/report-types/list" } },
+        { "name": "Save schedule", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"reportType\":\"BUSINESS_SUMMARY\",\"frequency\":\"DAILY\",\"scheduleTime\":\"18:00\",\"timeZone\":\"Asia/Kolkata\",\"reportFilters\":{},\"isEnabled\":false,\"recipients\":[{\"recipientPhone\":\"+12025550123\",\"isEnabled\":true}]}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/save" } },
+        { "name": "List schedules", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"page\":1,\"limit\":20}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/list" } },
+        { "name": "Get schedule", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"id\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/get" } },
+        { "name": "Update schedule status", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"id\":1,\"isEnabled\":false}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/updateStatus" } },
+        { "name": "Delete schedule", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"id\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/delete" } },
+        { "name": "Save recipient", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"scheduleId\":1,\"recipient\":{\"recipientPhone\":\"+12025550123\",\"isEnabled\":true}}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/save" } },
+        { "name": "Update recipient status", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"scheduleId\":1,\"recipientId\":1,\"isEnabled\":false}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/updateStatus" } },
+        { "name": "Delete recipient", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"scheduleId\":1,\"recipientId\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/recipients/delete" } },
+        { "name": "List report executions", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"page\":1,\"limit\":20}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/list" } },
+        { "name": "Get report execution", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"id\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/get" } },
+        { "name": "Retry report execution", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"id\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/retry" } }
+      ]
+    },
     {
       "name": "WhatsApp",
       "description": "Admin requests require the admin auth and CSRF cookies as well as the CSRF header. Webhook requests are public and POST requires a signature over the exact raw body.",

@@ -28,6 +28,7 @@ import areasRoutes from './areas.routes';
 import hostSettingsRoutes from './host-settings.routes';
 import targetRoutes from './targets.routes';
 import whatsappRoutes from './whatsapp.routes';
+import scheduledReportCatalogRoutes from './scheduled-report-catalog.routes';
 import { apiLogRouteContext } from '../../../modules/api-logs';
 import { requireSupportReadOnlyPolicy } from '../../../shared/middleware/support-access.middleware';
 import { loadAdminAccessContext } from '../../../shared/middleware/admin-access-context.middleware';
@@ -100,5 +101,6 @@ router.use('/areas', apiLogRouteContext('admin', 'areas'), areasRoutes);
 router.use('/host-settings', apiLogRouteContext('admin', 'host-settings'), hostSettingsRoutes);
 router.use('/targets', apiLogRouteContext('admin', 'targets'), targetRoutes);
 router.use('/whatsapp', apiLogRouteContext('admin', 'whatsapp'), whatsappRoutes);
+router.use(apiLogRouteContext('admin', 'reports'), scheduledReportCatalogRoutes);
 
 export default router;

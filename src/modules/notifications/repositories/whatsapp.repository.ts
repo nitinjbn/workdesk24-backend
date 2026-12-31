@@ -1,5 +1,6 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import { sequelize } from '../../../models';
+import { logger } from '../../../config/database';
 import { createConfiguredError } from '../../../shared/utils/error.util';
 import type {
   WhatsAppConfiguration,
@@ -7,6 +8,7 @@ import type {
   WhatsAppTransaction,
 } from '../channels/whatsapp/whatsapp.types';
 import { advanceWhatsAppStatus, type WhatsAppStatus } from '../channels/whatsapp/whatsapp-webhook.util';
+import scheduledReportExecutionService, { type ScheduledReportSendFence } from '../../reporting/services/scheduled-report-execution.service';
 
 type Params = Record<string, string | number | boolean | null>;
 export type ConfigurationInput = Omit<WhatsAppConfiguration, 'id' | 'accessTokenEncrypted' | 'connectionStatus' | 'isEnabled' | 'tokenExpiresAt'> & {
@@ -148,9 +150,20 @@ export class WhatsAppRepository {
 
   async createTransaction(
     input: Omit<WhatsAppTransaction, 'id' | 'metaMessageId' | 'errorCode' | 'errorMessage' | 'isRetryable' | 'sentAt' | 'deliveredAt' | 'readAt' | 'failedAt'>,
-    retryOf?: number
+    retryOf?: number,
+    scheduled?: ScheduledReportSendFence
   ): Promise<number> {
     return sequelize.transaction(async (transaction) => {
+      if (scheduled) {
+        if (input.hostId !== scheduled.hostId || input.senderHostId !== scheduled.senderHostId ||
+            input.recipientPhone !== scheduled.recipientPhone || input.recipientUserId !== scheduled.recipientUserId ||
+            input.purpose !== 'SCHEDULED_REPORT' || input.referenceType !== 'REPORT_EXECUTION' ||
+            input.referenceId !== String(scheduled.executionId)) {
+          throw new Error('WhatsApp transaction does not match the scheduled report claim.');
+        }
+        const previousId = await scheduledReportExecutionService.lockForSend(scheduled, transaction);
+        if ((previousId ?? undefined) !== retryOf) throw new Error('Scheduled report retry does not match its previous transaction.');
+      }
       if (retryOf !== undefined) {
         const previous = await sequelize.query<{ status: string; isRetryable: number }>(
           'SELECT status,isRetryable FROM wd_whatsapp_transactions WHERE hostId=:hostId AND id=:retryOf AND isDeleted=0 FOR UPDATE',
@@ -162,10 +175,11 @@ export class WhatsAppRepository {
       }
       const [id] = await sequelize.query(
         'INSERT INTO wd_whatsapp_transactions ' +
-        '(hostId,configurationId,phoneNumberId,templateId,recipientPhone,recipientUserId,recipientType,messageType,purpose,referenceType,referenceId,messageBody,status,createdAt,updatedAt) ' +
-        'VALUES (:hostId,:configurationId,:phoneNumberId,:templateId,:recipientPhone,:recipientUserId,:recipientType,:messageType,:purpose,:referenceType,:referenceId,:messageBody,:status,:createdAt,:createdAt)',
-        { replacements: { ...input, messageBody: JSON.stringify(input.messageBody) }, type: QueryTypes.INSERT, transaction }
+        '(hostId,senderHostId,configurationId,phoneNumberId,templateId,recipientPhone,recipientUserId,recipientType,messageType,purpose,referenceType,referenceId,messageBody,status,createdAt,updatedAt) ' +
+        'VALUES (:hostId,:senderHostId,:configurationId,:phoneNumberId,:templateId,:recipientPhone,:recipientUserId,:recipientType,:messageType,:purpose,:referenceType,:referenceId,:messageBody,:status,:createdAt,:createdAt)',
+        { replacements: { ...input, senderHostId: input.senderHostId ?? input.hostId, messageBody: JSON.stringify(input.messageBody) }, type: QueryTypes.INSERT, transaction }
       );
+      if (scheduled) await scheduledReportExecutionService.linkSending(scheduled, Number(id), transaction);
       return Number(id);
     });
   }
@@ -182,11 +196,53 @@ export class WhatsAppRepository {
     const allowed = ['status', 'metaMessageId', 'errorCode', 'errorMessage', 'isRetryable', 'sentAt', 'failedAt'];
     const fields = Object.keys(values);
     if (!fields.length || fields.some((field) => !allowed.includes(field))) throw new Error('Invalid WhatsApp transaction update.');
-    await sequelize.query(
-      `UPDATE wd_whatsapp_transactions SET ${fields.map((field) => `${field}=:${field}`).join(',')},updatedAt=:now ` +
+    await sequelize.transaction(async (transaction) => {
+      const rows = await sequelize.query<{ purpose: string; referenceType: string | null }>(
+        'SELECT purpose,referenceType FROM wd_whatsapp_transactions WHERE hostId=:hostId AND id=:id AND isDeleted=0 FOR UPDATE',
+        { replacements: { hostId, id }, type: QueryTypes.SELECT, transaction }
+      );
+      if (!rows.length) throw new Error('WhatsApp transaction not found.');
+      await sequelize.query(
+        `UPDATE wd_whatsapp_transactions SET ${fields.map((field) => `${field}=:${field}`).join(',')},updatedAt=:now ` +
+        'WHERE hostId=:hostId AND id=:id AND isDeleted=0',
+        { replacements: { ...values, hostId, id, now: Math.floor(Date.now() / 1000) }, transaction }
+      );
+      if (rows[0].purpose === 'SCHEDULED_REPORT' && rows[0].referenceType === 'REPORT_EXECUTION') {
+        await this.syncScheduledReportDelivery(hostId, id, transaction);
+      }
+    });
+  }
+
+  private async syncScheduledReportDelivery(hostId: number, id: number, transaction: Transaction): Promise<void> {
+    const rows = await sequelize.query<{
+      referenceId: string | null;
+      status: WhatsAppStatus;
+      sentAt: number | null;
+      deliveredAt: number | null;
+      readAt: number | null;
+      failedAt: number | null;
+      isRetryable: number | boolean;
+      errorMessage: string | null;
+    }>(
+      'SELECT referenceId,status,sentAt,deliveredAt,readAt,failedAt,isRetryable,errorMessage FROM wd_whatsapp_transactions ' +
       'WHERE hostId=:hostId AND id=:id AND isDeleted=0',
-      { replacements: { ...values, hostId, id, now: Math.floor(Date.now() / 1000) } }
+      { replacements: { hostId, id }, type: QueryTypes.SELECT, transaction }
     );
+    if (!rows.length) throw new Error('WhatsApp transaction not found during report synchronization.');
+    const message = rows[0];
+    if (message.status !== 'SENT' && message.status !== 'DELIVERED' && message.status !== 'READ' && message.status !== 'FAILED') return;
+    const executionId = Number(message.referenceId);
+    if (!Number.isSafeInteger(executionId) || executionId < 1) {
+      logger.warn('WhatsApp scheduled report transaction has an invalid reference.', { hostId, transactionId: id });
+      return;
+    }
+    const matched = await scheduledReportExecutionService.syncDelivery({
+      hostId, executionId, transactionId: id, status: message.status,
+      sentAt: message.sentAt, deliveredAt: message.deliveredAt, readAt: message.readAt, failedAt: message.failedAt,
+      isRetryable: Number(message.isRetryable) === 1,
+      errorMessage: message.status === 'FAILED' ? message.errorMessage : null,
+    }, transaction);
+    if (!matched) logger.warn('WhatsApp scheduled report transaction has no matching execution.', { hostId, transactionId: id, executionId });
   }
 
   async listTransactions(hostId: number, filters: Params, page: number, limit: number, sort: 'ASC' | 'DESC') {
@@ -242,8 +298,8 @@ export class WhatsAppRepository {
       if (!events.length) return;
       const event = events[0];
       const payload: StoredWhatsAppEvent = typeof event.payload === 'string' ? JSON.parse(event.payload) : event.payload;
-      const rows = await sequelize.query<{ id: number; hostId: number; status: WhatsAppStatus; statusEventAt: number | null }>(
-        'SELECT id,hostId,status,statusEventAt FROM wd_whatsapp_transactions ' +
+      const rows = await sequelize.query<{ id: number; hostId: number; status: WhatsAppStatus; statusEventAt: number | null; purpose: string; referenceType: string | null }>(
+        'SELECT id,hostId,status,statusEventAt,purpose,referenceType FROM wd_whatsapp_transactions ' +
         'WHERE phoneNumberId=:phoneNumberId AND metaMessageId=:metaMessageId AND isDeleted=0 FOR UPDATE',
         { replacements: { phoneNumberId: event.phoneNumberId, metaMessageId: event.metaMessageId }, type: QueryTypes.SELECT, transaction }
       );
@@ -264,6 +320,9 @@ export class WhatsAppRepository {
           errorCode: payload.errorCode, now: Math.floor(Date.now() / 1000), id: message.id, hostId: message.hostId,
         }, transaction }
       );
+      if (message.purpose === 'SCHEDULED_REPORT' && message.referenceType === 'REPORT_EXECUTION') {
+        await this.syncScheduledReportDelivery(Number(message.hostId), Number(message.id), transaction);
+      }
       await sequelize.query(
         'UPDATE wd_whatsapp_webhook_events SET hostId=:hostId,processedAt=:now,updatedAt=:now WHERE id=:eventId',
         { replacements: { hostId: message.hostId, now: Math.floor(Date.now() / 1000), eventId }, transaction }
