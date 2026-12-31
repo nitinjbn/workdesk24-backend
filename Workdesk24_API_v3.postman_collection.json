@@ -297,6 +297,40 @@
       "description": "Mobile app endpoints - requires authentication",
       "item": [
         {
+          "name": "Targets",
+          "description": "Self-only targets vs achievements reports. hostId and userId come from the JWT, never the payload. Includes applicable all-user and selected-user targets from any creator in the authenticated host. Uses the same revision-aware calculations, response data, pagination and download behavior as admin target histories.",
+          "item": [
+            {
+              "name": "Daily Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"download\": false,\n  \"filters\": {}\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/targets/dailyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "targets", "dailyTargetsHistory"] },
+                "description": "Returns only the logged-in user's daily targets vs achievements. An empty body is supported. Optional filters.startDate and filters.endDate use YYYY-MM-DD and each independently defaults to today in Asia/Kolkata when omitted. Optional filters.teamId accepts a positive integer or digit-only string; the user must belong to the selected enabled team (leader or enabled member). Payload userId, hostId and createdByUserId cannot override authentication. page and limit paginate dailyData; download:true returns all matching rows without pagination. Summary and charts cover the complete range. Standard {success,message,data} response; data includes userId, employeeName, filters, summary, pagination (unless downloading), dailyData and charts. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409)."
+              },
+              "response": []
+            },
+            {
+              "name": "Monthly Target History",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{TOKEN}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 10,\n  \"download\": false,\n  \"filters\": {}\n}" },
+                "url": { "raw": "{{BASE_URL}}/api/v1/app/targets/monthlyTargetsHistory", "host": ["{{BASE_URL}}"], "path": ["api", "v1", "app", "targets", "monthlyTargetsHistory"] },
+                "description": "Returns only the logged-in user's monthly targets vs achievements. An empty body is supported. Optional filters.startMonth and filters.endMonth use YYYY-MM and each independently defaults to the current month in Asia/Kolkata when omitted. Optional filters.teamId accepts a positive integer or digit-only string; the user must belong to the selected enabled team (leader or enabled member). Payload userId, hostId and createdByUserId cannot override authentication. page and limit paginate monthlyData; download:true returns all matching rows without pagination. Completed months use full-month achievements; the current month uses month-to-date achievements. Summary and charts cover the complete range. Standard {success,message,data} response; data includes userId, employeeName, filters, summary, pagination (unless downloading), monthlyData and charts. Missing or ambiguous history returns TARGET_HISTORY_INTEGRITY (409)."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "List Areas",
           "request": {
             "method": "POST",

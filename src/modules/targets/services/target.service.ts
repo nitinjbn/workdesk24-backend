@@ -1119,6 +1119,26 @@ export class TargetService {
     return body.filters;
   }
 
+  private appHistoryBody(actor: TargetActor, body: Body, period: 'DAILY' | 'MONTHLY'): Body {
+    this.validateReportActor(actor);
+    if (!isRecord(body)) throw fail('Request body must be an object');
+    const filters = body.filters === undefined ? {} : this.validateReportFilters(body);
+    const currentPeriod = moment.tz(CONFIG.REPORTING.TIMEZONE).format(
+      period === 'DAILY' ? 'YYYY-MM-DD' : 'YYYY-MM'
+    );
+    const startField = period === 'DAILY' ? 'startDate' : 'startMonth';
+    const endField = period === 'DAILY' ? 'endDate' : 'endMonth';
+    return {
+      ...body,
+      filters: {
+        ...filters,
+        userId: actor.id,
+        [startField]: filters[startField] === undefined ? currentPeriod : filters[startField],
+        [endField]: filters[endField] === undefined ? currentPeriod : filters[endField],
+      },
+    };
+  }
+
   private reportPagination(body: Body) {
     const paginationValue = (value: unknown, field: string): number | string | null | undefined => {
       if (value === undefined || value === null) return undefined;
@@ -1179,9 +1199,10 @@ export class TargetService {
     period: 'DAILY' | 'MONTHLY',
     start: number,
     end: number,
-    transaction: Transaction
+    transaction: Transaction,
+    createdByUserId: number | null = actor.id
   ): Promise<ReportTargetRow[]> {
-    const rows = await this.repo.findReportTargets(actor.hostId, actor.id, period, start, end, transaction);
+    const rows = await this.repo.findReportTargets(actor.hostId, createdByUserId, period, start, end, transaction);
     const targets = rows
       .map((row) => {
         const startValue = period === 'DAILY' ? row.startDate : row.startMonth;
@@ -1479,6 +1500,24 @@ export class TargetService {
   }
 
   async dailyHistory(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
+    return this.dailyHistoryReport(actor, body, userAccess, actor.id);
+  }
+
+  async appDailyHistory(actor: TargetActor, body: Body) {
+    return this.dailyHistoryReport(
+      actor,
+      this.appHistoryBody(actor, body, 'DAILY'),
+      { allowedUserIds: [actor.id] },
+      null
+    );
+  }
+
+  private async dailyHistoryReport(
+    actor: TargetActor,
+    body: Body,
+    userAccess: UserAccessScope,
+    createdByUserId: number | null
+  ) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
@@ -1534,7 +1573,8 @@ export class TargetService {
         'DAILY',
         startDate,
         endDateExclusive,
-        transaction
+        transaction,
+        createdByUserId
       );
       const summaries = await this.repo.findReportSummaries(
         actor.hostId,
@@ -1711,6 +1751,24 @@ export class TargetService {
   }
 
   async monthlyHistory(actor: TargetActor, body: Body, userAccess: UserAccessScope) {
+    return this.monthlyHistoryReport(actor, body, userAccess, actor.id);
+  }
+
+  async appMonthlyHistory(actor: TargetActor, body: Body) {
+    return this.monthlyHistoryReport(
+      actor,
+      this.appHistoryBody(actor, body, 'MONTHLY'),
+      { allowedUserIds: [actor.id] },
+      null
+    );
+  }
+
+  private async monthlyHistoryReport(
+    actor: TargetActor,
+    body: Body,
+    userAccess: UserAccessScope,
+    createdByUserId: number | null
+  ) {
     this.validateReportActor(actor);
     const filters = this.validateReportFilters(body);
     const { page, limit, offset } = this.reportPagination(body);
@@ -1779,7 +1837,8 @@ export class TargetService {
         'MONTHLY',
         rangeStart,
         finalMonthEnd.unix(),
-        transaction
+        transaction,
+        createdByUserId
       );
       const rangeEnd = Math.max(
         rangeStart,

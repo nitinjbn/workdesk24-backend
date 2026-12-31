@@ -52,7 +52,7 @@ function fixture(overrides = {}) {
       const from = period === 'DAILY' ? target.startDate : target.startMonth;
       const to = period === 'DAILY' ? target.endDate : target.endMonth;
       const creator = Object.hasOwn(target, 'createdByUserId') ? target.createdByUserId : 8;
-      return (target.hostId ?? 7) === hostId && creator === createdByUserId &&
+      return (target.hostId ?? 7) === hostId && (createdByUserId === null || creator === createdByUserId) &&
         !target.isDeleted && (!target.targetPeriod || target.targetPeriod === period) &&
         from != null && from < end && (to == null || to >= start);
     }),
@@ -138,6 +138,150 @@ test('all four report controllers use the authenticated creator, not body IDs', 
       await targetController[method](req, { json() {} }, assert.ifError);
       assert.deepEqual(call.mock.calls.at(-1).arguments[0], { hostId: 7, id });
     }
+  }
+});
+
+test('app histories report only the authenticated employee across target creators within the host', async (t) => {
+  const date = moment.tz('2025-01-01', 'Asia/Kolkata').unix();
+  const employee = { hostId: 7, id: 47 };
+  const targets = ['DAILY', 'MONTHLY'].flatMap((targetPeriod, index) =>
+    [
+      { createdByUserId: 8, applicableToAllUsers: true, totalOrders: 10 },
+      { createdByUserId: 9, applicableToAllUsers: false, totalOrders: 5 },
+      { createdByUserId: 9, applicableToAllUsers: false, totalOrders: 90 },
+      { createdByUserId: 8, hostId: 99, applicableToAllUsers: true, totalOrders: 900 },
+    ].map((target, offset) => ({
+      ...target, id: index * 4 + offset + 1, targetPeriod,
+      startDate: targetPeriod === 'DAILY' ? date : null,
+      startMonth: targetPeriod === 'MONTHLY' ? date : null,
+      endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
+      totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0,
+    }))
+  );
+  const service = fixture({
+    targets,
+    assignments: [
+      { targetId: 2, userId: 47 }, { targetId: 3, userId: 56 },
+      { targetId: 6, userId: 47 }, { targetId: 7, userId: 56 },
+    ],
+    summaries: [
+      { userId: 47, reportDate: date, totalOrders: 4 },
+      { userId: 56, reportDate: date, totalOrders: 999 },
+    ],
+  });
+  const findUsers = t.mock.method(service.repo, 'findReportUsers', service.repo.findReportUsers);
+  const findSummaries = t.mock.method(service.repo, 'findReportSummaries', service.repo.findReportSummaries);
+  for (const [method, filters, field] of [
+    ['appDailyHistory', { startDate: '2025-01-01', endDate: '2025-01-01' }, 'dailyData'],
+    ['appMonthlyHistory', { startMonth: '2025-01', endMonth: '2025-01' }, 'monthlyData'],
+  ]) {
+    const result = await service[method](employee, {
+      hostId: 99, userId: 56, createdByUserId: 9,
+      filters: { ...filters, userId: [56], createdByUserId: 9, hostId: 99 },
+    });
+    assert.equal(result.userId, 47);
+    assert.equal(result[field].length, 1);
+    assert.equal(result[field][0].targets.totalOrders.target, 15);
+    assert.equal(result[field][0].targets.totalOrders.achieved, 4);
+    assert.equal(result.charts.totalOrders.data[0].target, 15);
+    assert.equal(result.charts.totalOrders.data[0].achieved, 4);
+    assert.deepEqual(findUsers.mock.calls.at(-1).arguments, [
+      7, [47], undefined, { marker: 'read' }, { allowedUserIds: [47] },
+    ]);
+    assert.deepEqual(findSummaries.mock.calls.at(-1).arguments.slice(0, 2), [7, [47]]);
+  }
+});
+
+test('app histories independently default omitted boundaries in the reporting timezone', async (t) => {
+  t.mock.method(moment, 'now', () => Date.parse('2026-12-31T20:00:00Z'));
+  const service = fixture();
+  for (const [method, start, end, today, earlier] of [
+    ['appDailyHistory', 'startDate', 'endDate', '2027-01-01', '2026-12-31'],
+    ['appMonthlyHistory', 'startMonth', 'endMonth', '2027-01', '2026-12'],
+  ]) {
+    for (const body of [{}, { filters: {} }, { filters: { [end]: today } }]) {
+      const result = await service[method]({ hostId: 7, id: 47 }, body);
+      assert.deepEqual(result.filters, { [start]: today, [end]: today });
+    }
+    const result = await service[method]({ hostId: 7, id: 47 }, { filters: { [start]: earlier } });
+    assert.deepEqual(result.filters, { [start]: earlier, [end]: today });
+  }
+});
+
+test('app histories retain team validation, date validation, pagination and download', async (t) => {
+  const date = moment.tz('2025-01-01', 'Asia/Kolkata').unix();
+  const service = fixture({
+    targets: ['DAILY', 'MONTHLY'].map((targetPeriod, index) => ({
+      id: index + 1, targetPeriod, applicableToAllUsers: true,
+      startDate: targetPeriod === 'DAILY' ? date : null,
+      startMonth: targetPeriod === 'MONTHLY' ? date : null,
+      endDate: null, endMonth: null, timeZone: 'Asia/Kolkata',
+      totalOrders: 10, totalOrderAmount: 0, totalVisits: 0, totalNewCustomers: 0,
+    })),
+  });
+  const findUsers = t.mock.method(service.repo, 'findReportUsers', service.repo.findReportUsers);
+  const employee = { hostId: 7, id: 47 };
+  for (const [method, start, end, first, last, field, countField] of [
+    ['appDailyHistory', 'startDate', 'endDate', '2025-01-01', '2025-01-02', 'dailyData', 'totalTargetDays'],
+    ['appMonthlyHistory', 'startMonth', 'endMonth', '2025-01', '2025-02', 'monthlyData', 'totalTargetMonths'],
+  ]) {
+    const body = { page: 2, limit: 1, filters: { [start]: first, [end]: last, teamId: '2' } };
+    const paged = await service[method](employee, body);
+    assert.equal(paged[field].length, 1);
+    assert.equal(paged.pagination.total, 2);
+    assert.equal(paged.summary[countField], 2);
+    assert.equal(paged.charts.totalOrders.data.length, 2);
+    assert.equal(findUsers.mock.calls.at(-1).arguments[2], 2);
+    const download = await service[method](employee, { ...body, download: true });
+    assert.equal(download[field].length, 2);
+    assert.equal(Object.hasOwn(download, 'pagination'), false);
+    for (const invalidBody of [
+      [], { filters: null }, { filters: [] },
+      { filters: { [start]: '' } }, { filters: { [end]: null } },
+      { filters: { [start]: '2025-99-99' } },
+      { filters: { [start]: last, [end]: first } },
+      { filters: { ...body.filters, teamId: 'invalid' } },
+    ]) {
+      await assert.rejects(service[method](employee, invalidBody),
+        (error) => error.code === 'VALIDATION_ERROR');
+    }
+    await assert.rejects(service[method]({ hostId: 7, id: NaN }, body),
+      (error) => error.statusCode === 401 || error.code === 'AUTH_REQUIRED');
+  }
+  findUsers.mock.mockImplementation(async () => []);
+  await assert.rejects(service.appDailyHistory(employee, {
+    filters: { startDate: '2025-01-01', endDate: '2025-01-01', teamId: 2 },
+  }), (error) => error.code === 'USER_NOT_FOUND');
+});
+
+test('app target routes use self-history controllers without requiring admin context', async (t) => {
+  const router = require('../../src/routes/v1/app/targets.routes').default;
+  for (const [path, method, message] of [
+    ['/dailyTargetsHistory', 'appDailyHistory', 'Daily target history retrieved successfully'],
+    ['/monthlyTargetsHistory', 'appMonthlyHistory', 'Monthly target history retrieved successfully'],
+  ]) {
+    const data = { userId: 47 };
+    const call = t.mock.method(targetService, method, async () => data);
+    const body = { hostId: 99, filters: { userId: 56 } };
+    const route = router.stack.find((layer) => layer.route?.path === path).route;
+    assert.equal(route.methods.post, true);
+    let response;
+    await route.stack[0].handle(
+      { user: { hostId: 7, id: 47 }, body },
+      { json(value) { response = value; } },
+      assert.ifError
+    );
+    assert.deepEqual(call.mock.calls[0].arguments, [{ hostId: 7, id: 47 }, body]);
+    assert.deepEqual(response, { success: true, message, data });
+    const failure = new Error('Report failed');
+    call.mock.mockImplementation(async () => { throw failure; });
+    let forwarded;
+    await route.stack[0].handle(
+      { user: { hostId: 7, id: 47 }, body },
+      { json() { assert.fail('Errors must not return success'); } },
+      (error) => { forwarded = error; }
+    );
+    assert.equal(forwarded, failure);
   }
 });
 
@@ -1082,6 +1226,12 @@ test('report queries are tenant-scoped, bounded, and use the read transaction', 
   }
   assert.equal(targetFind.mock.calls[0].arguments[0].where.startDate[Op.lt], 200);
   assert.equal(targetFind.mock.calls[0].arguments[0].where.createdByUserId, 8);
+  await repo.findReportTargets(7, null, 'DAILY', 100, 200, transaction);
+  const appOptions = targetFind.mock.calls[1].arguments[0];
+  assert.equal(appOptions.where.hostId, 7);
+  assert.equal(appOptions.where.isDeleted, 0);
+  assert.equal(appOptions.transaction, transaction);
+  assert.equal(Object.hasOwn(appOptions.where, 'createdByUserId'), false);
   assert.equal(revisionFind.mock.calls[0].arguments[0].where.effectiveFrom[Op.lt], 200);
   assert.equal(summaryFind.mock.calls[0].arguments[0].where.reportDate[Op.gte], 100);
 });

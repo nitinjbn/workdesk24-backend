@@ -5,6 +5,30 @@ import { resolveUserAccessScope } from '../../../shared/utils/user-access-scope.
 import targetService from '../services/target.service';
 
 export class TargetController {
+  async appDailyHistory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.appDailyHistory(
+        { hostId: Number(req.user?.hostId), id: Number(req.user?.id) },
+        req.body ?? {}
+      );
+      res.json({ success: true, message: 'Daily target history retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async appMonthlyHistory(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await targetService.appMonthlyHistory(
+        { hostId: Number(req.user?.hostId), id: Number(req.user?.id) },
+        req.body ?? {}
+      );
+      res.json({ success: true, message: 'Monthly target history retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async update(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       // if (process.env.TARGET_UPDATE_ENABLED !== 'true') {

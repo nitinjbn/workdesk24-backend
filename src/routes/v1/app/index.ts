@@ -17,6 +17,7 @@ import teamsRoutes from './teams.routes';
 import areasRoutes from './areas.routes';
 import customersRoutes from './customers.routes';
 import orderShareController from '../../../modules/sync/controllers/order-share.controller';
+import targetsRoutes from './targets.routes';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -36,6 +37,7 @@ router.use('/beat-plans', apiLogRouteContext('app', 'visits'), beatPlanRoutes);
 router.use('/teams', apiLogRouteContext('app', 'teams'), teamsRoutes);
 router.use('/areas', apiLogRouteContext('app', 'areas'), areasRoutes);
 router.use('/customers', apiLogRouteContext('app', 'customers'), customersRoutes);
+router.use('/targets', apiLogRouteContext('app', 'targets'), targetsRoutes);
 
 // Sync related routes
 router.post('/sync/deviceHealth', syncController.syncDeviceHealth.bind(syncController));

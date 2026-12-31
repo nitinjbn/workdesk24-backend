@@ -64,14 +64,14 @@ export class TargetRepository {
     });
   }
 
-  findReportTargets(hostId: number, createdByUserId: number, targetPeriod: 'DAILY' | 'MONTHLY',
+  findReportTargets(hostId: number, createdByUserId: number | null, targetPeriod: 'DAILY' | 'MONTHLY',
     rangeStart: number, rangeEnd: number, transaction: Transaction) {
     const startField = targetPeriod === 'DAILY' ? 'startDate' : 'startMonth';
     const endField = targetPeriod === 'DAILY' ? 'endDate' : 'endMonth';
     return EmployeeTarget.findAll({
       attributes: ['id', 'startDate', 'endDate', 'startMonth', 'endMonth', 'timeZone'],
       where: {
-        hostId, createdByUserId, targetPeriod, isDeleted: 0,
+        hostId, ...(createdByUserId === null ? {} : { createdByUserId }), targetPeriod, isDeleted: 0,
         [startField]: { [Op.lt]: rangeEnd },
         [Op.or]: [{ [endField]: null }, { [endField]: { [Op.gte]: rangeStart } }],
       },
