@@ -156,7 +156,17 @@
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\n  \"recipientPhone\": \"\",\n  \"templateName\": \"\",\n  \"languageCode\": \"\",\n  \"parameters\": [],\n  \"purpose\": \"\"\n}", "options": { "raw": { "language": "json" } } },
                 "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/send",
-                "description": "Use an E.164 recipient and an approved, locally enabled template. Supply text parameters matching the template BODY. Optional fields: recipientUserId, referenceType and referenceId. This request can send a real message."
+                "description": "Use an E.164 recipient and an approved, locally enabled template. Supply an array of text values for numbered BODY parameters. Optional fields: recipientUserId, referenceType and referenceId. This request can send a real message."
+              }
+            },
+            {
+              "name": "Send named template message",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"recipientPhone\": \"\",\n  \"templateName\": \"daily_business_report\",\n  \"languageCode\": \"en_US\",\n  \"parameters\": {\n    \"company_name\": \"Example Ltd\",\n    \"report_date\": \"31 December 2026\",\n    \"employees_present\": \"25\",\n    \"visits_completed\": \"48\",\n    \"new_customers\": \"6\",\n    \"orders_taken\": \"12\",\n    \"order_amount\": \"INR 1,25,000.00\"\n  },\n  \"purpose\": \"daily_business_report\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/send",
+                "description": "Replace the recipient, template and parameter names with those of an approved, locally enabled named BODY template. Names and text values must match the template. This request can send a real message."
               }
             },
             {

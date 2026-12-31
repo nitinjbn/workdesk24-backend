@@ -51,7 +51,7 @@ Postman environment; keep credentials and tokens out of shared exports.
 | `/templates/list` | Optional `templateName`, `metaStatus`, `isEnabled`, `languageCode`, `templateCategory` |
 | `/templates/get` | `templateId` |
 | `/templates/update` | `templateId`, boolean `isEnabled` |
-| `/messages/send` | `recipientPhone`, `templateName`, `languageCode`, text `parameters` array, `purpose`; optional `referenceType`, `referenceId` |
+| `/messages/send` | `recipientPhone`, `templateName`, `languageCode`, `parameters` array or named object, `purpose`; optional `referenceType`, `referenceId` |
 | `/messages/list` | Optional Unix-second `startDate`/`endDate`, `recipientPhone`, `recipientUserId`, `templateId`, `status`, `purpose`, `referenceType`, `referenceId`, `page`, `limit`, `sort` (`ASC`/`DESC` by ID) |
 | `/messages/get` | `transactionId` |
 | `/messages/retry` | `transactionId` |
@@ -67,10 +67,28 @@ transient provider failure does not.
 
 Sync templates, then explicitly enable those intended for use. Sending requires
 both `APPROVED` Meta status and local enablement. Recipients use international
-E.164 format. This phase supports numbered text BODY parameters; templates
-requiring dynamic headers, media, or dynamic buttons are rejected. Do not pass
-credentials or other secrets as message parameters: payloads are stored for
-audit and troubleshooting.
+E.164 format. BODY parameters support positional text arrays and named text
+objects. Templates requiring dynamic headers, media, or dynamic buttons are
+rejected. Do not pass credentials or other secrets as message parameters:
+payloads are stored for audit and troubleshooting.
+
+For a positional BODY such as `Hi {{1}}, report for {{2}}`, send:
+
+```json
+{ "parameters": ["Example Ltd", "31 December"] }
+```
+
+For a named BODY such as `Hi {{company_name}}, report for {{report_date}}`, send:
+
+```json
+{ "parameters": { "company_name": "Example Ltd", "report_date": "31 December" } }
+```
+
+These are fragments of the `/messages/send` request; include the other
+required fields from the API table. Names must match the Meta template exactly;
+missing, extra, mixed-format, and non-text parameters are rejected. Templates
+without BODY parameters continue to use an empty array `[]`. Manually retrying
+a definite failure preserves its original parameter format and values.
 
 An accepted message is recorded as `SENT`, not delivered. The webhook updates
 delivery and read status asynchronously. A definite failure can be retried

@@ -204,6 +204,46 @@ test('isolated MySQL: configuration, templates, messages and webhook events rema
     assert.equal(listed.pagination.totalPages, 2);
     assert.equal((await service.listMessages(8, {})).pagination.total, 0);
 
+    const reportBody = 'Hi {{company_name}}, report for {{report_date}}: present {{employees_present}}, ' +
+      'visits {{visits_completed}}, customers {{new_customers}}, orders {{orders_taken}}, amount {{order_amount}}';
+    const reportSends = [];
+    const reportService = new WhatsAppService(repo, {
+      ...meta,
+      async getTemplates() {
+        return [
+          ...(await meta.getTemplates()),
+          { id: '334', name: 'daily_report', language: 'en_US', category: 'UTILITY',
+            status: 'APPROVED', components: [{ type: 'BODY', text: reportBody }] },
+        ];
+      },
+      async sendMessage(_credentials, _phone, body) {
+        reportSends.push(body);
+        if (reportSends.length === 1) throw new WhatsAppMetaError('Rejected', 'definite', 400, 100);
+        return 'wamid.report';
+      },
+    });
+    await reportService.syncTemplates(7);
+    const reportTemplate = (await reportService.listTemplates(7, {})).find((item) => item.templateName === 'daily_report');
+    await reportService.updateTemplate(7, { templateId: reportTemplate.id, isEnabled: true });
+    const reportFailure = await reportService.sendTemplateMessage(7, {
+      recipientPhone: '+12025550123', templateName: 'daily_report', languageCode: 'en_US',
+      parameters: { company_name: 'Example Ltd', report_date: '31 December', employees_present: '25',
+        visits_completed: '48', new_customers: '6', orders_taken: '12', order_amount: 'INR 1,25,000.00' },
+      purpose: 'daily_report',
+    });
+    assert.equal(reportFailure.status, 'FAILED');
+    assert.equal((await reportService.retryMessage(7, reportFailure.transactionId)).status, 'SENT');
+    assert.deepEqual(reportSends[1], reportSends[0]);
+    assert.deepEqual(reportSends[0].template.components[0].parameters, [
+      { type: 'text', parameter_name: 'company_name', text: 'Example Ltd' },
+      { type: 'text', parameter_name: 'report_date', text: '31 December' },
+      { type: 'text', parameter_name: 'employees_present', text: '25' },
+      { type: 'text', parameter_name: 'visits_completed', text: '48' },
+      { type: 'text', parameter_name: 'new_customers', text: '6' },
+      { type: 'text', parameter_name: 'orders_taken', text: '12' },
+      { type: 'text', parameter_name: 'order_amount', text: 'INR 1,25,000.00' },
+    ]);
+
     await Promise.all([
       service.saveConfiguration(7, { ...configuration, accessToken: 'replacement-token', isEnabled: false }),
       service.saveConfiguration(7, { ...configuration, accessToken: undefined, isEnabled: false }),

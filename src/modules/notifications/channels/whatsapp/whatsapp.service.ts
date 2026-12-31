@@ -73,9 +73,6 @@ function normalizeTemplate(value: Body): Omit<WhatsAppTemplate, 'id' | 'hostId' 
 }
 
 function buildMessage(template: WhatsAppTemplate, phone: string, parameters: unknown): Body {
-  if (!Array.isArray(parameters) || parameters.some((value) => typeof value !== 'string' || value.length > 1024)) {
-    fail('Parameters must be an array of text values.');
-  }
   const components = json(template.components);
   if (!Array.isArray(components)) fail('Stored template components are invalid.', 409);
   for (const component of components.map(record)) {
@@ -87,12 +84,39 @@ function buildMessage(template: WhatsAppTemplate, phone: string, parameters: unk
     }
   }
   const bodyText = template.bodyText ?? '';
-  if (/\{\{[^}]+\}\}/.test(bodyText.replace(/\{\{\d+\}\}/g, ''))) fail('Named template parameters are not supported.', 409);
-  const indices = [...bodyText.matchAll(/\{\{(\d+)\}\}/g)].map((match) => Number(match[1]));
-  const expected = indices.length ? Math.max(...indices) : 0;
-  if (expected !== parameters.length || indices.some((value) => value < 1 || value > expected) ||
-      Array.from({ length: expected }, (_, index) => index + 1).some((value) => !indices.includes(value))) {
-    fail('Body parameters do not match the template.', 400);
+  const placeholders = [...bodyText.matchAll(/\{\{([^{}]+)\}\}/g)].map((match) => match[1]);
+  const numbered = placeholders.every((value) => /^\d+$/.test(value));
+  const named = placeholders.length > 0 && placeholders.every((value) => /^[a-z_]+$/.test(value));
+  if ((!numbered && !named) || bodyText.replace(/\{\{[^{}]+\}\}/g, '').includes('{{')) {
+    fail('Unsupported or mixed template BODY parameters.', 409);
+  }
+  let metaParameters: Body[];
+  if (named) {
+    if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) {
+      fail('Named parameters must be an object of text values.');
+    }
+    const values = record(parameters);
+    const names = [...new Set(placeholders)];
+    if (Object.keys(values).length !== names.length ||
+        names.some((name) => {
+          const value = values[name];
+          return !Object.prototype.hasOwnProperty.call(values, name) ||
+            typeof value !== 'string' || value.length > 1024;
+        })) {
+      fail('Body parameters do not match the template.', 400);
+    }
+    metaParameters = names.map((name) => ({ type: 'text', parameter_name: name, text: values[name] }));
+  } else {
+    if (!Array.isArray(parameters) || parameters.some((value) => typeof value !== 'string' || value.length > 1024)) {
+      fail('Parameters must be an array of text values.');
+    }
+    const indices = placeholders.map(Number);
+    const expected = indices.length ? Math.max(...indices) : 0;
+    if (expected !== parameters.length || indices.some((value) => value < 1 || value > expected) ||
+        Array.from({ length: expected }, (_, index) => index + 1).some((value) => !indices.includes(value))) {
+      fail('Body parameters do not match the template.', 400);
+    }
+    metaParameters = parameters.map((value) => ({ type: 'text', text: value }));
   }
   return {
     messaging_product: 'whatsapp',
@@ -101,7 +125,7 @@ function buildMessage(template: WhatsAppTemplate, phone: string, parameters: unk
     template: {
       name: template.templateName,
       language: { code: template.languageCode },
-      ...(parameters.length ? { components: [{ type: 'body', parameters: parameters.map((value) => ({ type: 'text', text: value })) }] } : {}),
+      ...(metaParameters.length ? { components: [{ type: 'body', parameters: metaParameters }] } : {}),
     },
   };
 }
@@ -281,8 +305,23 @@ export class WhatsAppService {
     const templateBody = record(body.template);
     const components = Array.isArray(templateBody.components) ? templateBody.components.map(record) : [];
     const component = components.find((item) => item.type === 'body');
-    const parameters = component && Array.isArray(component.parameters)
-      ? component.parameters.map((item) => record(item).text) : [];
+    if (component && !Array.isArray(component.parameters)) fail('Stored WhatsApp parameters are invalid.', 409);
+    const savedParameters = component && Array.isArray(component.parameters)
+      ? component.parameters.map(record) : [];
+    const hasNames = savedParameters.some((item) => item.parameter_name !== undefined);
+    let parameters: unknown;
+    if (hasNames) {
+      const entries = savedParameters.map((item) => {
+        if (typeof item.parameter_name !== 'string') fail('Stored WhatsApp parameters are invalid.', 409);
+        return [item.parameter_name, item.text] as const;
+      });
+      if (new Set(entries.map(([name]) => name)).size !== entries.length) {
+        fail('Stored WhatsApp parameters are invalid.', 409);
+      }
+      parameters = Object.fromEntries(entries);
+    } else {
+      parameters = savedParameters.map((item) => item.text);
+    }
     return this.sendTemplateMessage(hostId, {
       recipientPhone: previous.recipientPhone, recipientUserId: previous.recipientUserId,
       recipientType: previous.recipientType, purpose: previous.purpose,

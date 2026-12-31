@@ -14,7 +14,7 @@ export interface WhatsAppTemplateNotificationPayload {
   recipientPhone: string;
   templateName: string;
   languageCode: string;
-  parameters: string[];
+  parameters: string[] | Record<string, string>;
   purpose: string;
   recipientUserId?: number;
   recipientType?: string;

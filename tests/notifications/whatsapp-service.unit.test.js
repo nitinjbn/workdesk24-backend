@@ -38,7 +38,7 @@ function fixture(metaFailure) {
     recipientPhone: '+12025550123', recipientUserId: 8, templateName: 'order_update',
     languageCode: 'en_US', purpose: 'order', parameters: ['123'],
   };
-  return { service: new WhatsAppService(repo, meta), calls, config, template, input };
+  return { service: new WhatsAppService(repo, meta), calls, config, template, input, repo };
 }
 
 test('message sending records a tenant-scoped attempt and Meta acceptance', async () => {
@@ -52,6 +52,78 @@ test('message sending records a tenant-scoped attempt and Meta acceptance', asyn
   assert.equal(payload.status, 'PENDING');
   assert.equal(JSON.stringify(payload).includes('secret-value'), false);
   assert.equal(f.calls.find((call) => call[0] === 'send')[2].template.components[0].parameters[0].text, '123');
+});
+
+test('named BODY parameters are sent to Meta by name and stored for retry', async () => {
+  const f = fixture();
+  f.template.bodyText = 'Hi {{company_name}}, report for {{report_date}}';
+  f.template.components = [{ type: 'BODY', text: f.template.bodyText }];
+  f.input.parameters = { report_date: '31 December', company_name: 'Example Ltd' };
+
+  const result = await f.service.sendTemplateMessage(7, f.input);
+  assert.equal(result.status, 'SENT');
+  const expected = [
+    { type: 'text', parameter_name: 'company_name', text: 'Example Ltd' },
+    { type: 'text', parameter_name: 'report_date', text: '31 December' },
+  ];
+  assert.deepEqual(f.calls.find((call) => call[0] === 'send')[2].template.components[0].parameters, expected);
+  assert.deepEqual(f.calls.find((call) => call[0] === 'create')[1].messageBody.template.components[0].parameters, expected);
+});
+
+test('invalid named parameters and mixed placeholder formats do not create or send a message', async () => {
+  for (const [body, parameters] of [
+    ['Hi {{company_name}}', {}],
+    ['Hi {{company_name}}', { company_name: 'Example', extra: 'unexpected' }],
+    ['Hi {{company_name}}', { company_name: 42 }],
+    ['Hi {{company_name}}', { company_name: 'x'.repeat(1025) }],
+    ['Hi {{company_name}}', ['Example']],
+    ['Hi {{1}}', { 1: 'Example' }],
+    ['Hi {{company_name}} {{1}}', { company_name: 'Example' }],
+    ['Hi {{Company}}', { Company: 'Example' }],
+  ]) {
+    const f = fixture();
+    f.template.bodyText = body;
+    f.template.components = [{ type: 'BODY', text: body }];
+    f.input.parameters = parameters;
+    await assert.rejects(f.service.sendTemplateMessage(7, f.input));
+    assert.equal(f.calls.some((call) => call[0] === 'create' || call[0] === 'send'), false);
+  }
+});
+
+test('retry preserves both named and numbered parameter payloads', async () => {
+  for (const named of [false, true]) {
+    const f = fixture();
+    if (named) {
+      f.template.bodyText = 'Report for {{company_name}}';
+      f.template.components = [{ type: 'BODY', text: f.template.bodyText }];
+      f.input.parameters = { company_name: 'Example Ltd' };
+    }
+    await f.service.sendTemplateMessage(7, f.input);
+    const original = f.calls.find((call) => call[0] === 'create')[1];
+    f.repo.transaction = async () => ({
+      ...original, id: 55, status: 'FAILED', isRetryable: true,
+      messageBody: JSON.stringify(original.messageBody),
+    });
+    const result = await f.service.retryMessage(7, 55);
+    assert.equal(result.status, 'SENT');
+    const sends = f.calls.filter((call) => call[0] === 'send');
+    assert.deepEqual(sends[1][2], sends[0][2]);
+  }
+});
+
+test('retry rejects malformed stored named parameters', async () => {
+  for (const parameters of [
+    [{ parameter_name: 'company_name', text: 'Example' }, { text: 'missing name' }],
+    [{ parameter_name: 'company_name', text: 'Example' }, { parameter_name: 'company_name', text: 'duplicate' }],
+  ]) {
+    const f = fixture();
+    f.repo.transaction = async () => ({
+      ...f.input, id: 55, templateId: 9, status: 'FAILED', isRetryable: true,
+      messageBody: { template: { components: [{ type: 'body', parameters }] } },
+    });
+    await assert.rejects(f.service.retryMessage(7, 55), /Stored WhatsApp parameters are invalid/);
+    assert.equal(f.calls.some((call) => call[0] === 'create' || call[0] === 'send'), false);
+  }
 });
 
 test('disabled, unapproved, cross-host and malformed sends never call Meta', async () => {
