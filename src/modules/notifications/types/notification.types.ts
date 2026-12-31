@@ -5,6 +5,21 @@ export interface NotificationResult {
   messageId?: string;
   provider?: string;
   error?: string;
+  transactionId?: number;
+  status?: string;
+}
+
+export interface WhatsAppTemplateNotificationPayload {
+  hostId: number;
+  recipientPhone: string;
+  templateName: string;
+  languageCode: string;
+  parameters: string[];
+  purpose: string;
+  recipientUserId?: number;
+  recipientType?: string;
+  referenceType?: string;
+  referenceId?: string;
 }
 
 export interface NotificationRequest<TPayload = unknown> {

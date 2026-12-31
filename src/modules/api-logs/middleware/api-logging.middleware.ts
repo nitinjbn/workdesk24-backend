@@ -442,6 +442,7 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
       const isDeviceHealth = isDeviceHealthEndpoint(endpoint);
       const isAppDeviceHealth = deviceHealthPath.test(endpoint);
       const omitDeviceHealth = isAdminDeviceHealthEndpoint(endpoint);
+      const omitWhatsApp = /^\/api\/v1\/admin\/whatsapp(?:\/|$)/i.test(endpoint);
 
       const startTime = process.hrtime.bigint();
       const requestTime = Math.floor(Date.now() / 1000);
@@ -451,8 +452,8 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
           ? DEFAULT_MAX_BODY_BYTES
           : 32768;
 
-      const maskedRequestBody = omitDeviceHealth
-        ? '[device health body omitted]'
+      const maskedRequestBody = omitDeviceHealth || omitWhatsApp
+        ? omitWhatsApp ? '[WhatsApp body omitted]' : '[device health body omitted]'
         : ensureSizeBound(maskSensitiveData(req.body, new WeakSet(), isAppDeviceHealth), maxBodyBytes);
       const requestSize = getRequestSize(req, maskedRequestBody);
 
@@ -526,7 +527,8 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
           const maskedResponseBody =
             capturedResponseBody === undefined
               ? undefined
-              : omitDeviceHealth ? '[device health response omitted]'
+              : omitWhatsApp ? '[WhatsApp response omitted]'
+                : omitDeviceHealth ? '[device health response omitted]'
                 : ensureSizeBound(maskSensitiveData(
                   isAppDeviceHealth ? parseDeviceHealthResponse(capturedResponseBody) : capturedResponseBody,
                   new WeakSet(),
@@ -543,7 +545,7 @@ export function createApiLoggingMiddleware(service: ApiLogService = apiLogServic
             responseSize,
             responseTime,
             durationMilliseconds,
-            errorMessage: isDeviceHealth ? undefined : locals.apiLoggingErrorMessage,
+            errorMessage: isDeviceHealth || omitWhatsApp ? undefined : locals.apiLoggingErrorMessage,
             // Re-resolve at finish time: auth middleware has run by now,
             // so req.user is available for routes that don't send hostId/userId in the body (e.g. /sync).
             hostId: resolveHostId(req),

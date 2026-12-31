@@ -125,4 +125,24 @@ export async function registerMaintenanceSchedulers(): Promise<void> {
     }
   );
   console.log('[Scheduler] Registered: generate-beat-plans');
+
+  if (process.env.WHATSAPP_ENABLED === 'true') {
+    await maintenanceQueue.upsertJobScheduler(
+      'process-whatsapp-webhooks',
+      { pattern: '* * * * *', tz: 'UTC' },
+      {
+        name: 'process-whatsapp-webhooks',
+        data: {},
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 5000 },
+          removeOnComplete: { age: 24 * 60 * 60, count: 100 },
+          removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
+        },
+      }
+    );
+    console.log('[Scheduler] Registered: process-whatsapp-webhooks');
+  } else {
+    await maintenanceQueue.removeJobScheduler('process-whatsapp-webhooks');
+  }
 }

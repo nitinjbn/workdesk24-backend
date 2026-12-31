@@ -6,10 +6,11 @@ import beatPlanGenerationService from '../../../modules/staff/services/beat-plan
 import { PROCESSOR_NAMES } from '../constants/processor-names.constant';
 import type { JobPayload } from '../interfaces/background-job.interface';
 import type { BaseProcessor } from '../interfaces/processor.interface';
+import whatsappWebhookService from '../../../modules/notifications/channels/whatsapp/whatsapp-webhook.service';
 
 interface MaintenanceProcessorResult {
   readonly acknowledged: true;
-  readonly handled: 'ensure-api-log-partition' | 'ensure-activity-log-partition' | 'ensure-gps-history-partition' | 'generate-beat-plans';
+  readonly handled: 'ensure-api-log-partition' | 'ensure-activity-log-partition' | 'ensure-gps-history-partition' | 'generate-beat-plans' | 'process-whatsapp-webhooks';
 }
 
 export class MaintenanceProcessor implements BaseProcessor<JobPayload, MaintenanceProcessorResult> {
@@ -44,6 +45,13 @@ export class MaintenanceProcessor implements BaseProcessor<JobPayload, Maintenan
           acknowledged: true,
           handled: 'generate-beat-plans',
         };
+
+      case 'process-whatsapp-webhooks':
+        if (process.env.WHATSAPP_ENABLED !== 'true') throw new Error('WhatsApp webhook processing is disabled.');
+        for (let batch = 0; batch < 10; batch += 1) {
+          if (await whatsappWebhookService.processPending(100) < 100) break;
+        }
+        return { acknowledged: true, handled: 'process-whatsapp-webhooks' };
 
       default:
         throw new Error(

@@ -10,8 +10,17 @@ import responseSerializerMiddleware from './shared/middleware/response-serialize
 import { ApiLoggingErrorMiddleware, ApiLoggingMiddleware } from './modules/api-logs';
 import { createCorsPolicy } from './shared/utils/cors-config.util';
 import { requireDeviceHealthJson, handleDeviceHealthBodyError } from './modules/sync/middleware/device-health-body.middleware';
+import whatsappWebhookRoutes from './modules/notifications/channels/whatsapp/whatsapp-webhook.routes';
+import { validateWhatsAppEncryptionKey } from './modules/notifications/channels/whatsapp/whatsapp-credential.util';
 
 const app: Application = express();
+
+if (process.env.WHATSAPP_ENABLED === 'true') {
+  validateWhatsAppEncryptionKey();
+  if (!process.env.META_APP_SECRET || !process.env.META_WEBHOOK_VERIFY_TOKEN) {
+    throw new Error('META_APP_SECRET and META_WEBHOOK_VERIFY_TOKEN are required when WhatsApp is enabled.');
+  }
+}
 
 const corsPolicy = createCorsPolicy(
   process.env.NODE_ENV,
@@ -27,6 +36,7 @@ app.use(
   })
 );
 app.use(cookieParser());
+app.use('/api/v1/webhooks/whatsapp', whatsappWebhookRoutes);
 app.use(requireDeviceHealthJson);
 app.use(handleDeviceHealthBodyError);
 app.use(express.json());

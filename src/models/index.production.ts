@@ -95,6 +95,7 @@ import { initBeatPlanScheduleRevision } from './schemas/BeatPlanScheduleRevision
 import { initArea } from './schemas/Area';
 import { initAreaPolygon } from './schemas/AreaPolygon';
 import { initOrderShareTemplate } from './schemas/OrderShareTemplate';
+import { initWhatsAppModels } from './schemas/WhatsApp';
 
 dotenv.config();
 
@@ -238,11 +239,13 @@ const TeamAssignmentRule = initTeamAssignmentRule(sequelize);
 const EmployeeTarget = initEmployeeTarget(sequelize);
 const EmployeeTargetAssignment = initEmployeeTargetAssignment(sequelize);
 const EmployeeTargetRevision = initEmployeeTargetRevision(sequelize);
+const whatsAppModels = initWhatsAppModels(sequelize);
 const TaskLogs = initTaskLogs(sequelize);
 const TaskComments = initTaskComments(sequelize);
 const TaskAttachments = initTaskAttachments(sequelize);
 // Store models in an object
 const db: any = {
+  ...whatsAppModels,
   Host,
   HostSettings,
   HostSubscription,

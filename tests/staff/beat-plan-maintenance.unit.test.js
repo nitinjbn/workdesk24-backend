@@ -1,12 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-test('maintenance scheduler registers daily Beat Plan generation with retries', async () => {
+test('maintenance scheduler registers daily Beat Plan generation with retries', async (context) => {
+  const previous = process.env.WHATSAPP_ENABLED;
+  process.env.WHATSAPP_ENABLED = 'false';
+  context.after(() => {
+    if (previous === undefined) delete process.env.WHATSAPP_ENABLED;
+    else process.env.WHATSAPP_ENABLED = previous;
+  });
   const queuePath = require.resolve('../../src/infrastructure/background-jobs/queues/maintenance.queue');
   const calls = [];
+  const removed = [];
   require.cache[queuePath] = {
     id: queuePath, filename: queuePath, loaded: true,
-    exports: { maintenanceQueue: { async upsertJobScheduler(...args) { calls.push(args); } } },
+    exports: { maintenanceQueue: {
+      async upsertJobScheduler(...args) { calls.push(args); },
+      async removeJobScheduler(name) { removed.push(name); },
+    } },
   };
   const { registerMaintenanceSchedulers } = require('../../src/infrastructure/background-jobs/schedulers/maintenance.scheduler');
   await registerMaintenanceSchedulers();
@@ -16,6 +26,12 @@ test('maintenance scheduler registers daily Beat Plan generation with retries', 
   assert.equal(job.name, id);
   assert.equal(job.opts.attempts, 5);
   assert.deepEqual(job.opts.backoff, { type: 'exponential', delay: 60000 });
+  assert.deepEqual(removed, ['process-whatsapp-webhooks']);
+  process.env.WHATSAPP_ENABLED = 'true';
+  await registerMaintenanceSchedulers();
+  const [, whatsappRepeat, whatsappJob] = calls.find(([name]) => name === 'process-whatsapp-webhooks');
+  assert.deepEqual(whatsappRepeat, { pattern: '* * * * *', tz: 'UTC' });
+  assert.equal(whatsappJob.name, 'process-whatsapp-webhooks');
 });
 
 test('maintenance processor dispatches generation and propagates failures for retry', async () => {

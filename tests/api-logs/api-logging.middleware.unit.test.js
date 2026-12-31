@@ -101,6 +101,17 @@ test('refresh device details mask FCM tokens in request logs', async (context) =
   });
 });
 
+test('WhatsApp admin request and response bodies are omitted from API logs', async (context) => {
+  const { res, created, finalized, finish } = await makeHarness(context, null, {
+    originalUrl: '/api/v1/admin/whatsapp/configuration/save',
+    body: { accessToken: 'private-token', recipientPhone: 'private-phone' },
+  });
+  res.json({ success: true, data: { recipientPhone: 'private-phone' } });
+  await finish();
+  assert.equal(created[0].requestBody, '[WhatsApp body omitted]');
+  assert.equal(finalized[0].responseBody, '[WhatsApp response omitted]');
+});
+
 test('header and body host fallbacks are excluded when authentication supplies no host', async (context) => {
   const header = await makeHarness(context, '[7,12]', { headers: { 'x-host-id': '7' } });
   await header.finish();

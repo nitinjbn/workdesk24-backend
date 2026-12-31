@@ -16,9 +16,50 @@
       "key": "TOKEN",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "ADMIN_CSRF",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "WHATSAPP_ACCESS_TOKEN",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "META_WEBHOOK_VERIFY_TOKEN",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "WHATSAPP_WEBHOOK_SIGNATURE",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
+    {
+      "name": "WhatsApp",
+      "description": "Admin requests require the admin auth and CSRF cookies as well as the CSRF header. Webhook requests are public and POST requires a signature over the exact raw body.",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{TOKEN}}", "type": "string" }] },
+      "item": [
+        { "name": "Save configuration", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"businessAccountId\":\"\",\"phoneNumberId\":\"\",\"displayPhoneNumber\":\"\",\"accessToken\":\"{{WHATSAPP_ACCESS_TOKEN}}\",\"apiVersion\":\"\"}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/save" } },
+        { "name": "Get configuration", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/get" } },
+        { "name": "Test configuration", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/test" } },
+        { "name": "Disconnect configuration", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/disconnect" } },
+        { "name": "Sync templates", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/sync" } },
+        { "name": "List templates", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/list" } },
+        { "name": "Get template", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"templateId\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/get" } },
+        { "name": "Update template", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"templateId\":1,\"isEnabled\":true}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/update" } },
+        { "name": "Send message", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"recipientPhone\":\"\",\"templateName\":\"\",\"languageCode\":\"\",\"parameters\":[],\"purpose\":\"\"}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/send" } },
+        { "name": "List messages", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"page\":1,\"limit\":20}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/list" } },
+        { "name": "Get message", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"transactionId\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/get" } },
+        { "name": "Retry message", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "x-csrf-token", "value": "{{ADMIN_CSRF}}" }], "body": { "mode": "raw", "raw": "{\"transactionId\":1}" }, "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/retry" } },
+        { "name": "Verify webhook", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{BASE_URL}}/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token={{META_WEBHOOK_VERIFY_TOKEN}}&hub.challenge=12345" } },
+        { "name": "Webhook event", "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Hub-Signature-256", "value": "{{WHATSAPP_WEBHOOK_SIGNATURE}}" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{BASE_URL}}/api/v1/webhooks/whatsapp" } }
+      ]
+    },
     {
       "name": "Public Routes",
       "description": "Public endpoints that do not require authentication",

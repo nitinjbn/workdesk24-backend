@@ -1,0 +1,229 @@
+{
+  "info": {
+    "name": "WorkDesk24 WhatsApp APIs",
+    "description": "Set BASE_URL, the WhatsApp configuration variables and a full tenant administrator's JWT and matching CSRF token. Set ADMIN_CSRF_COOKIE_NAME if the server uses a custom cookie name. Keep credentials and tokens in a local Postman environment, not in this collection. The Admin folder sends the CSRF token as both a header and a cookie. Replace example IDs and message details with values belonging to the authenticated host. The feature must be enabled on the API and worker. Webhooks are public and do not inherit admin authentication.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "BASE_URL", "value": "http://localhost:3000", "type": "string" },
+    { "key": "ADMIN_TOKEN", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF", "value": "", "type": "string" },
+    { "key": "ADMIN_CSRF_COOKIE_NAME", "value": "wd24_admin_csrf", "type": "string" },
+    { "key": "WHATSAPP_BUSINESS_ACCOUNT_ID", "value": "", "type": "string" },
+    { "key": "WHATSAPP_PHONE_NUMBER_ID", "value": "", "type": "string" },
+    { "key": "WHATSAPP_DISPLAY_PHONE", "value": "", "type": "string" },
+    { "key": "WHATSAPP_ACCESS_TOKEN", "value": "", "type": "string" },
+    { "key": "META_GRAPH_API_VERSION", "value": "", "type": "string" },
+    { "key": "WHATSAPP_TEMPLATE_ID", "value": "", "type": "string" },
+    { "key": "WHATSAPP_TRANSACTION_ID", "value": "", "type": "string" },
+    { "key": "META_WEBHOOK_VERIFY_TOKEN", "value": "", "type": "string" },
+    { "key": "WHATSAPP_WEBHOOK_SIGNATURE", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Admin",
+      "description": "Requires a full tenant administrator. Host scope comes from authentication, never from the request body.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{ADMIN_TOKEN}}", "type": "string" }]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const csrf = pm.variables.get('ADMIN_CSRF');",
+              "if (!csrf) throw new Error('Set ADMIN_CSRF to the admin CSRF cookie value.');",
+              "const cookieName = pm.variables.get('ADMIN_CSRF_COOKIE_NAME') || 'wd24_admin_csrf';",
+              "pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+              "pm.request.headers.upsert({ key: 'Cookie', value: cookieName + '=' + csrf });"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Configuration",
+          "description": "Save credentials, test the connection, then enable it. Changing configuration values may require a new test.",
+          "item": [
+            {
+              "name": "Save configuration",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"businessAccountId\": \"{{WHATSAPP_BUSINESS_ACCOUNT_ID}}\",\n  \"phoneNumberId\": \"{{WHATSAPP_PHONE_NUMBER_ID}}\",\n  \"displayPhoneNumber\": \"{{WHATSAPP_DISPLAY_PHONE}}\",\n  \"accessToken\": \"{{WHATSAPP_ACCESS_TOKEN}}\",\n  \"apiVersion\": \"{{META_GRAPH_API_VERSION}}\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/save",
+                "description": "Create or update a configuration. Remove accessToken to preserve the existing token."
+              }
+            },
+            {
+              "name": "Get configuration",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/get",
+                "description": "Returns the host's configuration without its access token."
+              }
+            },
+            {
+              "name": "Test configuration",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/test",
+                "description": "Verifies access to the configured business account and phone number with Meta."
+              }
+            },
+            {
+              "name": "Enable tested configuration",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"businessAccountId\": \"{{WHATSAPP_BUSINESS_ACCOUNT_ID}}\",\n  \"phoneNumberId\": \"{{WHATSAPP_PHONE_NUMBER_ID}}\",\n  \"displayPhoneNumber\": \"{{WHATSAPP_DISPLAY_PHONE}}\",\n  \"apiVersion\": \"{{META_GRAPH_API_VERSION}}\",\n  \"isEnabled\": true\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/save",
+                "description": "Run after a successful test. Omitting accessToken preserves the stored credential."
+              }
+            },
+            {
+              "name": "Disconnect configuration",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/configuration/disconnect",
+                "description": "Disconnects the configuration while preserving templates and transaction history."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Templates",
+          "description": "Sync Meta templates, then enable an approved template before sending.",
+          "item": [
+            {
+              "name": "Sync templates",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/sync",
+                "description": "New templates default to disabled; existing local enablement is preserved."
+              }
+            },
+            {
+              "name": "List templates",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/list",
+                "description": "Optional filters: templateName, metaStatus, isEnabled, languageCode and templateCategory."
+              }
+            },
+            {
+              "name": "Get template",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"templateId\": \"{{WHATSAPP_TEMPLATE_ID}}\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/get",
+                "description": "Set WHATSAPP_TEMPLATE_ID to a local template ID returned by List templates."
+              }
+            },
+            {
+              "name": "Enable or disable template",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"templateId\": \"{{WHATSAPP_TEMPLATE_ID}}\",\n  \"isEnabled\": true\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/templates/update",
+                "description": "Set isEnabled to false to disable the local template. Meta approval is still required to send."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Messages",
+          "description": "Send only to an authorized test recipient. Meta acceptance does not mean delivery.",
+          "item": [
+            {
+              "name": "Send template message",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"recipientPhone\": \"\",\n  \"templateName\": \"\",\n  \"languageCode\": \"\",\n  \"parameters\": [],\n  \"purpose\": \"\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/send",
+                "description": "Use an E.164 recipient and an approved, locally enabled template. Supply text parameters matching the template BODY. Optional fields: recipientUserId, referenceType and referenceId. This request can send a real message."
+              }
+            },
+            {
+              "name": "List messages",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"page\": 1,\n  \"limit\": 20\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/list",
+                "description": "Optional filters include status, recipientPhone, recipientUserId, templateId, purpose, referenceType, referenceId, startDate and endDate. Dates are Unix seconds; sort is ASC or DESC."
+              }
+            },
+            {
+              "name": "Get message",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"transactionId\": \"{{WHATSAPP_TRANSACTION_ID}}\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/get",
+                "description": "Set WHATSAPP_TRANSACTION_ID to a local transaction ID returned by Send or List messages."
+              }
+            },
+            {
+              "name": "Retry failed message",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"transactionId\": \"{{WHATSAPP_TRANSACTION_ID}}\"\n}", "options": { "raw": { "language": "json" } } },
+                "url": "{{BASE_URL}}/api/v1/admin/whatsapp/messages/retry",
+                "description": "Creates a new attempt only for an eligible definite failure. Do not retry unknown PROCESSING outcomes without investigation; this request can send a real message."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Public Webhooks",
+      "description": "These requests do not require admin authentication. Use only a controlled test environment.",
+      "auth": { "type": "noauth" },
+      "item": [
+        {
+          "name": "Verify webhook",
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token={{META_WEBHOOK_VERIFY_TOKEN}}&hub.challenge=12345",
+            "description": "Set META_WEBHOOK_VERIFY_TOKEN to the server's verification token. On success the response is the plain-text challenge."
+          }
+        },
+        {
+          "name": "Receive status event",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Hub-Signature-256", "value": "{{WHATSAPP_WEBHOOK_SIGNATURE}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [{\n    \"changes\": [{\n      \"value\": {\n        \"metadata\": { \"phone_number_id\": \"123456789\" },\n        \"statuses\": [{ \"id\": \"wamid.example\", \"status\": \"delivered\", \"timestamp\": \"1700000000\" }]\n      }\n    }]\n  }]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{BASE_URL}}/api/v1/webhooks/whatsapp",
+            "description": "Replace example IDs and timestamp if needed. Set WHATSAPP_WEBHOOK_SIGNATURE to sha256=<HMAC-SHA256 hex> calculated with the Meta app secret over the exact final raw body bytes. Recalculate it after any body change. A successful response means the event was accepted, not necessarily matched to a message."
+          }
+        }
+      ]
+    }
+  ]
+}
