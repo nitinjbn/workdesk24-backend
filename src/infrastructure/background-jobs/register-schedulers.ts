@@ -1,3 +1,5 @@
+import 'dotenv/config';
+
 import { registerAllSchedulers } from './schedulers';
 import { redisConnection } from './config/redis.config';
 

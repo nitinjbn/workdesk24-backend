@@ -460,6 +460,11 @@ and worker both need the two flags; the WhatsApp API and webhook processing
 also require the existing WhatsApp settings. The scheduler and worker must use
 the intended shared Redis, and the worker must use the intended MySQL database.
 Set the flags in the process environment or secret manager, not in source.
+For local use, the scheduler and worker also load `.env`. The scheduler logs
+whether it registered `process-scheduled-reports` or removed it because a flag
+was not enabled. A successful registration command alone does not mean the
+report scheduler was enabled. `REDIS_URL`, when set, takes precedence over
+the individual Redis host, port, and database settings.
 
 After deployment and migration review:
 

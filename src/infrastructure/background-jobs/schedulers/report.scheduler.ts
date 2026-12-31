@@ -3,6 +3,7 @@ import { reportQueue } from '../queues/report.queue';
 export async function registerReportSchedulers(): Promise<void> {
   if (process.env.SCHEDULED_REPORTS_ENABLED !== 'true' || process.env.WHATSAPP_ENABLED !== 'true') {
     await reportQueue.removeJobScheduler('process-scheduled-reports');
+    console.log('[Scheduler] Scheduled reports disabled: WHATSAPP_ENABLED and SCHEDULED_REPORTS_ENABLED must both be true.');
     return;
   }
   await reportQueue.upsertJobScheduler(
@@ -18,4 +19,5 @@ export async function registerReportSchedulers(): Promise<void> {
       },
     }
   );
+  console.log('[Scheduler] Registered: process-scheduled-reports');
 }
