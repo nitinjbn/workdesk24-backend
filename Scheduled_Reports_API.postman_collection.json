@@ -277,7 +277,7 @@
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
                 "body": { "mode": "raw", "raw": "{\n  \"id\": {{EXECUTION_ID}}\n}", "options": { "raw": { "language": "json" } } },
                 "url": "{{BASE_URL}}/api/v1/admin/report-schedules/executions/get",
-                "description": "Returns execution details and attempt history for a numeric EXECUTION_ID owned by the authenticated host."
+                "description": "Returns execution details and attempt history for a numeric EXECUTION_ID owned by the authenticated host. Pre-submission failures include a processing stage and safe recognized reason in errorMessage; unexpected details may be withheld. Check the linked WhatsApp transaction for Meta error codes."
               }
             },
             {

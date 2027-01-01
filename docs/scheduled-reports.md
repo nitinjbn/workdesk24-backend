@@ -363,6 +363,14 @@ failure. `SENT`, `DELIVERED`, `READ`, and `UNKNOWN` cannot be retried through
 this endpoint. Generic WhatsApp message retry is also blocked for scheduled
 report transactions.
 
+For failures before submission, `/executions/get` and the attempt history expose
+the processing stage and safe, recognized failure reason in `errorMessage`.
+Worker logs contain the same reason under `errorReason`. Database errors include
+the MySQL error code when available, but not raw SQL. Unexpected exception
+details are withheld because they can contain credentials or customer data;
+the stage is still recorded. Meta rejection codes remain available on the linked
+WhatsApp transaction. Historical generic failures cannot be reconstructed.
+
 ## 8. Processing, statuses, and recovery
 
 Every 15 minutes, the registered report job:

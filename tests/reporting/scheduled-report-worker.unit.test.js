@@ -2,6 +2,8 @@ require('ts-node/register/transpile-only');
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { DatabaseError } = require('sequelize');
+const { logger } = require('../../src/config/database');
 const { ScheduledReportWorkerService } = require('../../src/modules/reporting/services/scheduled-report-worker.service');
 
 const values = {
@@ -47,7 +49,7 @@ test('worker reuses persisted parameters and never resends when template variabl
   const repo = {
     async recoverStaleSending() { return false; },
     async claimNext() { return pending.shift() || null; },
-    async failProcessing(_item, _message, _now, nextRetryAt) { failures.push(nextRetryAt); return true; },
+    async failProcessing(_item, message, _now, nextRetryAt) { failures.push({ message, nextRetryAt }); return true; },
   };
   const generator = { async generate() { throw new Error('must not regenerate'); } };
   const sender = {
@@ -56,7 +58,66 @@ test('worker reuses persisted parameters and never resends when template variabl
   };
   const scheduler = { async discover() { return { examined: 0, advanced: 0, failed: 0 }; } };
   await new ScheduledReportWorkerService(repo, generator, sender, scheduler, () => 100).run();
-  assert.deepEqual(failures, [220]);
+  assert.deepEqual(failures, [{
+    message: 'template parameters: Scheduled report template parameters do not match the report.',
+    nextRetryAt: 220,
+  }]);
+});
+
+test('worker records actionable safe errors without exposing unexpected exception data', async () => {
+  const cases = [
+    [new Error('Report host has no company name.'), 'generation: Report host has no company name.'],
+    [
+      new DatabaseError(Object.assign(new Error('SELECT secret-token FROM private_table'), { code: 'ER_BAD_FIELD_ERROR' })),
+      'generation: database error (ER_BAD_FIELD_ERROR).',
+    ],
+    [new Error('secret-token and +12025550123'), 'generation: unexpected error; details withheld to protect sensitive data.'],
+  ];
+  const originalError = logger.error;
+  const logs = [];
+  logger.error = (...args) => { logs.push(args); return logger; };
+  try {
+    for (const [failure, expected] of cases) {
+      const pending = [execution(1)];
+      const failures = [];
+      const repo = {
+        async recoverStaleSending() { return false; },
+        async claimNext() { return pending.shift() || null; },
+        async failProcessing(_item, message) { failures.push(message); return true; },
+      };
+      const generator = { async generate() { throw failure; } };
+      const scheduler = { async discover() { return { examined: 1, advanced: 1, failed: 0 }; } };
+      await new ScheduledReportWorkerService(repo, generator, {}, scheduler, () => 100).run();
+      assert.deepEqual(failures, [expected]);
+      assert.equal(logs.at(-1)[1].errorReason, expected);
+      assert.equal(logs.at(-1)[1].failedBeforeSend, true);
+    }
+    assert.doesNotMatch(JSON.stringify(logs), /secret-token|\+12025550123|SELECT/);
+  } finally {
+    logger.error = originalError;
+  }
+});
+
+test('worker logs the original safe reason if saving the failure fails', async () => {
+  const pending = [execution(1)];
+  const repo = {
+    async recoverStaleSending() { return false; },
+    async claimNext() { return pending.shift() || null; },
+    async failProcessing() { throw new Error('database unavailable secret-token'); },
+  };
+  const generator = { async generate() { throw new Error('Report host has no company name.'); } };
+  const scheduler = { async discover() { return { examined: 1, advanced: 1, failed: 0 }; } };
+  const originalError = logger.error;
+  const logs = [];
+  logger.error = (...args) => { logs.push(args); return logger; };
+  try {
+    await assert.rejects(new ScheduledReportWorkerService(repo, generator, {}, scheduler, () => 100).run(), /Failed to record scheduled report processing failure/);
+    assert.equal(logs[0][0], 'Failed to record scheduled report processing failure.');
+    assert.equal(logs[0][1].errorReason, 'generation: Report host has no company name.');
+    assert.doesNotMatch(JSON.stringify(logs), /secret-token/);
+  } finally {
+    logger.error = originalError;
+  }
 });
 
 test('individual reports send only their own approved template variables', async () => {

@@ -1,3 +1,4 @@
+import { ConnectionError, DatabaseError } from 'sequelize';
 import { logger } from '../../../config/database';
 import whatsapp, { WhatsAppService } from '../../notifications/channels/whatsapp/whatsapp.service';
 import executions, {
@@ -28,6 +29,69 @@ const REPORTS: Record<string, { names: readonly string[]; title: string; labels:
   },
 };
 const REPORT_TYPES = Object.keys(REPORTS);
+const SAFE_FAILURE_REASONS = new Set([
+  'Invalid stored scheduled report data.',
+  'Invalid stored scheduled report parameters.',
+  'Scheduled report template has no body.',
+  'Scheduled report template parameters do not match the report.',
+  'Unsupported scheduled report type.',
+  'Unsupported scheduled report filters.',
+  'Stored scheduled report message is missing.',
+  'Stored scheduled report parameters are missing.',
+  'Scheduled report claim expired during generation.',
+  'Scheduled report template was not found.',
+  'Invalid stored scheduled report count.',
+  'Invalid stored scheduled report amount.',
+  'Report host has no company name.',
+  'Report host not found.',
+  'Invalid scheduled report period or host.',
+  'WhatsApp integration is not enabled.',
+  'Recipient phone must use international E.164 format.',
+  'Invalid recipient phone.',
+  'An enabled, approved WhatsApp template is required.',
+  'Recipient user not found.',
+  'WhatsApp configuration not found.',
+  'WhatsApp configuration is not connected and enabled.',
+  'WhatsApp access token has expired.',
+  'WHATSAPP_ENCRYPTION_KEY must be a base64-encoded 32-byte key.',
+  'A valid host ID is required for WhatsApp credentials.',
+  'A WhatsApp access token is required.',
+  'Invalid encrypted WhatsApp credential.',
+  'Stored template components are invalid.',
+  'Invalid stored WhatsApp JSON.',
+  'This template requires an unsupported header parameter.',
+  'This template requires unsupported button parameters.',
+  'Unsupported or mixed template BODY parameters.',
+  'Named parameters must be an object of text values.',
+  'Body parameters do not match the template.',
+  'Parameters must be an array of text values.',
+  'Scheduled report claim is no longer eligible to send.',
+  'Scheduled report send does not match the execution snapshot.',
+  'Scheduled report claim changed during send preparation.',
+  'Scheduled report attempt was not found.',
+  'WhatsApp transaction does not match the scheduled report claim.',
+  'Scheduled report retry does not match its previous transaction.',
+  'This message is no longer eligible for retry.',
+]);
+
+type ProcessingStage = 'validation' | 'generation' | 'snapshot' | 'template lookup' | 'template parameters' | 'WhatsApp submission' | 'failure persistence';
+
+function failureDetails(error: unknown, stage: ProcessingStage): { reason: string; errorType: string } {
+  if (error instanceof DatabaseError || error instanceof ConnectionError) {
+    const original = error.original;
+    const code = 'code' in original && typeof original.code === 'string' && /^ER_[A-Z0-9_]{1,60}$/.test(original.code)
+      ? ` (${original.code})` : '';
+    const connection = error instanceof ConnectionError;
+    return { reason: `${stage}: database ${connection ? 'connection ' : ''}error${code}.`, errorType: connection ? 'SequelizeConnectionError' : 'SequelizeDatabaseError' };
+  }
+  if (error instanceof SyntaxError && stage === 'validation') {
+    return { reason: `${stage}: invalid stored JSON.`, errorType: 'SyntaxError' };
+  }
+  if (error instanceof Error && SAFE_FAILURE_REASONS.has(error.message)) {
+    return { reason: `${stage}: ${error.message}`, errorType: 'Error' };
+  }
+  return { reason: `${stage}: unexpected error; details withheld to protect sensitive data.`, errorType: error instanceof Error ? 'Error' : 'UnknownError' };
+}
 
 function storedObject(value: unknown): Record<string, unknown> {
   const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
@@ -85,6 +149,7 @@ export class ScheduledReportWorkerService {
 
   private async process(execution: ClaimedReportExecution): Promise<void> {
     const startedAt = this.clock();
+    let stage: ProcessingStage = 'validation';
     const context = {
       hostId: execution.hostId,
       scheduleId: Number(execution.scheduleId),
@@ -102,6 +167,7 @@ export class ScheduledReportWorkerService {
         parameters = readParameters(execution.messageParameters, report.names);
       } else {
         if (execution.messageText !== null) throw new Error('Stored scheduled report parameters are missing.');
+        stage = 'generation';
         const generated = await this.generator.generate({
           hostId: execution.hostId,
           reportPeriodStart: Number(execution.reportPeriodStart),
@@ -114,14 +180,19 @@ export class ScheduledReportWorkerService {
           `${report.title} report for ${parameters.report_date}:`,
           ...report.labels.map((label, index) => `${label}: ${parameters[report.names[index + 2]]}`),
         ].join('\n');
+        stage = 'snapshot';
         if (!await this.repo.storeGenerated(execution, messageText, parameters, this.clock(), LEASE_SECONDS)) {
           throw new Error('Scheduled report claim expired during generation.');
         }
       }
+      stage = 'template lookup';
       const templates = await this.sender.listTemplates(Number(execution.senderHostId), {
         templateName: execution.templateName, languageCode: execution.languageCode,
       });
       if (templates.length !== 1) throw new Error('Scheduled report template was not found.');
+      stage = 'template parameters';
+      const messageParameters = templateParameters(templates[0].bodyText, parameters, report.names);
+      stage = 'WhatsApp submission';
       const result = await this.sender.sendScheduledReport({
         hostId: execution.hostId,
         senderHostId: Number(execution.senderHostId),
@@ -132,7 +203,7 @@ export class ScheduledReportWorkerService {
         recipientUserId: execution.recipientUserId === null ? null : Number(execution.recipientUserId),
         templateName: execution.templateName,
         languageCode: execution.languageCode,
-        parameters: templateParameters(templates[0].bodyText, parameters, report.names),
+        parameters: messageParameters,
         previousTransactionId: execution.whatsappTransactionId === null ? null : Number(execution.whatsappTransactionId),
       });
       logger.info('Scheduled report submission processed.', {
@@ -141,10 +212,21 @@ export class ScheduledReportWorkerService {
     } catch (error) {
       const now = this.clock();
       const nextRetryAt = execution.attemptCount < MAX_ATTEMPTS ? now + 60 * 2 ** (execution.attemptCount - 1) : null;
-      const failed = await this.repo.failProcessing(execution, 'Report processing failed; see server logs.', now, nextRetryAt);
+      const details = failureDetails(error, stage);
+      let failed: boolean;
+      try {
+        failed = await this.repo.failProcessing(execution, details.reason, now, nextRetryAt);
+      } catch (persistenceError) {
+        const persistenceDetails = failureDetails(persistenceError, 'failure persistence');
+        logger.error('Failed to record scheduled report processing failure.', {
+          ...context, stage, errorReason: details.reason, errorType: details.errorType,
+          persistenceErrorReason: persistenceDetails.reason, persistenceErrorType: persistenceDetails.errorType,
+        });
+        throw new Error('Failed to record scheduled report processing failure; see worker logs.');
+      }
       logger.error('Scheduled report processing failed.', {
         ...context, failedBeforeSend: failed, durationSeconds: now - startedAt,
-        errorType: error instanceof Error ? error.name : 'UnknownError',
+        stage, errorReason: details.reason, errorType: details.errorType,
       });
     }
   }
