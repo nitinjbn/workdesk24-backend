@@ -84,6 +84,7 @@ export class VisitPlanRepository {
     const conditions = [
       'p.hostId = :hostId',
       'p.isDeleted = 0',
+      '(u.id IS NULL OR u.isDeleted = 0)',
       "p.status IN ('SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')",
       `((${range}) OR (${today}))`,
     ];
@@ -109,7 +110,7 @@ export class VisitPlanRepository {
         ${aggregate(todayCounts, today)}
       FROM wd_customer_visit_plans p
       ${scope.beatZones?.length ? 'LEFT JOIN wd_beat_plans b ON b.id = p.beatPlanId AND b.hostId = p.hostId' : ''}
-      LEFT JOIN wd_users u ON u.id = p.assignedUserId AND u.hostId = :hostId AND u.isDeleted = 0
+      LEFT JOIN wd_users u ON u.id = p.assignedUserId AND u.hostId = :hostId
       WHERE ${conditions.join('\nAND ')}
       GROUP BY p.assignedUserId, u.name, u.profileImageUrl
       ORDER BY u.name ASC, p.assignedUserId ASC

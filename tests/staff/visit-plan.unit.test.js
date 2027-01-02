@@ -2353,10 +2353,10 @@ test('Visit dashboard caches identical requests without sharing tenants, filters
   assert.equal(query.mock.callCount(), 4);
 });
 
-test('Empty visit dashboard returns zeros and historical visits retain missing employee profiles', {
+test('Visit dashboard excludes deleted users while retaining missing employee profiles', {
   skip: !DatabaseSync,
 }, async (t) => {
-  const { add, user, body } = visitDashboardFixture(t);
+  const { memory, add, user, body } = visitDashboardFixture(t);
   const empty = await visitPlanService.dashboard(user, body);
   assert.deepEqual(empty, {
     overallStats: {
@@ -2370,12 +2370,29 @@ test('Empty visit dashboard returns zeros and historical visits retain missing e
     },
     employeeSummary: { total: 0, items: [] },
   });
+  memory.exec("INSERT INTO wd_users VALUES (503, 1, 'Deleted', 'deleted.jpg', 1)");
+  add(501, '2026-12-02', 'SCHEDULED');
   add(503, '2026-12-02', 'COMPLETED');
+  add(503, '2026-12-02', 'CANCELLED');
+  add(504, '2026-12-02', 'COMPLETED');
   const historical = await visitPlanService.dashboard(user, body);
+  assert.equal(historical.overallStats.planned, 1);
   assert.equal(historical.overallStats.completed, 1);
-  assert.equal(historical.employeeSummary.total, 1);
+  assert.equal(historical.overallStats.cancelled, 0);
+  assert.equal(historical.todayPerformance.planned, 2);
+  assert.equal(historical.todayPerformance.completed, 1);
+  assert.equal(historical.todayPerformance.cancelled, 0);
+  assert.equal(historical.employeeSummary.total, 2);
   assert.equal(historical.employeeSummary.items[0].employeeName, null);
   assert.equal(historical.employeeSummary.items[0].profileImage, null);
+  assert.equal(historical.employeeSummary.items[0].userId, 504);
+  assert.equal(historical.employeeSummary.items[1].userId, 501);
+  const deletedUser = await visitPlanService.dashboard(user, {
+    ...body, filters: { ...body.filters, userId: 503 },
+  });
+  assert.equal(deletedUser.overallStats.completed, 0);
+  assert.equal(deletedUser.todayPerformance.planned, 0);
+  assert.deepEqual(deletedUser.employeeSummary, { total: 0, items: [] });
 });
 
 test('Visit dashboard forwards database failures instead of returning empty success', async (t) => {

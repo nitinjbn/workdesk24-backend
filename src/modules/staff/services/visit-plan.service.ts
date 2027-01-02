@@ -137,7 +137,7 @@ export class VisitPlanService {
       module: 'visits',
       resource: 'dashboard',
       hostId: user.hostId,
-      version: 1,
+      version: 2,
       identifier: createHash('sha256').update(JSON.stringify({ ...scope, timeZone })).digest('hex'),
     });
     return cache.getOrSetWithLock(key, () =>
