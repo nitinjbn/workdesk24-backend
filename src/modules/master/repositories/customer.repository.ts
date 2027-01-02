@@ -250,6 +250,14 @@ export class customerRepository {
         where.approvalAt = { ...(where.approvalAt || {}), [Op.lte]: filter.approvalAt.to };
       }
     }
+    if ('createdAt' in filter && filter.createdAt) {
+      if (filter.createdAt.from !== undefined) {
+        where.createdAt = { ...(where.createdAt || {}), [Op.gte]: filter.createdAt.from };
+      }
+      if (filter.createdAt.to !== undefined) {
+        where.createdAt = { ...(where.createdAt || {}), [Op.lte]: filter.createdAt.to };
+      }
+    }
     return where;
   }
 

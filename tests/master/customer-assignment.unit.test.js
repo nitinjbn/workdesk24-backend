@@ -2,6 +2,8 @@ require('ts-node/register/transpile-only');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { Op } = require('sequelize');
+const hostSettings = require('../../src/shared/utils/host-settings.util');
 
 const { CustomerService } = require('../../src/modules/master/services/customer.service');
 const customerController =
@@ -80,6 +82,29 @@ test('paginated customers select customer type and area with host-scoped left jo
     /ORDER BY `Customer`\.`createdAt` DESC, `Customer`\.`updatedAt` DESC/
   );
   assert.doesNotMatch(selectSql, /FROM \(SELECT/);
+});
+
+test('customer list filters createdAt by YYYY-MM-DD days in the host time zone', async (t) => {
+  t.mock.method(hostSettings, 'getHostDateTimeSettings', async () => ({
+    timeZone: 'Asia/Kolkata', dateTimeFormat: 'YYYY-MM-DD HH:mm', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm',
+  }));
+  const find = t.mock.method(Customer, 'findAll', async () => []);
+  const list = (createdAt) => new CustomerService().getCustomers({ hostId: 1, filter: { createdAt } }, { hostId: 1 });
+
+  await list({ from: '2027-01-01', to: '2027-01-02' });
+  await list({ to: '2027-01-01' });
+
+  const [range, upTo] = find.mock.calls.map((call) => call.arguments[0].where.createdAt);
+  assert.equal(range[Op.gte], Date.parse('2027-01-01T00:00:00+05:30') / 1000);
+  assert.equal(range[Op.lte], Date.parse('2027-01-02T23:59:59+05:30') / 1000);
+  assert.equal(upTo[Op.gte], undefined);
+  assert.equal(upTo[Op.lte], Date.parse('2027-01-01T23:59:59+05:30') / 1000);
+
+  for (const invalid of ['2027-01-01', { from: '01-01-2027' }, { from: '2027-02-30' },
+    { from: '2027-01-02', to: '2027-01-01' }, { fromDate: '2027-01-01' }]) {
+    await assert.rejects(list(invalid), { code: 'VALIDATION_ERROR' });
+  }
+  assert.equal(find.mock.callCount(), 2);
 });
 
 test('customer list serializes assigned users', async () => {

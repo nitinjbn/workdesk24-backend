@@ -176,17 +176,26 @@ export class CustomerService {
     const { hostId, filter, page, limit, download } = payload;
     const sorting = this.normalizeCommonSorting(payload);
 
+    const dateTimeSettings = await getHostDateTimeSettings(hostId);
     const report = await customerRepository.getCustomers({
       hostId,
       page,
       limit,
-      filter,
+      filter: filter?.createdAt == null
+        ? filter
+        : {
+          ...filter,
+          createdAt: DateTimeFormatUtil.getUnixDateFilterRange(
+            filter.createdAt,
+            dateTimeSettings.timeZone,
+            'createdAt'
+          ),
+        },
       download,
       sortBy: sorting?.sortBy,
       sortOrder: sorting?.sortOrder,
     });
 
-    const dateTimeSettings = await getHostDateTimeSettings(hostId);
     const plainData = report.data.map((item: any) =>
       item && typeof item.toJSON === 'function' ? item.toJSON() : item
     );

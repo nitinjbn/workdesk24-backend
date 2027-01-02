@@ -4375,7 +4375,7 @@
                                                                     },
                                                                     {
                                                                         "name":  "Get Customers",
-                                                                    "description":  "Returns createdByUserName for each customer, or null when the creator is unavailable. Returns areaId and areaName; both are null when no area is assigned. By default, customers are sorted by createdAt descending, then updatedAt descending.",
+                                                                    "description":  "Returns createdByUserName for each customer, or null when the creator is unavailable. Returns areaId and areaName; both are null when no area is assigned. By default, customers are sorted by createdAt descending, then updatedAt descending. Optional filter.createdAt takes from and/or to dates as YYYY-MM-DD, both inclusive, in the host time zone, for example {\"filter\": {\"createdAt\": {\"from\": \"2027-01-01\", \"to\": \"2027-01-02\"}}}. Invalid dates, other keys, or from after to return VALIDATION_ERROR.",
                                                                         "request":  {
                                                                                         "method":  "POST",
                                                                                         "header":  [

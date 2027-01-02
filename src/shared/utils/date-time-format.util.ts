@@ -1,5 +1,6 @@
 import { HostDateTimeSettings } from './host-settings.util';
 import moment from 'moment-timezone';
+import { z } from 'zod';
 import { CONFIG } from '../../config/constants';
 import { createConfiguredError } from './error.util';
 
@@ -30,6 +31,10 @@ const DEFAULT_DATE_TIME_SETTINGS: HostDateTimeSettings = {
   timeFormat: CONFIG.REPORTING.TIME_FORMAT,
 };
 
+const dateFilterRangeSchema = z
+  .object({ from: z.iso.date().optional(), to: z.iso.date().optional() })
+  .strict();
+
 export class DateTimeFormatUtil {
   static getUnixDayRange(date: unknown, timeZone: string): { fromDate: number; tillDate: number } {
     if (typeof timeZone !== 'string' || !moment.tz.zone(timeZone)) {
@@ -46,6 +51,29 @@ export class DateTimeFormatUtil {
     return {
       fromDate: localDate.clone().startOf('day').unix(),
       tillDate: localDate.clone().endOf('day').unix(),
+    };
+  }
+
+  // Optional, inclusive YYYY-MM-DD from/to dates; fieldName is used in validation messages
+  static getUnixDateFilterRange(
+    value: unknown,
+    timeZone: string,
+    fieldName: string
+  ): { from?: number; to?: number } {
+    const parsed = dateFilterRangeSchema.safeParse(value);
+    if (!parsed.success) {
+      throw createConfiguredError('VALIDATION_ERROR', `${fieldName} must contain from and/or to dates in YYYY-MM-DD format`);
+    }
+
+    const { from, to } = parsed.data;
+    if (from && to && from > to) {
+      throw createConfiguredError('VALIDATION_ERROR', `${fieldName}.from cannot be greater than ${fieldName}.to`);
+    }
+
+    const zone = moment.tz.zone(timeZone) ? timeZone : CONFIG.REPORTING.TIMEZONE;
+    return {
+      ...(from ? { from: DateTimeFormatUtil.getUnixDayRange(from, zone).fromDate } : {}),
+      ...(to ? { to: DateTimeFormatUtil.getUnixDayRange(to, zone).tillDate } : {}),
     };
   }
 

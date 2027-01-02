@@ -198,6 +198,10 @@ export interface GetCustomersPayload {
       from?: number;
       to?: number;
     };
+    createdAt?: {
+      from?: number;
+      to?: number;
+    };
   };
   sort?: {
     by?: string;
