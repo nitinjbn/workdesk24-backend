@@ -168,6 +168,7 @@ export class DashboardService {
         totalOrders: kpis.totalOrders,
         totalPaymentAmount: this.roundMoney(kpis.totalPaymentAmount),
         pendingDayovers: kpis.pendingDayovers,
+        totalNewCustomers: kpis.totalNewCustomers,
       },
       attendance: {
         present: kpis.presentToday,
@@ -540,7 +541,7 @@ export class DashboardService {
     cacheVersion: number
   ): string {
     return buildTenantCacheKey({
-      version: 'v2',
+      version: 'v3',
       module: 'dashboard',
       resource: 'overview',
       hostId,

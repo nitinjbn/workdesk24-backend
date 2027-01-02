@@ -115,6 +115,7 @@ export interface DashboardOverviewResponse {
     totalOrders: number;
     totalPaymentAmount: number;
     pendingDayovers: number;
+    totalNewCustomers: number;
   };
   attendance: {
     present: number;

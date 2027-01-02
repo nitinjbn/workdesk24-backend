@@ -3021,7 +3021,7 @@
                   "host": ["{{BASE_URL}}"],
                   "path": ["api", "v1", "admin", "dashboard", "overview"]
                 },
-                "description": "Get aggregated admin dashboard overview. Admins see host-wide data; team leaders see only their allowed users across KPIs, trends, performance and activity. Employee and team filters intersect with this scope. An empty scope returns zero counts and empty performance and activity lists."
+                "description": "Get aggregated admin dashboard overview. Admins see host-wide data; team leaders see only their allowed users across KPIs, trends, performance and activity. Employee and team filters intersect with this scope. An empty scope returns zero counts and empty performance and activity lists. kpis.totalNewCustomers is the sum of totalCustomersCreated from user daily summaries in the selected date range and user scope (app-created customers only)."
               },
               "response": []
             },

@@ -25,6 +25,7 @@ interface DashboardKpiCounts {
   totalOrders: number;
   totalPaymentAmount: number;
   pendingDayovers: number;
+  totalNewCustomers: number;
 }
 
 interface DashboardDayoverCounts {
@@ -126,6 +127,7 @@ export class DashboardOverviewRepository {
       orderCounts,
       paymentCounts,
       pendingDayovers,
+      totalNewCustomers,
     ] = await Promise.all([
       this.getTotalEmployees(scope.hostId, scope.filters.employeeIds),
       this.getPresentCount(scope.hostId, scope.range, scope.filters.employeeIds),
@@ -134,6 +136,7 @@ export class DashboardOverviewRepository {
       this.getOrderCounts(scope),
       this.getPaymentCounts(scope),
       this.getPendingDayovers(scope.hostId, scope.range, scope.filters.employeeIds),
+      this.getNewCustomerCount(scope),
     ]);
 
     return {
@@ -144,7 +147,15 @@ export class DashboardOverviewRepository {
       totalOrders: orderCounts.totalOrders,
       totalPaymentAmount: paymentCounts.totalPaymentAmount,
       pendingDayovers,
+      totalNewCustomers,
     };
+  }
+
+  public async getNewCustomerCount(scope: DashboardAggregateScope): Promise<number> {
+    const total = await db.UserDailySummary.sum('totalCustomersCreated', {
+      where: this.buildTimestampWhere(scope, 'reportDate'),
+    });
+    return this.toNumber(total);
   }
 
   public async getTotalEmployees(hostId: number, employeeIds?: number[]): Promise<number> {

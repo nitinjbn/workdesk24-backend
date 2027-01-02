@@ -41,6 +41,7 @@ test('KPI counts use selected dashboard range instead of today range', async () 
   repository.getOrderCounts = async () => ({ totalOrders: 5, totalOrderAmount: 100 });
   repository.getPaymentCounts = async () => ({ totalPayments: 3, totalPaymentAmount: 90 });
   repository.getPendingDayovers = async (_hostId, range) => { ranges.push(['pendingDayover', range]); return 2; };
+  repository.getNewCustomerCount = async () => 0;
 
   const result = await repository.getKpiCounts(createScope());
 
@@ -104,7 +105,7 @@ test('dashboard aggregates and trends exclude users outside the effective scope'
     CREATE TABLE payments (hostId INTEGER, isDeleted INTEGER, userId INTEGER, paymentDate INTEGER, amount REAL);
     CREATE TABLE feedback (hostId INTEGER, isDeleted INTEGER, userId INTEGER, feedbackTime INTEGER);
     CREATE TABLE images (hostId INTEGER, isDeleted INTEGER, userId INTEGER, capturedAt INTEGER);
-    CREATE TABLE wd_user_daily_summary (hostId INTEGER, isDeleted INTEGER, userId INTEGER, reportDate INTEGER, attendanceStatus TEXT, totalVisits INTEGER, totalOrders INTEGER, orderAmount REAL, totalPayments INTEGER, paymentAmount REAL, totalFeedbacks INTEGER, totalImages INTEGER);
+    CREATE TABLE wd_user_daily_summary (hostId INTEGER, isDeleted INTEGER, userId INTEGER, reportDate INTEGER, attendanceStatus TEXT, totalVisits INTEGER, totalOrders INTEGER, orderAmount REAL, totalPayments INTEGER, paymentAmount REAL, totalFeedbacks INTEGER, totalImages INTEGER, totalCustomersCreated INTEGER);
     CREATE TABLE wd_leave_requests (id INTEGER, hostId INTEGER, status TEXT, isDeleted INTEGER);
     CREATE TABLE wd_leave_request_days (hostId INTEGER, leaveRequestId INTEGER, userId INTEGER, leaveDate TEXT);
     INSERT INTO users VALUES (22, 123, 0, 1, 'ACTIVE'), (23, 123, 0, 1, 'ACTIVE'), (99, 123, 0, 1, 'ACTIVE'), (22, 999, 0, 1, 'ACTIVE');
@@ -115,7 +116,9 @@ test('dashboard aggregates and trends exclude users outside the effective scope'
     INSERT INTO payments VALUES (123, 0, 22, 1788193000, 10), (123, 0, 23, 1788193000, 20), (123, 0, 99, 1788193000, 999);
     INSERT INTO feedback VALUES (123, 0, 22, 1788193000), (123, 0, 23, 1788193000), (123, 0, 99, 1788193000);
     INSERT INTO images VALUES (123, 0, 22, 1788193000), (123, 0, 23, 1788193000), (123, 0, 99, 1788193000);
-    INSERT INTO wd_user_daily_summary VALUES (123, 0, 22, 1788193000, 'Present', 1, 1, 10, 1, 10, 1, 1), (123, 0, 23, 1788193000, 'Present', 2, 1, 20, 1, 20, 1, 1), (123, 0, 99, 1788193000, 'Present', 100, 1, 999, 1, 999, 1, 1);
+    INSERT INTO wd_user_daily_summary VALUES (123, 0, 22, 1788193000, 'Present', 1, 1, 10, 1, 10, 1, 1, 2), (123, 0, 23, 1788193000, 'Present', 2, 1, 20, 1, 20, 1, 1, 3), (123, 0, 99, 1788193000, 'Present', 100, 1, 999, 1, 999, 1, 1, 100);
+    -- Another host, a deleted row and a date outside the range must not be counted.
+    INSERT INTO wd_user_daily_summary (hostId, isDeleted, userId, reportDate, totalCustomersCreated) VALUES (999, 0, 22, 1788193000, 50), (123, 1, 22, 1788193000, 50), (123, 0, 22, 1, 50);
     INSERT INTO wd_leave_requests VALUES (1, 123, 'APPROVED', 0), (2, 123, 'APPROVED', 0), (3, 123, 'APPROVED', 0);
     INSERT INTO wd_leave_request_days VALUES (123, 1, 22, '2026-09-01'), (123, 2, 23, '2026-09-01'), (123, 3, 99, '2026-09-01');
   `);
@@ -134,6 +137,9 @@ test('dashboard aggregates and trends exclude users outside the effective scope'
       `SELECT COUNT(*) AS ${countKey}, SUM(${column}) AS ${sumKey} FROM ${table} ${whereSql(options.where)}`
     ).get());
   }
+  t.mock.method(db.UserDailySummary, 'sum', async (column, options) => memory.prepare(
+    `SELECT SUM(${column}) AS total FROM wd_user_daily_summary ${whereSql(options.where)}`
+  ).get().total);
   t.mock.method(db.sequelize, 'query', async (sql, { replacements }) => {
     const ids = replacements.employeeIds;
     if (ids?.length) sql = sql.replace(':employeeIds', ids.map((_, index) => `:allowed${index}`).join(', '));
@@ -154,6 +160,7 @@ test('dashboard aggregates and trends exclude users outside the effective scope'
   assert.equal(kpis.totalOrders, 2);
   assert.equal(kpis.totalPaymentAmount, 30);
   assert.equal(kpis.pendingDayovers, 1);
+  assert.equal(kpis.totalNewCustomers, 5);
   assert.equal((await repository.getVisitCounts(scope)).completed, 1);
   assert.equal((await repository.getOrderCounts(scope)).totalOrderAmount, 30);
   assert.equal((await repository.getFeedbackCounts(scope)).totalFeedback, 2);
@@ -164,7 +171,7 @@ test('dashboard aggregates and trends exclude users outside the effective scope'
   const empty = { ...scope, filters: { employeeIds: [] } };
   assert.deepEqual(await repository.getKpiCounts(empty), {
     totalEmployees: 0, presentToday: 0, onLeaveToday: 0, totalVisits: 0,
-    totalOrders: 0, totalPaymentAmount: 0, pendingDayovers: 0,
+    totalOrders: 0, totalPaymentAmount: 0, pendingDayovers: 0, totalNewCustomers: 0,
   });
   assert.deepEqual(await repository.getVisitCounts(empty), { totalVisits: 0, completed: 0, inProgress: 0 });
   assert.deepEqual(await repository.getDayoverCounts(empty, 0, 0), { completed: 0, pending: 0, missing: 0 });

@@ -111,6 +111,7 @@ function createRepository() {
         totalOrders: 5,
         totalPaymentAmount: 1234.5,
         pendingDayovers: 2,
+        totalNewCustomers: 6,
       };
     },
     async getVisitCounts() {
@@ -206,6 +207,7 @@ test('authenticated tenant receives its own dashboard and tenant cache keys are 
   assert.equal(tenantB.meta.hostId, 200);
   assert.equal(tenantA.kpis.totalEmployees, 100);
   assert.equal(tenantB.kpis.totalEmployees, 200);
+  assert.equal(tenantA.kpis.totalNewCustomers, 6);
   assert.notEqual(tenantA.meta.cache.key, tenantB.meta.cache.key);
   assert.match(tenantA.meta.cache.key, /:100:/);
   assert.match(tenantB.meta.cache.key, /:200:/);
